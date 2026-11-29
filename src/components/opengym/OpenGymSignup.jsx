@@ -37,6 +37,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const [guestError, setGuestError] = useState('');
+  const [pendingGuestWarning, setPendingGuestWarning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -140,16 +141,22 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     ]);
     setGuestName('');
     setGuestPhone('');
+    setPendingGuestWarning(false);
     setShowNewGuest(false);
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const hasPendingGuestDraft =
+    showNewGuest &&
+    groupmates.length < 3 &&
+    (guestName.trim().length > 0 || guestPhone.trim().length > 0);
+
+  const submitSignupPayload = async () => {
     if (!state?.session?.id) return;
 
     setError('');
     setResult(null);
     setWithdrawResult(null);
+    setPendingGuestWarning(false);
 
     const finalPrimaryName = (primaryLockedName || primaryName).trim();
     const finalPrimaryPhone = normalizePhone(primaryPhone || playerSession?.phone || '');
@@ -180,6 +187,9 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
       } else {
         setResult(res);
         setGroupmates([]);
+        setGuestName('');
+        setGuestPhone('');
+        setShowNewGuest(false);
         await loadState();
       }
     } catch (err) {
@@ -187,6 +197,18 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!state?.session?.id) return;
+
+    if (hasPendingGuestDraft) {
+      setPendingGuestWarning(true);
+      return;
+    }
+
+    await submitSignupPayload();
   };
 
   const handleWithdraw = async (withdrawGroup = false) => {
@@ -556,8 +578,15 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                   <button
                     type="button"
                     onClick={() => {
-                      setShowNewGuest((v) => !v);
+                      setShowNewGuest((v) => {
+                        if (v) {
+                          setGuestName('');
+                          setGuestPhone('');
+                        }
+                        return !v;
+                      });
                       setGuestError('');
+                      setPendingGuestWarning(false);
                     }}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-300 hover:text-cyan-200 transition"
                   >
@@ -590,7 +619,10 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                       <input
                         type="text"
                         value={guestName}
-                        onChange={(e) => setGuestName(e.target.value)}
+                        onChange={(e) => {
+                          setGuestName(e.target.value);
+                          setPendingGuestWarning(false);
+                        }}
                         placeholder="Full Name"
                         className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-9 pr-3 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
                       />
@@ -600,7 +632,10 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                       <input
                         type="tel"
                         value={guestPhone}
-                        onChange={(e) => setGuestPhone(e.target.value)}
+                        onChange={(e) => {
+                          setGuestPhone(e.target.value);
+                          setPendingGuestWarning(false);
+                        }}
                         placeholder="(555) 123-4567"
                         className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-9 pr-3 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
                       />
@@ -609,7 +644,14 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                   {guestError && (
                     <p className="text-xs text-rose-300">{guestError}</p>
                   )}
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {hasPendingGuestDraft ? (
+                      <span className="text-[11px] text-amber-300/90">
+                        Click &ldquo;Add to Group&rdquo; to include this player before submitting.
+                      </span>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="button"
                       onClick={handleAddNewGuest}
@@ -622,6 +664,45 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                 </div>
               )}
             </div>
+
+            {pendingGuestWarning && hasPendingGuestDraft && (
+              <div className="rounded-xl border border-amber-500/45 bg-amber-500/10 p-4 space-y-3">
+                <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-100">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-amber-200">
+                      New player not added to your group yet
+                    </p>
+                    <p className="text-xs text-amber-100/85 mt-0.5">
+                      You entered{' '}
+                      <strong className="text-white">
+                        {guestName.trim() || guestPhone.trim()}
+                      </strong>{' '}
+                      but haven&apos;t clicked <strong>Add to Group</strong>. They won&apos;t be
+                      included unless you confirm adding them first.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAddNewGuest}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Add to Group
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={submitSignupPayload}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 transition"
+                  >
+                    Submit Without Them
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="flex justify-end pt-1">
               <button
