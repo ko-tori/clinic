@@ -1,0 +1,722 @@
+import React, { useState, useEffect, useMemo, useCallback, Suspense, lazy } from 'react';
+import {
+  Users,
+  Calendar,
+  Scale,
+  Shuffle,
+  LogOut,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowLeft,
+  LogIn,
+  User,
+  ShieldCheck,
+} from 'lucide-react';
+import { createStore as createClinicStore } from './lib/clinicStore';
+import { createStore as createOpenGymStore } from './lib/opengymStore';
+import ClinicSignup from './components/clinic/ClinicSignup';
+import AdminLogin from './components/AdminLogin';
+import PlayerLogin from './components/PlayerLogin';
+import PlayerProfile from './components/PlayerProfile';
+import CcucLogo from './components/CcucLogo';
+
+const ClinicAdminSessionsTab = lazy(() =>
+  import('./components/clinic/ClinicAdminSessionsTab')
+);
+const ClinicAdminPlayersTab = lazy(() =>
+  import('./components/clinic/ClinicAdminPlayersTab')
+);
+const OpenGymSignup = lazy(() => import('./components/opengym/OpenGymSignup'));
+const OpenGymAdminLotteryTab = lazy(() =>
+  import('./components/opengym/OpenGymAdminLotteryTab')
+);
+const OpenGymAdminPlayersTab = lazy(() =>
+  import('./components/opengym/OpenGymAdminPlayersTab')
+);
+const OpenGymAdminTeamsTab = lazy(() =>
+  import('./components/opengym/OpenGymAdminTeamsTab')
+);
+const AdminManagersPanel = lazy(() => import('./components/AdminManagersPanel'));
+const BingoApp = lazy(() => import('./components/bingo/BingoApp'));
+
+const ROUTE_TITLES = {
+  clinic: 'CCUC Clinic Sign-Up',
+  'clinic-admin': 'CCUC Clinic Admin',
+  opengym: 'CCUC Open Gym Sign-Up',
+  'opengym-admin': 'CCUC Open Gym Admin',
+  login: 'Player Login · CCUC',
+  profile: 'My Profile · CCUC',
+  bingo: 'CCUC Clinic Bingo',
+};
+
+function getRouteFromPath(rawPath) {
+  const path = String(rawPath || '/').replace(/\/+$/, '');
+  if (path.endsWith('/opengym/admin') || path.endsWith('/opengym/admin/index.html')) {
+    return 'opengym-admin';
+  }
+  if (path.endsWith('/opengym') || path.endsWith('/opengym/index.html')) {
+    return 'opengym';
+  }
+  if (path.endsWith('/bingo') || path.endsWith('/bingo/index.html')) {
+    return 'bingo';
+  }
+  if (path.endsWith('/admin') || path.endsWith('/admin/index.html')) {
+    return 'clinic-admin';
+  }
+  if (path.endsWith('/login') || path.endsWith('/login/index.html')) {
+    return 'login';
+  }
+  if (path.endsWith('/profile') || path.endsWith('/profile/index.html')) {
+    return 'profile';
+  }
+  return 'clinic';
+}
+
+function getBasePath(initialPath) {
+  const cleaned = String(initialPath || '/')
+    .replace(/\/index\.html$/, '')
+    .replace(/\/+$/, '');
+  const stripped = cleaned.replace(
+    /\/(opengym\/admin|opengym|bingo|admin|login|profile)$/,
+    ''
+  );
+  return stripped ? `${stripped}/` : '/';
+}
+
+function getRoutePath(basePath, target) {
+  if (target === 'clinic') return basePath;
+  if (target === 'clinic-admin') return `${basePath}admin/`;
+  if (target === 'opengym') return `${basePath}opengym/`;
+  if (target === 'opengym-admin') return `${basePath}opengym/admin/`;
+  if (target === 'login') return `${basePath}login/`;
+  if (target === 'profile') return `${basePath}profile/`;
+  if (target === 'bingo') return `${basePath}bingo/`;
+  return basePath;
+}
+
+function LoadingSpinner({ label = 'Loading...' }) {
+  return (
+    <div className="flex items-center justify-center py-24 text-slate-400">
+      <RefreshCw className="w-5 h-5 animate-spin mr-2" />
+      {label}
+    </div>
+  );
+}
+
+export default function App() {
+  const basePath = useMemo(() => getBasePath(window.location.pathname), []);
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+  const route = useMemo(() => getRouteFromPath(pathname), [pathname]);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    document.title = ROUTE_TITLES[route] || 'CCUC Clinic';
+  }, [route]);
+
+  const navigate = useCallback(
+    (target, search = '') => {
+      const nextPath = getRoutePath(basePath, target);
+      const nextUrl = `${nextPath}${search || ''}`;
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.pushState({}, '', nextUrl);
+      }
+      setPathname(nextPath);
+      window.scrollTo(0, 0);
+    },
+    [basePath]
+  );
+
+  // Bingo has its own standalone full-screen theme
+  if (route === 'bingo') {
+    return (
+      <Suspense fallback={<LoadingSpinner label="Loading Clinic Bingo..." />}>
+        <BingoApp />
+      </Suspense>
+    );
+  }
+
+  return <UnifiedApp route={route} basePath={basePath} navigate={navigate} />;
+}
+
+function UnifiedApp({ route, basePath, navigate }) {
+  const clinicStore = useMemo(() => createClinicStore(), []);
+  const openGymStore = useMemo(() => createOpenGymStore(), []);
+
+  const routeHref = useCallback(
+    (target, search = '') => `${getRoutePath(basePath, target)}${search || ''}`,
+    [basePath]
+  );
+
+  const onNavClick = useCallback(
+    (target, search = '') => (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      navigate(target, search);
+    },
+    [navigate]
+  );
+
+  const isOpenGymSection = route === 'opengym' || route === 'opengym-admin';
+  const isClinicAdminRoute = route === 'clinic-admin';
+  const isOpenGymAdminRoute = route === 'opengym-admin';
+  const isAnyAdminRoute = isClinicAdminRoute || isOpenGymAdminRoute;
+
+  // Shared auth state (cookie-backed across all routes)
+  const [playerSession, setPlayerSession] = useState(null);
+  const [clinicAdminSession, setClinicAdminSession] = useState(null);
+  const [openGymAdminSession, setOpenGymAdminSession] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  // Clinic Admin state
+  const [clinicAdminTab, setClinicAdminTab] = useState('sessions');
+  const [selectedClinicSessionId, setSelectedClinicSessionId] = useState(null);
+  const [clinicDashboard, setClinicDashboard] = useState(null);
+  const [loadingClinicDash, setLoadingClinicDash] = useState(false);
+
+  // Open Gym Admin state
+  const [openGymAdminTab, setOpenGymAdminTab] = useState('lottery');
+  const [openGymDashboard, setOpenGymDashboard] = useState(null);
+  const [loadingOpenGymDash, setLoadingOpenGymDash] = useState(false);
+
+  const [toast, setToast] = useState(null);
+
+  const showToast = useCallback((message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => {
+      setToast((curr) => (curr?.message === message ? null : curr));
+    }, 4500);
+  }, []);
+
+  // Load shared player + admin auth sessions once
+  useEffect(() => {
+    let active = true;
+    setAuthChecked(false);
+    Promise.all([
+      clinicStore.getPlayerSession().catch(() => null),
+      clinicStore.getAdminSession().catch(() => null),
+      openGymStore.getAdminSession().catch(() => null),
+    ]).then(([pSess, cAdmin, ogAdmin]) => {
+      if (!active) return;
+      setPlayerSession(pSess);
+      setClinicAdminSession(cAdmin);
+      setOpenGymAdminSession(ogAdmin);
+      setAuthChecked(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [clinicStore, openGymStore]);
+
+  // Clinic admin dashboard loader
+  const refreshClinicDashboard = useCallback(
+    async (overrideSessionId = selectedClinicSessionId) => {
+      if (!clinicAdminSession) return;
+      setLoadingClinicDash(true);
+      try {
+        const data = await clinicStore.loadAdminDashboard(overrideSessionId);
+        setClinicDashboard(data);
+        if (!overrideSessionId && data.activeSession) {
+          setSelectedClinicSessionId(data.activeSession.id);
+        }
+      } catch (err) {
+        showToast(err.message || 'Failed to load clinic admin data.', 'error');
+      } finally {
+        setLoadingClinicDash(false);
+      }
+    },
+    [clinicStore, clinicAdminSession, selectedClinicSessionId, showToast]
+  );
+
+  useEffect(() => {
+    if (isClinicAdminRoute && clinicAdminSession) {
+      refreshClinicDashboard(selectedClinicSessionId);
+    }
+  }, [isClinicAdminRoute, clinicAdminSession]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Open Gym admin dashboard loader
+  const refreshOpenGymDashboard = useCallback(async () => {
+    if (!openGymAdminSession) return;
+    setLoadingOpenGymDash(true);
+    try {
+      const data = await openGymStore.loadAdminDashboard();
+      setOpenGymDashboard(data);
+    } catch (err) {
+      showToast(err.message || 'Failed to load open gym admin data.', 'error');
+    } finally {
+      setLoadingOpenGymDash(false);
+    }
+  }, [openGymStore, openGymAdminSession, showToast]);
+
+  useEffect(() => {
+    if (isOpenGymAdminRoute && openGymAdminSession) {
+      refreshOpenGymDashboard();
+    }
+  }, [isOpenGymAdminRoute, openGymAdminSession, refreshOpenGymDashboard]);
+
+  const handleSignOut = async () => {
+    await clinicStore.signOutPlayer();
+    setPlayerSession(null);
+    setClinicAdminSession(null);
+    setOpenGymAdminSession(null);
+    setClinicDashboard(null);
+    setOpenGymDashboard(null);
+    showToast('Signed out.');
+    if (route === 'profile') {
+      navigate('clinic');
+    }
+  };
+
+  const isSignedIn = Boolean(playerSession || clinicAdminSession || openGymAdminSession);
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* Unified Top Navigation Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 sm:gap-6">
+            <a
+              href={routeHref(isOpenGymSection ? 'opengym' : 'clinic')}
+              onClick={onNavClick(isOpenGymSection ? 'opengym' : 'clinic')}
+              className="flex items-center gap-3 hover:opacity-90 transition"
+            >
+              <CcucLogo className="w-10 h-10 shrink-0 shadow-md rounded-full" />
+              <div className="hidden sm:block font-bold text-white leading-tight">
+                {isOpenGymSection ? 'CCUC Open Gym' : 'CCUC Clinic'}
+              </div>
+            </a>
+
+            <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 p-1">
+              <a
+                href={routeHref('clinic')}
+                onClick={onNavClick('clinic')}
+                className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                  !isOpenGymSection
+                    ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+                }`}
+              >
+                Clinic
+              </a>
+              <a
+                href={routeHref('opengym')}
+                onClick={onNavClick('opengym')}
+                className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                  isOpenGymSection
+                    ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+                }`}
+              >
+                Open Gym
+              </a>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Back to Sign-Up Form on sub-pages */}
+            {(isClinicAdminRoute || route === 'login' || route === 'profile') && (
+              <a
+                href={routeHref('clinic')}
+                onClick={onNavClick('clinic')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Sign-Up Form
+              </a>
+            )}
+            {isOpenGymAdminRoute && (
+              <a
+                href={routeHref('opengym')}
+                onClick={onNavClick('opengym')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Sign-Up Form
+              </a>
+            )}
+
+            {/* Admin link for the respective section */}
+            {authChecked && !isAnyAdminRoute && (
+              isOpenGymSection ? (
+                openGymAdminSession && (
+                  <a
+                    href={routeHref('opengym-admin')}
+                    onClick={onNavClick('opengym-admin')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Admin
+                  </a>
+                )
+              ) : (
+                clinicAdminSession && (
+                  <a
+                    href={routeHref('clinic-admin')}
+                    onClick={onNavClick('clinic-admin')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Admin
+                  </a>
+                )
+              )
+            )}
+
+            {/* My Profile (Clinic pages only) / Log In */}
+            {authChecked && !isAnyAdminRoute && (
+              playerSession ? (
+                !isOpenGymSection && route !== 'profile' && (
+                  <a
+                    href={routeHref('profile')}
+                    onClick={onNavClick('profile')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition"
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    My Profile
+                  </a>
+                )
+              ) : (
+                route !== 'login' && (
+                  <a
+                    href={routeHref('login')}
+                    onClick={onNavClick('login')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    Log In
+                  </a>
+                )
+              )
+            )}
+
+            {isSignedIn && (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign Out
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm">
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm shadow-2xl flex items-center gap-2.5 ${
+              toast.type === 'error'
+                ? 'border-rose-500/40 bg-rose-950/95 text-rose-100'
+                : 'border-emerald-500/40 bg-emerald-950/95 text-emerald-100'
+            }`}
+          >
+            {toast.type === 'error' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+            )}
+            <span>{toast.message}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Main Route Content */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8">
+        <Suspense fallback={<LoadingSpinner />}>
+          {route === 'clinic' ? (
+            <ClinicSignup
+              store={clinicStore}
+              playerSession={playerSession}
+              onNavigate={navigate}
+            />
+          ) : route === 'opengym' ? (
+            <OpenGymSignup
+              store={openGymStore}
+              clinicStore={clinicStore}
+              playerSession={playerSession}
+              onNavigate={navigate}
+            />
+          ) : route === 'login' ? (
+            !authChecked ? (
+              <LoadingSpinner label="Checking session..." />
+            ) : playerSession ? (
+              <div className="max-w-md mx-auto py-12 text-center space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
+                <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+                <h1 className="text-lg font-bold text-white">You&apos;re already logged in</h1>
+                <div className="flex items-center justify-center gap-3">
+                  <a
+                    href={routeHref('clinic')}
+                    onClick={onNavClick('clinic')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition"
+                  >
+                    Go to Sign-Up Form
+                  </a>
+                  <a
+                    href={routeHref('profile')}
+                    onClick={onNavClick('profile')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-5 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-700 transition"
+                  >
+                    My Profile
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <PlayerLogin
+                store={clinicStore}
+                onSuccess={async (sess) => {
+                  setPlayerSession(sess);
+                  // Also refresh admin status in case this phone is linked to an admin
+                  Promise.all([
+                    clinicStore.getAdminSession().catch(() => null),
+                    openGymStore.getAdminSession().catch(() => null),
+                  ]).then(([cAdm, ogAdm]) => {
+                    if (cAdm) setClinicAdminSession(cAdm);
+                    if (ogAdm) setOpenGymAdminSession(ogAdm);
+                  });
+                  const nextParam = new URLSearchParams(window.location.search).get('next');
+                  if (nextParam && nextParam.includes('opengym')) {
+                    navigate('opengym');
+                  } else if (nextParam && nextParam.includes('profile')) {
+                    navigate('profile');
+                  } else {
+                    navigate('clinic');
+                  }
+                }}
+              />
+            )
+          ) : route === 'profile' ? (
+            !authChecked ? (
+              <LoadingSpinner label="Checking session..." />
+            ) : !playerSession ? (
+              <PlayerLogin
+                store={clinicStore}
+                onSuccess={(sess) => {
+                  setPlayerSession(sess);
+                  showToast('Signed in!');
+                }}
+              />
+            ) : (
+              <PlayerProfile store={clinicStore} onSignOut={handleSignOut} />
+            )
+          ) : isClinicAdminRoute ? (
+            !authChecked ? (
+              <LoadingSpinner label="Checking admin session..." />
+            ) : !clinicAdminSession ? (
+              <AdminLogin
+                store={clinicStore}
+                title="Clinic Admin Sign In"
+                onSuccess={(sess) => {
+                  setClinicAdminSession(sess);
+                  showToast('Signed in to Clinic Admin Dashboard.');
+                }}
+              />
+            ) : (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setClinicAdminTab('sessions')}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                        clinicAdminTab === 'sessions'
+                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Calendar className="w-4 h-4" />
+                      Clinic Weeks &amp; Lottery
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setClinicAdminTab('players')}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                        clinicAdminTab === 'players'
+                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Users className="w-4 h-4" />
+                      Manage Players
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setClinicAdminTab('admins')}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                        clinicAdminTab === 'admins'
+                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      Admins
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => refreshClinicDashboard(selectedClinicSessionId)}
+                    className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 hover:bg-slate-800 transition"
+                    title="Refresh dashboard"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 ${loadingClinicDash ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+
+                {!clinicDashboard ? (
+                  <LoadingSpinner label="Loading clinic dashboard..." />
+                ) : clinicAdminTab === 'sessions' ? (
+                  <ClinicAdminSessionsTab
+                    store={clinicStore}
+                    data={clinicDashboard}
+                    selectedSessionId={selectedClinicSessionId}
+                    onSelectSession={setSelectedClinicSessionId}
+                    onRefresh={refreshClinicDashboard}
+                    onToast={showToast}
+                  />
+                ) : clinicAdminTab === 'players' ? (
+                  <ClinicAdminPlayersTab
+                    store={clinicStore}
+                    players={clinicDashboard.players}
+                    onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
+                    onToast={showToast}
+                  />
+                ) : (
+                  <AdminManagersPanel
+                    store={clinicStore}
+                    scope="clinic"
+                    players={clinicDashboard.players}
+                    onToast={showToast}
+                  />
+                )}
+              </div>
+            )
+          ) : !authChecked ? (
+            <LoadingSpinner label="Checking admin session..." />
+          ) : !openGymAdminSession ? (
+            <AdminLogin
+              store={openGymStore}
+              title="Open Gym Admin Sign In"
+              onSuccess={(sess) => {
+                setOpenGymAdminSession(sess);
+                showToast('Signed in to Open Gym Admin Dashboard.');
+              }}
+            />
+          ) : (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOpenGymAdminTab('lottery')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                      openGymAdminTab === 'lottery'
+                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Shuffle className="w-4 h-4" />
+                    Lottery &amp; Sign-Ups
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setOpenGymAdminTab('players')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                      openGymAdminTab === 'players'
+                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                    Players, Blacklist &amp; Notes
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setOpenGymAdminTab('teams')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                      openGymAdminTab === 'teams'
+                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Scale className="w-4 h-4" />
+                    Teams, Autobalance &amp; Scores
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setOpenGymAdminTab('admins')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                      openGymAdminTab === 'admins'
+                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    Admins
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={refreshOpenGymDashboard}
+                  className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 hover:bg-slate-800 transition"
+                  title="Refresh dashboard"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${loadingOpenGymDash ? 'animate-spin' : ''}`}
+                  />
+                </button>
+              </div>
+
+              {!openGymDashboard ? (
+                <LoadingSpinner label="Loading open gym dashboard..." />
+              ) : openGymAdminTab === 'lottery' ? (
+                <OpenGymAdminLotteryTab
+                  store={openGymStore}
+                  data={openGymDashboard}
+                  onRefresh={refreshOpenGymDashboard}
+                  onToast={showToast}
+                />
+              ) : openGymAdminTab === 'players' ? (
+                <OpenGymAdminPlayersTab
+                  store={openGymStore}
+                  players={openGymDashboard.players}
+                  onRefresh={refreshOpenGymDashboard}
+                  onToast={showToast}
+                />
+              ) : openGymAdminTab === 'teams' ? (
+                <OpenGymAdminTeamsTab
+                  store={openGymStore}
+                  data={openGymDashboard}
+                  onRefresh={refreshOpenGymDashboard}
+                  onToast={showToast}
+                />
+              ) : (
+                <AdminManagersPanel
+                  store={openGymStore}
+                  scope="opengym"
+                  players={openGymDashboard.players}
+                  onToast={showToast}
+                />
+              )}
+            </div>
+          )}
+        </Suspense>
+      </main>
+    </div>
+  );
+}

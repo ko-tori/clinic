@@ -1,0 +1,1319 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  Lock,
+  Unlock,
+  Shuffle,
+  RotateCcw,
+  Plus,
+  UserPlus,
+  Users,
+  CheckCircle2,
+  Clock,
+  Trash2,
+  ArrowUpCircle,
+  ArrowDownCircle,
+  Calendar,
+  Ticket,
+  Star,
+  Copy,
+  AlertTriangle,
+} from 'lucide-react';
+import {
+  DEFAULT_EVENT_TIME,
+  DEFAULT_INTERMEDIATE_CAP,
+  DEFAULT_LOCATION,
+  DEFAULT_PITY_TICKETS_GAIN,
+  formatDateTime,
+  formatPhone,
+  formatSessionDate,
+  fromDateTimeLocalValue,
+  getAlternatingLevelForDate,
+  getDefaultSignupClosesAt,
+  getNextAlternatingSessionDefaults,
+  getSessionWindowState,
+  playerLotteryWeight,
+  toDateTimeLocalValue,
+} from '../../lib/clinicAlgorithms';
+import PlayerSelector from '../PlayerSelector';
+
+export default function AdminSessionsTab({
+  store,
+  data,
+  selectedSessionId,
+  onSelectSession,
+  onRefresh,
+  onToast,
+}) {
+  const { sessions = [], activeSession, players = [], signups = [] } = data;
+  const [busy, setBusy] = useState(false);
+
+  // Latest session chronologically for alternating Saturday defaults
+  const latestSession = sessions[0] || null;
+  const nextDefaults = useMemo(
+    () => getNextAlternatingSessionDefaults(latestSession),
+    [latestSession]
+  );
+
+  // New Week Form state
+  const [showNewForm, setShowNewForm] = useState(false);
+  const [newDate, setNewDate] = useState(nextDefaults.sessionDate);
+  const [newLevel, setNewLevel] = useState(nextDefaults.level);
+  const [newTitle, setNewTitle] = useState(nextDefaults.title);
+  const [newEventTime, setNewEventTime] = useState(DEFAULT_EVENT_TIME);
+  const [newLocation, setNewLocation] = useState(DEFAULT_LOCATION);
+  const [newCap, setNewCap] = useState(DEFAULT_INTERMEDIATE_CAP);
+  const [newPityGain, setNewPityGain] = useState(DEFAULT_PITY_TICKETS_GAIN);
+  const [newOpensAt, setNewOpensAt] = useState('');
+  const [newClosesAt, setNewClosesAt] = useState(
+    () => getDefaultSignupClosesAt(nextDefaults.sessionDate).closesLocal
+  );
+  const [newIsOpen, setNewIsOpen] = useState(true);
+
+  useEffect(() => {
+    if (!showNewForm) {
+      setNewDate(nextDefaults.sessionDate);
+      setNewLevel(nextDefaults.level);
+      setNewTitle(nextDefaults.title);
+      setNewOpensAt('');
+      setNewClosesAt(getDefaultSignupClosesAt(nextDefaults.sessionDate).closesLocal);
+      setNewIsOpen(true);
+    }
+  }, [nextDefaults, showNewForm]);
+
+  // Edit active session window state
+  const [showWindowEditor, setShowWindowEditor] = useState(false);
+  const [editOpensAt, setEditOpensAt] = useState('');
+  const [editClosesAt, setEditClosesAt] = useState('');
+
+  // Lottery controls
+  const [lotteryCap, setLotteryCap] = useState(
+    activeSession?.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP
+  );
+  const [pityGain, setPityGain] = useState(
+    activeSession?.pity_tickets_gain ?? DEFAULT_PITY_TICKETS_GAIN
+  );
+
+  useEffect(() => {
+    setLotteryCap(activeSession?.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP);
+    setPityGain(activeSession?.pity_tickets_gain ?? DEFAULT_PITY_TICKETS_GAIN);
+  }, [activeSession?.id, activeSession?.intermediate_slot_cap, activeSession?.pity_tickets_gain]);
+
+  // Manual add player form
+  const [showAddPlayer, setShowAddPlayer] = useState(false);
+  const [addExistingPhone, setAddExistingPhone] = useState('');
+  const [addName, setAddName] = useState('');
+  const [addPhone, setAddPhone] = useState('');
+  const [addSkillLevel, setAddSkillLevel] = useState('Beginner');
+  const [addStatus, setAddStatus] = useState('confirmed');
+
+  const signedUpPhones = useMemo(
+    () => new Set(signups.map((s) => s.player_phone)),
+    [signups]
+  );
+
+  const availableExistingPlayers = useMemo(
+    () => players.filter((p) => !signedUpPhones.has(p.phone)),
+    [players, signedUpPhones]
+  );
+
+  const stats = useMemo(() => {
+    const confirmed = signups.filter((s) => s.status === 'confirmed');
+    const lotteryPending = signups
+      .filter((s) => s.status === 'lottery_pending')
+      .sort(
+        (a, b) =>
+          (b.player?.extra_tickets || 0) - (a.player?.extra_tickets || 0) ||
+          a.player.name.localeCompare(b.player.name)
+      );
+    const selected = signups
+      .filter((s) => s.status === 'selected')
+      .sort((a, b) => a.player.name.localeCompare(b.player.name));
+    const waitlisted = signups
+      .filter((s) => s.status === 'waitlisted')
+      .sort((a, b) => (a.waitlist_order || 999) - (b.waitlist_order || 999));
+
+    const groupCounts = {};
+    for (const s of signups) {
+      if (s.group_id) groupCounts[s.group_id] = (groupCounts[s.group_id] || 0) + 1;
+    }
+    const groupLabels = {};
+    let groupIdx = 0;
+    for (const [gid, count] of Object.entries(groupCounts)) {
+      if (count > 1) {
+        const letter = String.fromCharCode(65 + (groupIdx % 26));
+        groupLabels[gid] = `Group ${letter} (${count})`;
+        groupIdx++;
+      }
+    }
+
+    const guaranteedPendingCount = lotteryPending.filter((s) => s.is_guaranteed).length;
+
+    return {
+      confirmed,
+      lotteryPending,
+      selected,
+      waitlisted,
+      groupLabels,
+      guaranteedPendingCount,
+    };
+  }, [signups]);
+
+  const handleCopyRoster = async () => {
+    if (!activeSession) return;
+    const lines = [
+      `*${activeSession.title}* (${formatSessionDate(activeSession.session_date)}${
+        activeSession.event_time ? ` · ${activeSession.event_time}` : ''
+      })`,
+      activeSession.location || DEFAULT_LOCATION,
+    ];
+
+    if (stats.confirmed.length > 0) {
+      lines.push(
+        '',
+        `*${isBeginnerSession ? 'Confirmed Beginners' : 'Confirmed Roster'} (${stats.confirmed.length}):*`,
+        ...stats.confirmed.map((s, idx) => `${idx + 1}. ${s.player.name}`)
+      );
+    }
+
+    if (isBeginnerSession && stats.selected.length > 0) {
+      lines.push(
+        '',
+        `*Selected Intermediates (${stats.selected.length}/${activeSession.intermediate_slot_cap}):*`,
+        ...stats.selected.map((s, idx) => `${idx + 1}. ${s.player.name}`)
+      );
+    }
+
+    if (isBeginnerSession && stats.waitlisted.length > 0) {
+      lines.push(
+        '',
+        `*Intermediate Waitlist (${stats.waitlisted.length}):*`,
+        ...stats.waitlisted.map(
+          (s, idx) => `#${s.waitlist_order ?? idx + 1} ${s.player.name}`
+        )
+      );
+    }
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      onToast('Roster copied to clipboard!');
+    } catch {
+      onToast('Could not copy to clipboard.', 'error');
+    }
+  };
+
+  const windowState = getSessionWindowState(activeSession);
+  const isBeginnerSession = activeSession?.level === 'Beginner';
+
+  const runAction = async (fn, successMsg) => {
+    setBusy(true);
+    try {
+      await fn();
+      await onRefresh(selectedSessionId);
+      if (successMsg) onToast(successMsg);
+    } catch (err) {
+      onToast(err.message || 'Action failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleNewDateChange = (dateStr) => {
+    setNewDate(dateStr);
+    const suggestedLevel = getAlternatingLevelForDate(dateStr);
+    setNewLevel(suggestedLevel);
+    setNewClosesAt(getDefaultSignupClosesAt(dateStr).closesLocal);
+    if (newTitle === 'Beginner Clinic' || newTitle === 'Intermediate Clinic' || !newTitle.trim()) {
+      setNewTitle(`${suggestedLevel} Clinic`);
+    }
+  };
+
+  const handleNewLevelChange = (lvl) => {
+    setNewLevel(lvl);
+    if (newTitle === 'Beginner Clinic' || newTitle === 'Intermediate Clinic' || !newTitle.trim()) {
+      setNewTitle(`${lvl} Clinic`);
+    }
+  };
+
+  const handleCreateSession = async (e) => {
+    e.preventDefault();
+    const opensISO = fromDateTimeLocalValue(newOpensAt);
+    const closesISO = fromDateTimeLocalValue(newClosesAt);
+    if (opensISO && closesISO && new Date(closesISO) <= new Date(opensISO)) {
+      onToast('Close time must be after open time.', 'error');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const created = await store.createNewSession({
+        title: newTitle.trim() || `${newLevel} Clinic`,
+        level: newLevel,
+        sessionDate: newDate,
+        eventTime: newEventTime.trim() || DEFAULT_EVENT_TIME,
+        location: newLocation.trim() || DEFAULT_LOCATION,
+        intermediateSlotCap: Number(newCap) || DEFAULT_INTERMEDIATE_CAP,
+        pityTicketsGain: Number(newPityGain) || DEFAULT_PITY_TICKETS_GAIN,
+        isOpen: newIsOpen,
+        signupOpensAt: opensISO,
+        signupClosesAt: closesISO,
+      });
+      setShowNewForm(false);
+      setNewOpensAt('');
+      setNewClosesAt('');
+      onSelectSession(created.id);
+      await onRefresh(created.id);
+      onToast(`Created ${created.title} (${formatSessionDate(created.session_date)}).`);
+    } catch (err) {
+      onToast(err.message || 'Failed to create clinic session.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveWindow = async (e) => {
+    e.preventDefault();
+    if (!activeSession) return;
+    const opensISO = fromDateTimeLocalValue(editOpensAt);
+    const closesISO = fromDateTimeLocalValue(editClosesAt);
+    if (opensISO && closesISO && new Date(closesISO) <= new Date(opensISO)) {
+      onToast('Close time must be after open time.', 'error');
+      return;
+    }
+    await runAction(
+      () =>
+        store.updateSession(activeSession.id, {
+          signup_opens_at: opensISO,
+          signup_closes_at: closesISO,
+        }),
+      'Sign-up window updated.'
+    );
+    setShowWindowEditor(false);
+  };
+
+  const handleDrawLottery = async () => {
+    if (!activeSession) return;
+    if (stats.lotteryPending.length === 0) {
+      onToast('No pending Intermediate sign-ups to draw.', 'error');
+      return;
+    }
+    await runAction(async () => {
+      const res = await store.runIntermediateLottery(
+        activeSession.id,
+        Number(lotteryCap) || DEFAULT_INTERMEDIATE_CAP,
+        Number(pityGain) >= 0 ? Number(pityGain) : DEFAULT_PITY_TICKETS_GAIN
+      );
+      onToast(
+        `Lottery drawn! Selected ${res.selectedCount} Intermediate player(s), waitlisted ${res.waitlistedCount} (+${pityGain} pity ticket${Number(pityGain) === 1 ? '' : 's'}).`
+      );
+    });
+  };
+
+  const handleResetLottery = async () => {
+    if (!activeSession) return;
+    if (
+      !window.confirm(
+        'Reset the Intermediate lottery for this session? This returns selected/waitlisted players to pending and restores their previous pity tickets.'
+      )
+    ) {
+      return;
+    }
+    await runAction(
+      () => store.resetIntermediateLottery(activeSession.id),
+      'Intermediate lottery reset and pity tickets restored.'
+    );
+  };
+
+  const handleManualAdd = async (e) => {
+    e.preventDefault();
+    if (!activeSession) return;
+
+    let name = addName.trim();
+    let phone = addPhone.trim();
+    let skillLevel = addSkillLevel;
+
+    if (addExistingPhone) {
+      const found = players.find((p) => p.phone === addExistingPhone);
+      if (found) {
+        name = found.name;
+        phone = found.phone;
+        skillLevel = found.skill_level;
+      }
+    }
+
+    await runAction(async () => {
+      await store.addManualSignup(activeSession.id, {
+        name,
+        phone,
+        skillLevel,
+        status: addStatus,
+      });
+      setAddExistingPhone('');
+      setAddName('');
+      setAddPhone('');
+      setShowAddPlayer(false);
+    }, `Added ${name} to session.`);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top Bar: Session Switcher + New Week Button */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Clinic Week
+            </label>
+            <select
+              value={activeSession?.id || ''}
+              onChange={(e) => {
+                onSelectSession(e.target.value);
+                onRefresh(e.target.value);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+            >
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {formatSessionDate(s.session_date)} — {s.title} ({s.level})
+                  {s.is_active ? ' ★ Live' : ''}
+                </option>
+              ))}
+            </select>
+
+            {activeSession && !activeSession.is_active && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  runAction(
+                    () => store.setActiveSession(activeSession.id),
+                    `Set "${activeSession.title}" as the active public sign-up week.`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
+              >
+                <Star className="w-3.5 h-3.5" />
+                Set Live
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowNewForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition"
+            >
+              <Plus className="w-4 h-4" />
+              New Clinic Week
+            </button>
+          </div>
+        </div>
+
+        {/* New Week Creation Form */}
+        {showNewForm && (
+          <form
+            onSubmit={handleCreateSession}
+            className="rounded-xl border border-cyan-500/30 bg-slate-950/80 p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-white">
+                  Set Up Next Saturday Clinic
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Defaults alternate Beginner / Intermediate every Saturday (starting Sat
+                  12/5 Beginner). Creating a week makes it live on{' '}
+                  <code className="text-cyan-300">/clinic</code>.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Saturday Date</label>
+                <input
+                  type="date"
+                  required
+                  value={newDate}
+                  onChange={(e) => handleNewDateChange(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Clinic Level</label>
+                <select
+                  value={newLevel}
+                  onChange={(e) => handleNewLevelChange(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  <option value="Beginner">Beginner</option>
+                  <option value="Intermediate">Intermediate</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Session Title</label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Beginner Clinic"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Time</label>
+                <input
+                  type="text"
+                  value={newEventTime}
+                  onChange={(e) => setNewEventTime(e.target.value)}
+                  placeholder="9am-1pm"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Location</label>
+                <input
+                  type="text"
+                  value={newLocation}
+                  onChange={(e) => setNewLocation(e.target.value)}
+                  placeholder="CCUC South"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+
+              {newLevel === 'Beginner' && (
+                <>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Intermediate Lottery Cap
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="40"
+                      value={newCap}
+                      onChange={(e) => setNewCap(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Pity Tickets per Loss
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="20"
+                      value={newPityGain}
+                      onChange={(e) => setNewPityGain(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Sign-Up Opens (optional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={newOpensAt}
+                  onChange={(e) => setNewOpensAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Sign-Up Closes (optional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={newClosesAt}
+                  onChange={(e) => setNewClosesAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newIsOpen}
+                  onChange={(e) => setNewIsOpen(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-900 text-cyan-500"
+                />
+                Open sign-ups immediately
+              </label>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewForm(false)}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  Create &amp; Activate Week
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Active Session Details & Controls */}
+      {activeSession && (
+        <>
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-xl font-bold text-white">{activeSession.title}</h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
+                      isBeginnerSession
+                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                        : 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                    }`}
+                  >
+                    {activeSession.level}
+                  </span>
+                  {activeSession.is_active && (
+                    <span className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-xs font-semibold text-cyan-300">
+                      Live
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5" />
+                    {formatSessionDate(activeSession.session_date)} · {activeSession.event_time}
+                  </span>
+                  <span>{activeSession.location}</span>
+                  {(activeSession.signup_opens_at || activeSession.signup_closes_at) && (
+                    <span className="inline-flex items-center gap-1 text-cyan-300">
+                      <Clock className="w-3.5 h-3.5" />
+                      {activeSession.signup_opens_at
+                        ? formatDateTime(activeSession.signup_opens_at)
+                        : 'Now'}{' '}
+                      –{' '}
+                      {activeSession.signup_closes_at
+                        ? formatDateTime(activeSession.signup_closes_at)
+                        : 'Manual close'}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction(
+                      () =>
+                        store.updateSession(activeSession.id, {
+                          is_open: !activeSession.is_open,
+                        }),
+                      activeSession.is_open
+                        ? 'Sign-ups closed.'
+                        : 'Sign-ups opened.'
+                    )
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    windowState === 'open'
+                      ? 'border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                      : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  }`}
+                >
+                  {activeSession.is_open ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      Close Sign-Ups
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="w-3.5 h-3.5" />
+                      Open Sign-Ups
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditOpensAt(toDateTimeLocalValue(activeSession.signup_opens_at));
+                    setEditClosesAt(toDateTimeLocalValue(activeSession.signup_closes_at));
+                    setShowWindowEditor((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Window
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAddPlayer((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Add Player
+                </button>
+
+                {(stats.confirmed.length > 0 || stats.selected.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleCopyRoster}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 transition"
+                    title="Copy formatted roster for WhatsApp / group chat"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy Roster
+                  </button>
+                )}
+
+                {sessions.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          `Delete "${activeSession.title}" (${formatSessionDate(activeSession.session_date)}) and all its sign-ups?`
+                        )
+                      ) {
+                        return;
+                      }
+                      runAction(async () => {
+                        await store.deleteSession(activeSession.id);
+                        onSelectSession(null);
+                      }, 'Session deleted.');
+                    }}
+                    className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-rose-300 hover:bg-rose-500/20 transition"
+                    title="Delete session"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Summary KPIs */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                <div className="text-[11px] text-slate-400">
+                  {isBeginnerSession ? 'Confirmed Beginners' : 'Confirmed Players'}
+                </div>
+                <div className="text-xl font-bold text-emerald-300 mt-0.5">
+                  {stats.confirmed.length}
+                </div>
+              </div>
+
+              {isBeginnerSession && (
+                <>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">Intermediate Pending</div>
+                    <div className="text-xl font-bold text-amber-300 mt-0.5">
+                      {stats.lotteryPending.length}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">
+                      Intermediate Selected
+                    </div>
+                    <div className="text-xl font-bold text-cyan-300 mt-0.5">
+                      {stats.selected.length} / {activeSession.intermediate_slot_cap}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-[11px] text-slate-400">Intermediate Waitlist</div>
+                    <div className="text-xl font-bold text-slate-300 mt-0.5">
+                      {stats.waitlisted.length}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Window Editor */}
+            {showWindowEditor && (
+              <form
+                onSubmit={handleSaveWindow}
+                className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 flex flex-wrap items-end gap-3"
+              >
+                <div className="flex-1 min-w-[180px]">
+                  <label className="block text-xs text-slate-400 mb-1">Opens At</label>
+                  <input
+                    type="datetime-local"
+                    value={editOpensAt}
+                    onChange={(e) => setEditOpensAt(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div className="flex-1 min-w-[180px]">
+                  <label className="block text-xs text-slate-400 mb-1">Closes At</label>
+                  <input
+                    type="datetime-local"
+                    value={editClosesAt}
+                    onChange={(e) => setEditClosesAt(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                >
+                  Save Window
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditOpensAt('');
+                    setEditClosesAt('');
+                  }}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                >
+                  Clear
+                </button>
+              </form>
+            )}
+
+            {/* Manual Add Player Form */}
+            {showAddPlayer && (
+              <form
+                onSubmit={handleManualAdd}
+                className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 space-y-3"
+              >
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  Manually Add Player to Session
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Existing Player (optional)
+                    </label>
+                    <PlayerSelector
+                      players={availableExistingPlayers}
+                      value={players.find((item) => item.phone === addExistingPhone) || null}
+                      onChange={(p) => {
+                        if (p) {
+                          setAddExistingPhone(p.phone);
+                          setAddName(p.name);
+                          setAddPhone(p.phone);
+                          setAddSkillLevel(p.skill_level);
+                          setAddStatus(
+                            isBeginnerSession && p.skill_level === 'Intermediate'
+                              ? 'lottery_pending'
+                              : 'confirmed'
+                          );
+                        } else {
+                          setAddExistingPhone('');
+                          setAddName('');
+                          setAddPhone('');
+                        }
+                      }}
+                      placeholder="Search existing player by name or phone..."
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Name</label>
+                    <input
+                      type="text"
+                      required={!addExistingPhone}
+                      value={addName}
+                      onChange={(e) => {
+                        setAddExistingPhone('');
+                        setAddName(e.target.value);
+                      }}
+                      placeholder="Full Name"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Phone</label>
+                    <input
+                      type="tel"
+                      required={!addExistingPhone}
+                      value={addPhone}
+                      onChange={(e) => {
+                        setAddExistingPhone('');
+                        setAddPhone(e.target.value);
+                      }}
+                      placeholder="10-digit phone"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Status</label>
+                    <select
+                      value={addStatus}
+                      onChange={(e) => setAddStatus(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    >
+                      <option value="confirmed">Confirmed</option>
+                      {isBeginnerSession && (
+                        <>
+                          <option value="lottery_pending">Intermediate Lottery</option>
+                          <option value="selected">Selected (Intermediate)</option>
+                          <option value="waitlisted">Waitlisted</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  {!addExistingPhone && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-400">New Player Level:</span>
+                      <select
+                        value={addSkillLevel}
+                        onChange={(e) => setAddSkillLevel(e.target.value)}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                      >
+                        <option value="Beginner">Beginner</option>
+                        <option value="Intermediate">Intermediate</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPlayer(false)}
+                      className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                    >
+                      Add to Roster
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* Beginner Clinic: Intermediate Pity Lottery Panel */}
+          {isBeginnerSession && (
+            <div className="rounded-2xl border border-cyan-500/30 bg-slate-900/80 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Ticket className="w-5 h-5 text-cyan-400" />
+                    Intermediate Player Lottery (Pity System)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Each player gets <strong className="text-slate-200">1 + pity tickets</strong>{' '}
+                    entries. Winners reset to 0 pity tickets; waitlisted players gain{' '}
+                    <strong className="text-cyan-300">+{pityGain}</strong> pity ticket
+                    {Number(pityGain) === 1 ? '' : 's'} for next time.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-300">
+                    <span>Max Slots:</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="40"
+                      value={lotteryCap}
+                      onChange={(e) => setLotteryCap(e.target.value)}
+                      className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white text-center"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-xs text-slate-300">
+                    <span>Pity +</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="20"
+                      value={pityGain}
+                      onChange={(e) => setPityGain(e.target.value)}
+                      className="w-14 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white text-center"
+                    />
+                  </div>
+
+                  {stats.guaranteedPendingCount > 0 && (() => {
+                    const effectiveCap = Number(lotteryCap) || 0;
+                    const available = Math.max(0, effectiveCap - stats.selected.length);
+                    const overCap = stats.guaranteedPendingCount > available;
+                    return (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                          overCap
+                            ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                            : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                        }`}
+                        title={
+                          overCap
+                            ? `Guaranteed entries (${stats.guaranteedPendingCount}) exceed available slots (${available})`
+                            : `${stats.guaranteedPendingCount} of ${available} available slots guaranteed`
+                        }
+                      >
+                        {overCap ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-300" />
+                        ) : (
+                          <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
+                        )}
+                        {stats.guaranteedPendingCount} / {available} guaranteed
+                      </span>
+                    );
+                  })()}
+
+                  <button
+                    type="button"
+                    disabled={busy || stats.lotteryPending.length === 0}
+                    onClick={handleDrawLottery}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 transition"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    Draw Lottery ({stats.lotteryPending.length})
+                  </button>
+
+                  {(activeSession.lottery_drawn_at ||
+                    stats.selected.length > 0 ||
+                    stats.waitlisted.length > 0) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleResetLottery}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset Draw
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Pending Lottery Pool */}
+              {stats.lotteryPending.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                    Pending Lottery Entries ({stats.lotteryPending.length})
+                  </div>
+                  <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                    {stats.lotteryPending.map((s) => {
+                      const extra = s.player?.extra_tickets || 0;
+                      const weight = playerLotteryWeight(extra);
+                      return (
+                        <div
+                          key={s.id}
+                          className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-white">{s.player.name}</span>
+                            <span className="text-xs text-slate-400">
+                              {formatPhone(s.player_phone)}
+                            </span>
+                            {s.group_id && stats.groupLabels[s.group_id] && (
+                              <span className="rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                                {stats.groupLabels[s.group_id]}
+                              </span>
+                            )}
+                            <span className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
+                              {weight}x weight ({extra} pity)
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                runAction(
+                                  () =>
+                                    store.toggleLotteryGuaranteed(activeSession.id, {
+                                      signupId: s.id,
+                                      groupId: s.group_id || null,
+                                      isGuaranteed: !s.is_guaranteed,
+                                    }),
+                                  s.is_guaranteed
+                                    ? `Removed guaranteed entry for ${
+                                        s.group_id && stats.groupLabels[s.group_id]
+                                          ? stats.groupLabels[s.group_id]
+                                          : s.player.name
+                                      }.`
+                                    : `Marked ${
+                                        s.group_id && stats.groupLabels[s.group_id]
+                                          ? stats.groupLabels[s.group_id]
+                                          : s.player.name
+                                      } for guaranteed entry.`
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                                s.is_guaranteed
+                                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                                  : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                              }`}
+                              title="Guarantee entry when the lottery is drawn"
+                            >
+                              <Star
+                                className={`w-3 h-3 ${s.is_guaranteed ? 'fill-amber-300 text-amber-300' : ''}`}
+                              />
+                              {s.is_guaranteed ? 'Guaranteed' : 'Guarantee'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                runAction(
+                                  () => store.updateSignupStatus(s.id, 'selected', null),
+                                  `Manually selected ${s.player.name}.`
+                                )
+                              }
+                              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                              title="Manually select"
+                            >
+                              Select
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                runAction(
+                                  () => store.removeSignup(s.id),
+                                  `Removed ${s.player.name}.`
+                                )
+                              }
+                              className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                              title="Remove signup"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Selected Intermediate Players */}
+              {stats.selected.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                    Selected Intermediate Players ({stats.selected.length}/
+                    {activeSession.intermediate_slot_cap})
+                  </div>
+                  <div className="divide-y divide-slate-800/80 rounded-xl border border-cyan-500/25 bg-cyan-950/15 overflow-hidden">
+                    {stats.selected.map((s, idx) => (
+                      <div
+                        key={s.id}
+                        className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-cyan-400/70 w-5">{idx + 1}.</span>
+                          <span className="font-medium text-white">{s.player.name}</span>
+                          <span className="text-xs text-slate-400">
+                            {formatPhone(s.player_phone)}
+                          </span>
+                          {s.group_id && stats.groupLabels[s.group_id] && (
+                            <span className="rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                              {stats.groupLabels[s.group_id]}
+                            </span>
+                          )}
+                          {s.lottery_weight && (
+                            <span className="text-[11px] text-slate-400">
+                              (drawn at {Number(s.lottery_weight)}x)
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () =>
+                                  store.updateSignupStatus(
+                                    s.id,
+                                    'waitlisted',
+                                    stats.waitlisted.length + 1
+                                  ),
+                                `Moved ${s.player.name} to waitlist.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/20"
+                          >
+                            <ArrowDownCircle className="w-3.5 h-3.5" />
+                            Waitlist
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.removeSignup(s.id),
+                                `Removed ${s.player.name}.`
+                              )
+                            }
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Waitlisted Intermediate Players */}
+              {stats.waitlisted.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Intermediate Waitlist ({stats.waitlisted.length})
+                  </div>
+                  <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                    {stats.waitlisted.map((s, idx) => (
+                      <div
+                        key={s.id}
+                        className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-slate-500 w-6">
+                            #{s.waitlist_order ?? idx + 1}
+                          </span>
+                          <span className="font-medium text-slate-200">{s.player.name}</span>
+                          <span className="text-xs text-slate-400">
+                            {formatPhone(s.player_phone)}
+                          </span>
+                          {s.group_id && stats.groupLabels[s.group_id] && (
+                            <span className="rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                              {stats.groupLabels[s.group_id]}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-cyan-300/80">
+                            Now {s.player?.extra_tickets || 0} pity tickets
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.updateSignupStatus(s.id, 'selected', null),
+                                `Promoted ${s.player.name} from waitlist.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            <ArrowUpCircle className="w-3.5 h-3.5" />
+                            Promote
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.removeSignup(s.id),
+                                `Removed ${s.player.name}.`
+                              )
+                            }
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {stats.lotteryPending.length === 0 &&
+                stats.selected.length === 0 &&
+                stats.waitlisted.length === 0 && (
+                  <p className="text-xs text-slate-500 italic">
+                    No Intermediate players have signed up for this Beginner clinic yet.
+                  </p>
+                )}
+            </div>
+          )}
+
+          {/* Confirmed Roster List */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              {isBeginnerSession ? 'Confirmed Beginners' : 'Confirmed Sign-Ups'} (
+              {stats.confirmed.length})
+            </h3>
+
+            {stats.confirmed.length === 0 ? (
+              <div className="py-8 text-center text-sm text-slate-500">
+                No confirmed sign-ups yet for this session.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                {stats.confirmed.map((s, idx) => (
+                  <div
+                    key={s.id}
+                    className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
+                      <span className="font-medium text-white">{s.player.name}</span>
+                      <span className="text-xs text-slate-400">
+                        {formatPhone(s.player_phone)}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium border ${
+                          s.player.skill_level === 'Intermediate'
+                            ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                            : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                        }`}
+                      >
+                        {s.player.skill_level}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          () => store.removeSignup(s.id),
+                          `Removed ${s.player.name}.`
+                        )
+                      }
+                      className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      title="Remove signup"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

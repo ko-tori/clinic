@@ -1,0 +1,784 @@
+import React, { useState, useMemo } from 'react';
+import {
+  Scale,
+  Trophy,
+  Trash2,
+  ArrowLeftRight,
+  CheckCircle2,
+  Sparkles,
+  Users,
+  RotateCcw,
+  GripVertical,
+} from 'lucide-react';
+import {
+  DEFAULT_NUM_TEAMS,
+  DEFAULT_RATING,
+  autoBalanceTeams,
+  calculateMatchRatingUpdate,
+  generateRoundRobinMatchups,
+} from '../../lib/opengymAlgorithms';
+
+const TEAM_COLORS = [
+  'border-cyan-500/40 bg-cyan-500/10 text-cyan-300',
+  'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+  'border-amber-500/40 bg-amber-500/10 text-amber-300',
+  'border-violet-500/40 bg-violet-500/10 text-violet-300',
+  'border-rose-500/40 bg-rose-500/10 text-rose-300',
+  'border-blue-500/40 bg-blue-500/10 text-blue-300',
+];
+
+export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
+  const { activeSession, signups, matches } = data;
+  const [numTeams, setNumTeams] = useState(DEFAULT_NUM_TEAMS);
+  const [busy, setBusy] = useState(false);
+
+  // Matchup score recorder state
+  const [teamA, setTeamA] = useState(1);
+  const [teamB, setTeamB] = useState(2);
+  const [scoreA, setScoreA] = useState('21');
+  const [scoreB, setScoreB] = useState('17');
+
+  // Click-to-swap helper
+  const [swapSource, setSwapSource] = useState(null);
+
+  // Drag-and-drop state
+  const [draggingSignup, setDraggingSignup] = useState(null);
+  const [dragOverZone, setDragOverZone] = useState(null); // null | 'unassigned' | teamNumber (1..N)
+
+  const selectedSignups = useMemo(
+    () => signups.filter((s) => s.status === 'selected' && s.player),
+    [signups]
+  );
+
+  const teamBuckets = useMemo(() => {
+    const buckets = {};
+    for (let t = 1; t <= numTeams; t++) buckets[t] = [];
+    const unassigned = [];
+
+    for (const s of selectedSignups) {
+      const t = s.team_number;
+      if (t && t >= 1 && t <= numTeams) {
+        buckets[t].push(s);
+      } else {
+        unassigned.push(s);
+      }
+    }
+
+    // Sort each team by hidden rating descending
+    for (let t = 1; t <= numTeams; t++) {
+      buckets[t].sort(
+        (a, b) => Number(b.player?.rating || DEFAULT_RATING) - Number(a.player?.rating || DEFAULT_RATING)
+      );
+    }
+
+    return { buckets, unassigned };
+  }, [selectedSignups, numTeams]);
+
+  const teamAvgs = useMemo(() => {
+    const avgs = {};
+    for (let t = 1; t <= numTeams; t++) {
+      const list = teamBuckets.buckets[t];
+      avgs[t] =
+        list.length > 0
+          ? list.reduce((sum, s) => sum + Number(s.player?.rating || DEFAULT_RATING), 0) /
+            list.length
+          : 0;
+    }
+    return avgs;
+  }, [teamBuckets, numTeams]);
+
+  const ratingSpread = useMemo(() => {
+    const activeAvgs = Object.values(teamAvgs).filter((v) => v > 0);
+    if (activeAvgs.length < 2) return 0;
+    return Math.round((Math.max(...activeAvgs) - Math.min(...activeAvgs)) * 10) / 10;
+  }, [teamAvgs]);
+
+  const standings = useMemo(() => {
+    const table = {};
+    for (let t = 1; t <= numTeams; t++) {
+      table[t] = { team: t, wins: 0, losses: 0, pf: 0, pa: 0 };
+    }
+    for (const m of matches) {
+      if (!table[m.team_a]) table[m.team_a] = { team: m.team_a, wins: 0, losses: 0, pf: 0, pa: 0 };
+      if (!table[m.team_b]) table[m.team_b] = { team: m.team_b, wins: 0, losses: 0, pf: 0, pa: 0 };
+      table[m.team_a].pf += Number(m.score_a);
+      table[m.team_a].pa += Number(m.score_b);
+      table[m.team_b].pf += Number(m.score_b);
+      table[m.team_b].pa += Number(m.score_a);
+      if (Number(m.score_a) > Number(m.score_b)) {
+        table[m.team_a].wins += 1;
+        table[m.team_b].losses += 1;
+      } else if (Number(m.score_b) > Number(m.score_a)) {
+        table[m.team_b].wins += 1;
+        table[m.team_a].losses += 1;
+      }
+    }
+    return Object.values(table).sort(
+      (a, b) => b.wins - a.wins || (b.pf - b.pa) - (a.pf - a.pa)
+    );
+  }, [matches, numTeams]);
+
+  const roundRobin = useMemo(() => generateRoundRobinMatchups(numTeams), [numTeams]);
+
+  const matchPreview = useMemo(() => {
+    const listA = teamBuckets.buckets[teamA] || [];
+    const listB = teamBuckets.buckets[teamB] || [];
+    if (teamA === teamB || listA.length === 0 || listB.length === 0) return null;
+    return calculateMatchRatingUpdate(
+      listA.map((s) => Number(s.player?.rating || DEFAULT_RATING)),
+      listB.map((s) => Number(s.player?.rating || DEFAULT_RATING)),
+      Number(scoreA),
+      Number(scoreB)
+    );
+  }, [teamBuckets, teamA, teamB, scoreA, scoreB]);
+
+  const handleAutoBalance = async () => {
+    if (selectedSignups.length < 2) {
+      onToast('Select players via the lottery first before autobalancing teams.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = selectedSignups.map((s) => ({
+        signupId: s.id,
+        playerId: s.player_phone,
+        name: s.player?.name || 'Player',
+        rating: Number(s.player?.rating || DEFAULT_RATING),
+      }));
+      const balanced = autoBalanceTeams(payload, numTeams);
+      await store.updateTeamAssignments(balanced.assignments);
+      await onRefresh();
+      onToast(
+        `Autobalanced ${selectedSignups.length} players into ${numTeams} teams (rating spread: ${balanced.spread} pts).`
+      );
+    } catch (err) {
+      onToast(err.message || 'Autobalance failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearTeams = async () => {
+    setBusy(true);
+    try {
+      const cleared = {};
+      selectedSignups.forEach((s) => {
+        cleared[s.id] = null;
+      });
+      await store.updateTeamAssignments(cleared);
+      await onRefresh();
+      onToast('Cleared all team assignments.');
+    } catch (err) {
+      onToast(err.message || 'Failed to clear teams.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMovePlayer = async (signupId, newTeam) => {
+    setBusy(true);
+    try {
+      await store.updateTeamAssignments({ [signupId]: newTeam ? Number(newTeam) : null });
+      await onRefresh();
+    } catch (err) {
+      onToast(err.message || 'Failed to move player.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDragStart = (e, signup) => {
+    setDraggingSignup(signup);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', signup.id);
+  };
+
+  const handleDragEnd = () => {
+    setDraggingSignup(null);
+    setDragOverZone(null);
+  };
+
+  const handleDragOverZone = (e, zone) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverZone !== zone) {
+      setDragOverZone(zone);
+    }
+  };
+
+  const handleDropOnZone = async (e, targetZone) => {
+    e.preventDefault();
+    const signupId = e.dataTransfer.getData('text/plain') || draggingSignup?.id;
+    const currentTeam = draggingSignup?.team_number || null;
+    const nextTeam = targetZone === 'unassigned' ? null : Number(targetZone);
+
+    setDraggingSignup(null);
+    setDragOverZone(null);
+
+    if (!signupId || currentTeam === nextTeam) return;
+    await handleMovePlayer(signupId, nextTeam);
+  };
+
+  const handleSwapClick = async (signup) => {
+    if (!swapSource) {
+      setSwapSource(signup);
+      return;
+    }
+    if (swapSource.id === signup.id) {
+      setSwapSource(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      await store.updateTeamAssignments({
+        [swapSource.id]: signup.team_number || null,
+        [signup.id]: swapSource.team_number || null,
+      });
+      setSwapSource(null);
+      await onRefresh();
+      onToast(`Swapped ${swapSource.player?.name} and ${signup.player?.name}.`);
+    } catch (err) {
+      onToast(err.message || 'Swap failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecordMatch = async (e) => {
+    e.preventDefault();
+    if (!activeSession) return;
+    if (Number(teamA) === Number(teamB)) {
+      onToast('Team A and Team B must be different teams.', 'error');
+      return;
+    }
+    const listA = teamBuckets.buckets[teamA] || [];
+    const listB = teamBuckets.buckets[teamB] || [];
+    if (listA.length === 0 || listB.length === 0) {
+      onToast('Both teams must have at least 1 player assigned.', 'error');
+      return;
+    }
+    const sA = Number(scoreA);
+    const sB = Number(scoreB);
+    if (Number.isNaN(sA) || Number.isNaN(sB) || sA < 0 || sB < 0) {
+      onToast('Enter valid non-negative scores.', 'error');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const match = await store.recordMatch({
+        sessionId: activeSession.id,
+        teamA: Number(teamA),
+        teamB: Number(teamB),
+        scoreA: sA,
+        scoreB: sB,
+        teamAPlayers: listA.map((s) => s.player),
+        teamBPlayers: listB.map((s) => s.player),
+      });
+      await onRefresh();
+      onToast(
+        `Match recorded (Team ${teamA} ${sA}–${sB} Team ${teamB}). Ratings updated (${
+          match.rating_delta_a >= 0 ? '+' : ''
+        }${match.rating_delta_a} / ${match.rating_delta_b >= 0 ? '+' : ''}${
+          match.rating_delta_b
+        }).`
+      );
+    } catch (err) {
+      onToast(err.message || 'Failed to record match.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteMatch = async (match) => {
+    if (
+      !window.confirm(
+        `Undo match Team ${match.team_a} (${match.score_a}) vs Team ${match.team_b} (${match.score_b}) and revert all player rating changes?`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await store.deleteMatch(match.id);
+      await onRefresh();
+      onToast('Match deleted and player ratings reverted.');
+    } catch (err) {
+      onToast(err.message || 'Failed to undo match.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (selectedSignups.length === 0) {
+    return (
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-10 text-center space-y-2">
+        <Users className="w-8 h-8 text-slate-500 mx-auto" />
+        <h2 className="text-lg font-semibold text-white">No Selected Players Yet</h2>
+        <p className="text-sm text-slate-400 max-w-md mx-auto">
+          Close the sign-up form and run the 32-player lottery in the{' '}
+          <strong className="text-slate-200">Lottery & Sign-Ups</strong> tab first. Once
+          players are selected, you can arrange or autobalance teams and record matchups here.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Top Team Builder Controls */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <Scale className="w-5 h-5 text-cyan-400" />
+            Team Arrangement & Autobalance
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            {selectedSignups.length} selected players · Drag players between teams or use
+            Autobalance · Rating spread:{' '}
+            <strong className="text-cyan-300">{ratingSpread} pts</strong>
+            {swapSource && (
+              <span className="ml-2 text-amber-300">
+                · Click another player to swap with {swapSource.player?.name}
+              </span>
+            )}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            Teams:
+            <select
+              value={numTeams}
+              onChange={(e) => setNumTeams(Number(e.target.value))}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-cyan-500 focus:outline-none"
+            >
+              {[2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n} Teams
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleAutoBalance}
+            className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-lg shadow-cyan-500/15"
+          >
+            <Sparkles className="w-4 h-4" />
+            Autobalance by Rating
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleClearTeams}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700 transition"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Clear
+          </button>
+        </div>
+      </div>
+
+      {/* Unassigned Players Pool (also acts as a drop zone to bench a player) */}
+      {(teamBuckets.unassigned.length > 0 || draggingSignup?.team_number) && (
+        <div
+          onDragOver={(e) => handleDragOverZone(e, 'unassigned')}
+          onDragLeave={() => {
+            if (dragOverZone === 'unassigned') setDragOverZone(null);
+          }}
+          onDrop={(e) => handleDropOnZone(e, 'unassigned')}
+          className={`rounded-2xl border p-4 space-y-3 transition ${
+            dragOverZone === 'unassigned'
+              ? 'border-amber-400 bg-amber-500/10 ring-2 ring-amber-400/50'
+              : 'border-amber-500/30 bg-slate-900/80'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-amber-300">
+            <span>Unassigned Selected Players ({teamBuckets.unassigned.length})</span>
+            {draggingSignup?.team_number && (
+              <span className="text-[11px] font-normal normal-case text-amber-200">
+                Drop here to unassign
+              </span>
+            )}
+          </div>
+          {teamBuckets.unassigned.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {teamBuckets.unassigned.map((s) => (
+                <div
+                  key={s.id}
+                  draggable={!busy}
+                  onDragStart={(e) => handleDragStart(e, s)}
+                  onDragEnd={handleDragEnd}
+                  className={`flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs cursor-grab active:cursor-grabbing select-none transition ${
+                    draggingSignup?.id === s.id ? 'opacity-40 scale-95' : 'hover:border-slate-500'
+                  }`}
+                >
+                  <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span className="font-medium text-slate-100">{s.player?.name}</span>
+                  <span className="text-cyan-300">
+                    {Math.round(Number(s.player?.rating || DEFAULT_RATING))}
+                  </span>
+                  <select
+                    value=""
+                    disabled={busy}
+                    onChange={(e) => handleMovePlayer(s.id, e.target.value)}
+                    className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+                  >
+                    <option value="">Assign...</option>
+                    {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
+                      <option key={t} value={t}>
+                        Team {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4-Team Grid (each team card is a drop zone) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => {
+          const members = teamBuckets.buckets[t] || [];
+          const avg = teamAvgs[t];
+          const badgeStyle = TEAM_COLORS[(t - 1) % TEAM_COLORS.length];
+          const isOver = dragOverZone === t;
+
+          return (
+            <div
+              key={t}
+              onDragOver={(e) => handleDragOverZone(e, t)}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget) && dragOverZone === t) {
+                  setDragOverZone(null);
+                }
+              }}
+              onDrop={(e) => handleDropOnZone(e, t)}
+              className={`rounded-2xl border p-4 flex flex-col gap-3 transition ${
+                isOver
+                  ? 'border-cyan-400 bg-cyan-500/10 ring-2 ring-cyan-400/50'
+                  : 'border-slate-800 bg-slate-900/80'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${badgeStyle}`}
+                >
+                  Team {t} ({members.length})
+                </span>
+                <span className="text-xs text-slate-400">
+                  Avg:{' '}
+                  <strong className="text-white">
+                    {avg ? avg.toFixed(1) : '—'}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="divide-y divide-slate-800/80 flex-1 min-h-[120px]">
+                {members.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    {isOver ? `Drop to assign to Team ${t}` : 'Drag players here'}
+                  </p>
+                ) : (
+                  members.map((s) => {
+                    const isSwapSelected = swapSource?.id === s.id;
+                    const isDragging = draggingSignup?.id === s.id;
+                    return (
+                      <div
+                        key={s.id}
+                        draggable={!busy}
+                        onDragStart={(e) => handleDragStart(e, s)}
+                        onDragEnd={handleDragEnd}
+                        className={`py-2 flex items-center justify-between gap-2 text-xs cursor-grab active:cursor-grabbing select-none transition ${
+                          isDragging ? 'opacity-40' : ''
+                        } ${
+                          isSwapSelected ? 'bg-amber-500/10 -mx-2 px-2 rounded-lg' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <GripVertical className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-medium text-slate-100 truncate">
+                              {s.player?.name}
+                            </div>
+                            <div className="text-[11px] text-cyan-300/90">
+                              {Number(s.player?.rating || DEFAULT_RATING).toFixed(1)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleSwapClick(s)}
+                            title="Swap player with another player"
+                            className={`rounded p-1 transition ${
+                              isSwapSelected
+                                ? 'bg-amber-500 text-slate-950'
+                                : 'text-slate-500 hover:text-amber-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                          </button>
+
+                          <select
+                            value={t}
+                            disabled={busy}
+                            onChange={(e) => handleMovePlayer(s.id, e.target.value)}
+                            className="rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-[11px] text-slate-300"
+                          >
+                            <option value="">Bench</option>
+                            {Array.from({ length: numTeams }, (_, k) => k + 1).map((opt) => (
+                              <option key={opt} value={opt}>
+                                T{opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Matchup Score Recorder + Standings */}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+        {/* Record Matchup Form */}
+        <form
+          onSubmit={handleRecordMatch}
+          className="lg:col-span-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-white flex items-center gap-2">
+              <Trophy className="w-5 h-5 text-amber-400" />
+              Record Matchup Score (First to 21)
+            </h3>
+            <span className="text-xs text-slate-400">Updates hidden ratings</span>
+          </div>
+
+          {/* Round-Robin Quick Pickers */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+              Quick-Fill Round Robin Matchups
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {roundRobin.map((m, idx) => {
+                const active = Number(teamA) === m.teamA && Number(teamB) === m.teamB;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setTeamA(m.teamA);
+                      setTeamB(m.teamB);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                      active
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    R{m.round}: T{m.teamA} vs T{m.teamB}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2">
+              <label className="block text-xs text-slate-400">Team A</label>
+              <select
+                value={teamA}
+                onChange={(e) => setTeamA(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
+              >
+                {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
+                  <option key={t} value={t}>
+                    Team {t} (Avg {teamAvgs[t] ? teamAvgs[t].toFixed(1) : '—'})
+                  </option>
+                ))}
+              </select>
+              <label className="block text-xs text-slate-400 pt-1">Score A</label>
+              <input
+                type="number"
+                min={0}
+                max={99}
+                required
+                value={scoreA}
+                onChange={(e) => setScoreA(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xl font-bold text-white text-center focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2">
+              <label className="block text-xs text-slate-400">Team B</label>
+              <select
+                value={teamB}
+                onChange={(e) => setTeamB(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
+              >
+                {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
+                  <option key={t} value={t}>
+                    Team {t} (Avg {teamAvgs[t] ? teamAvgs[t].toFixed(1) : '—'})
+                  </option>
+                ))}
+              </select>
+              <label className="block text-xs text-slate-400 pt-1">Score B</label>
+              <input
+                type="number"
+                min={0}
+                max={99}
+                required
+                value={scoreB}
+                onChange={(e) => setScoreB(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xl font-bold text-white text-center focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Live Rating Delta Preview */}
+          {matchPreview && (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span className="text-slate-400">
+                Expected T{teamA} win: {(matchPreview.expectedA * 100).toFixed(0)}% · Margin{' '}
+                {matchPreview.marginMultiplier}x
+              </span>
+              <div className="flex items-center gap-3 font-semibold">
+                <span
+                  className={
+                    matchPreview.deltaA >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }
+                >
+                  Team {teamA}: {matchPreview.deltaA >= 0 ? '+' : ''}
+                  {matchPreview.deltaA}
+                </span>
+                <span
+                  className={
+                    matchPreview.deltaB >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }
+                >
+                  Team {teamB}: {matchPreview.deltaB >= 0 ? '+' : ''}
+                  {matchPreview.deltaB}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy || !matchPreview}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            Record Match & Update Player Ratings
+          </button>
+        </form>
+
+        {/* Session Standings + Match History */}
+        <div className="lg:col-span-2 space-y-4">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-white">Session Standings</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="py-1.5">Team</th>
+                    <th className="py-1.5 text-center">W-L</th>
+                    <th className="py-1.5 text-right">PF / PA</th>
+                    <th className="py-1.5 text-right">Diff</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {standings.map((row) => {
+                    const diff = row.pf - row.pa;
+                    return (
+                      <tr key={row.team}>
+                        <td className="py-2 font-semibold text-slate-100">
+                          Team {row.team}
+                        </td>
+                        <td className="py-2 text-center text-slate-200">
+                          {row.wins}–{row.losses}
+                        </td>
+                        <td className="py-2 text-right text-slate-400">
+                          {row.pf} / {row.pa}
+                        </td>
+                        <td
+                          className={`py-2 text-right font-semibold ${
+                            diff > 0
+                              ? 'text-emerald-400'
+                              : diff < 0
+                              ? 'text-rose-400'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {diff > 0 ? `+${diff}` : diff}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-white">
+              Recorded Matches ({matches.length})
+            </h3>
+            {matches.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                No matches recorded yet for this session.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-800/80 max-h-64 overflow-y-auto pr-1 space-y-1">
+                {matches.map((m) => (
+                  <div
+                    key={m.id}
+                    className="pt-2 first:pt-0 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-100">
+                        Team {m.team_a}{' '}
+                        <span className="text-emerald-300">{m.score_a}</span> –{' '}
+                        <span className="text-emerald-300">{m.score_b}</span> Team{' '}
+                        {m.team_b}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Avg {Number(m.team_a_avg_rating).toFixed(0)} vs{' '}
+                        {Number(m.team_b_avg_rating).toFixed(0)} · Δ{' '}
+                        {Number(m.rating_delta_a) >= 0 ? '+' : ''}
+                        {m.rating_delta_a} / {Number(m.rating_delta_b) >= 0 ? '+' : ''}
+                        {m.rating_delta_b}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleDeleteMatch(m)}
+                      className="rounded p-1.5 text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
+                      title="Undo match & revert ratings"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

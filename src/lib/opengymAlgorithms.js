@@ -1,0 +1,477 @@
+// Core algorithms for Open Gym:
+// 1. Phone normalization & formatting
+// 2. Blacklist helpers (4-week / 28-day window)
+// 3. Weighted group lottery (all-or-nothing groups of up to 4, higher odds after losses)
+// 4. Score-aware team Elo rating updates (first to 21)
+// 5. Team autobalancing (snake draft + pairwise local search optimization)
+
+export const DEFAULT_RATING = 1500;
+export const DEFAULT_CAPACITY = 32;
+export const DEFAULT_NUM_TEAMS = 4;
+export const DEFAULT_TARGET_SCORE = 21;
+export const BLACKLIST_DAYS = 28; // 4 weeks
+export const DEFAULT_PITY_TICKETS_GAIN = 5;
+export const DEFAULT_PITY_TICKETS_DECAY = 1;
+
+function toLocalISODate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Returns the upcoming Thursday (or today if today is Thursday) as YYYY-MM-DD.
+ */
+export function getNextThursdayISO(fromDate = new Date()) {
+  const d = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+  const daysUntilThu = (4 - d.getDay() + 7) % 7;
+  d.setDate(d.getDate() + daysUntilThu);
+  return toLocalISODate(d);
+}
+
+/**
+ * Returns the Thursday strictly after `dateStr` (YYYY-MM-DD), or the next upcoming
+ * Thursday if `dateStr` is omitted.
+ */
+export function getFollowingThursdayISO(dateStr) {
+  if (!dateStr) return getNextThursdayISO();
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  if (!y || !m || !d) return getNextThursdayISO();
+  const base = new Date(y, m - 1, d);
+  const daysToAdd = ((4 - base.getDay() + 7) % 7) || 7;
+  base.setDate(base.getDate() + daysToAdd);
+  return toLocalISODate(base);
+}
+
+/**
+ * Formats a YYYY-MM-DD date string as "Thu, Nov 26, 2026" without UTC shift.
+ */
+export function formatSessionDate(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+/**
+ * Formats a Date into a YYYY-MM-DDTHH:mm string in local time for <input type="datetime-local">.
+ */
+export function toDateTimeLocalValue(value) {
+  if (!value) return '';
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${day}T${hh}:${mm}`;
+}
+
+/**
+ * Converts a <input type="datetime-local"> string to an ISO UTC string (or null).
+ */
+export function fromDateTimeLocalValue(localStr) {
+  if (!localStr) return null;
+  const d = new Date(localStr);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/**
+ * Default sign-up window for a session date (typically Thursday):
+ * Opens Tuesday at 10:00 AM -> Closes Wednesday at 12:00 AM (local time).
+ */
+export function getDefaultSignupWindow(sessionDateStr) {
+  const [y, m, d] = String(sessionDateStr || getNextThursdayISO()).split('-').map(Number);
+  const eventDate = new Date(y, m - 1, d);
+  const daysBackToTuesday = ((eventDate.getDay() - 2 + 7) % 7) || 7;
+
+  const opens = new Date(eventDate);
+  opens.setDate(eventDate.getDate() - daysBackToTuesday);
+  opens.setHours(10, 0, 0, 0);
+
+  const closes = new Date(opens);
+  closes.setDate(opens.getDate() + 1);
+  closes.setHours(0, 0, 0, 0);
+
+  return {
+    opensLocal: toDateTimeLocalValue(opens),
+    closesLocal: toDateTimeLocalValue(closes),
+    opensISO: opens.toISOString(),
+    closesISO: closes.toISOString(),
+  };
+}
+
+/**
+ * Formats an ISO timestamp as e.g. "Tue, Dec 1, 10:00 AM".
+ */
+export function formatDateTime(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/**
+ * Returns 'open' | 'scheduled' | 'closed' combining manual is_open toggle with
+ * optional signup_opens_at / signup_closes_at window.
+ */
+export function getSessionWindowState(session, now = new Date()) {
+  if (!session || !session.is_open) return 'closed';
+  const t = now.getTime();
+  if (session.signup_opens_at) {
+    const opensAt = new Date(session.signup_opens_at).getTime();
+    if (!Number.isNaN(opensAt) && t < opensAt) return 'scheduled';
+  }
+  if (session.signup_closes_at) {
+    const closesAt = new Date(session.signup_closes_at).getTime();
+    if (!Number.isNaN(closesAt) && t >= closesAt) return 'closed';
+  }
+  return 'open';
+}
+
+export function isSessionEffectivelyOpen(session, now = new Date()) {
+  return getSessionWindowState(session, now) === 'open';
+}
+
+export function normalizePhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    return digits.slice(1);
+  }
+  return digits;
+}
+
+export function formatPhone(phone) {
+  const d = normalizePhone(phone);
+  if (d.length === 10) {
+    return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+  }
+  return phone || '';
+}
+
+export function isPlayerBlacklisted(player, now = new Date()) {
+  if (!player?.blacklisted_until) return false;
+  return new Date(player.blacklisted_until).getTime() > now.getTime();
+}
+
+export function blacklistDaysRemaining(player, now = new Date()) {
+  if (!isPlayerBlacklisted(player, now)) return 0;
+  const diffMs = new Date(player.blacklisted_until).getTime() - now.getTime();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+}
+
+export function fourWeeksFromNowISO(now = new Date()) {
+  const target = new Date(now.getTime() + BLACKLIST_DAYS * 24 * 60 * 60 * 1000);
+  return target.toISOString();
+}
+
+/**
+ * Lottery ticket count (weight) for a player based on their extra pity tickets.
+ * 0 extra tickets -> 1 entry, 5 extra tickets -> 6 entries, etc.
+ */
+export function playerLotteryWeight(extraTickets = 0) {
+  return 1 + Math.max(0, Number(extraTickets) || 0);
+}
+
+/**
+ * Weighted sampling without replacement by group (all-or-nothing).
+ * Groups larger than remaining spots are skipped and placed on the waitlist.
+ *
+ * @param {Array<{ groupId: string, members: Array<{ signupId: string, playerId: string, player: object }> }>} groups
+ * @param {number} capacity
+ * @param {() => number} rng
+ */
+export function runWeightedGroupLottery(groups, capacity = DEFAULT_CAPACITY, rng = Math.random) {
+  const now = new Date();
+  const blacklistedSignups = [];
+  const eligibleGroups = [];
+
+  for (const group of groups) {
+    const eligibleMembers = [];
+    for (const member of group.members) {
+      if (isPlayerBlacklisted(member.player, now)) {
+        blacklistedSignups.push({
+          signupId: member.signupId,
+          playerId: member.playerId,
+          weight: 0,
+        });
+      } else {
+        const w = playerLotteryWeight(member.player?.extra_tickets ?? 0);
+        eligibleMembers.push({
+          ...member,
+          weight: w,
+        });
+      }
+    }
+
+    if (eligibleMembers.length > 0) {
+      const avgWeight =
+        eligibleMembers.reduce((sum, m) => sum + m.weight, 0) / eligibleMembers.length;
+      eligibleGroups.push({
+        groupId: group.groupId,
+        members: eligibleMembers,
+        isGuaranteed: Boolean(group.isGuaranteed),
+        weight: Math.round(avgWeight * 100) / 100,
+      });
+    }
+  }
+
+  const selectedSignups = [];
+  const waitlistedSignups = [];
+  let spotsLeft = capacity;
+
+  // 1. Select all guaranteed groups first
+  const remaining = [];
+  for (const group of eligibleGroups) {
+    if (group.isGuaranteed) {
+      for (const member of group.members) {
+        selectedSignups.push({
+          signupId: member.signupId,
+          playerId: member.playerId,
+          weight: member.weight,
+        });
+      }
+      spotsLeft = Math.max(0, spotsLeft - group.members.length);
+    } else {
+      remaining.push(group);
+    }
+  }
+
+  // Pick groups weighted by group average weight until no remaining group fits
+  while (spotsLeft > 0) {
+    const candidates = remaining.filter((g) => g.members.length <= spotsLeft);
+    if (candidates.length === 0) break;
+
+    const totalWeight = candidates.reduce((sum, g) => sum + g.weight, 0);
+    let roll = rng() * totalWeight;
+    let chosen = candidates[candidates.length - 1];
+
+    for (const candidate of candidates) {
+      roll -= candidate.weight;
+      if (roll <= 0) {
+        chosen = candidate;
+        break;
+      }
+    }
+
+    for (const member of chosen.members) {
+      selectedSignups.push({
+        signupId: member.signupId,
+        playerId: member.playerId,
+        weight: member.weight,
+      });
+    }
+
+    spotsLeft -= chosen.members.length;
+    const idx = remaining.findIndex((g) => g.groupId === chosen.groupId);
+    if (idx !== -1) remaining.splice(idx, 1);
+  }
+
+  // Order remaining groups into a weighted waitlist for dropouts
+  let waitlistPos = 1;
+  while (remaining.length > 0) {
+    const totalWeight = remaining.reduce((sum, g) => sum + g.weight, 0);
+    let roll = rng() * totalWeight;
+    let chosen = remaining[remaining.length - 1];
+
+    for (const candidate of remaining) {
+      roll -= candidate.weight;
+      if (roll <= 0) {
+        chosen = candidate;
+        break;
+      }
+    }
+
+    for (const member of chosen.members) {
+      waitlistedSignups.push({
+        signupId: member.signupId,
+        playerId: member.playerId,
+        weight: member.weight,
+        waitlistOrder: waitlistPos++,
+      });
+    }
+
+    const idx = remaining.findIndex((g) => g.groupId === chosen.groupId);
+    if (idx !== -1) remaining.splice(idx, 1);
+  }
+
+  return {
+    selectedSignups,
+    waitlistedSignups,
+    blacklistedSignups,
+  };
+}
+
+/**
+ * Score-aware Team Elo rating update (typically first to 21).
+ * Uses team average ratings and a margin-of-victory multiplier based on point spread.
+ */
+export function calculateMatchRatingUpdate(
+  teamARatings,
+  teamBRatings,
+  scoreA,
+  scoreB,
+  kFactor = 24
+) {
+  const avgA =
+    teamARatings.length > 0
+      ? teamARatings.reduce((s, r) => s + Number(r), 0) / teamARatings.length
+      : DEFAULT_RATING;
+  const avgB =
+    teamBRatings.length > 0
+      ? teamBRatings.reduce((s, r) => s + Number(r), 0) / teamBRatings.length
+      : DEFAULT_RATING;
+
+  const sA = Number(scoreA) || 0;
+  const sB = Number(scoreB) || 0;
+
+  const expectedA = 1 / (1 + Math.pow(10, (avgB - avgA) / 400));
+  const actualA = sA > sB ? 1 : sA < sB ? 0 : 0.5;
+
+  const maxScore = Math.max(sA, sB, DEFAULT_TARGET_SCORE);
+  const marginMultiplier = 1 + Math.abs(sA - sB) / maxScore;
+
+  const rawDeltaA = kFactor * marginMultiplier * (actualA - expectedA);
+  const deltaA = Math.round(rawDeltaA * 100) / 100;
+  const deltaB = Math.round(-rawDeltaA * 100) / 100;
+
+  return {
+    avgA: Math.round(avgA * 100) / 100,
+    avgB: Math.round(avgB * 100) / 100,
+    expectedA: Math.round(expectedA * 1000) / 1000,
+    marginMultiplier: Math.round(marginMultiplier * 100) / 100,
+    deltaA,
+    deltaB,
+  };
+}
+
+/**
+ * Autobalance players into `numTeams` teams (default 4 teams of 8 for 32 players)
+ * by minimizing variance and spread of team average ratings.
+ *
+ * @param {Array<{ signupId: string, playerId: string, name: string, rating: number }>} players
+ * @param {number} numTeams
+ */
+export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS) {
+  const count = Math.max(2, Math.min(8, numTeams));
+  const sorted = [...players].sort((a, b) => Number(b.rating) - Number(a.rating));
+  const teams = Array.from({ length: count }, () => []);
+
+  // Phase 1: Snake draft for balanced sizes and strong initial solution
+  sorted.forEach((player, idx) => {
+    const round = Math.floor(idx / count);
+    const offset = idx % count;
+    const teamIdx = round % 2 === 0 ? offset : count - 1 - offset;
+    teams[teamIdx].push(player);
+  });
+
+  const teamAvg = (team) =>
+    team.length === 0
+      ? DEFAULT_RATING
+      : team.reduce((s, p) => s + Number(p.rating), 0) / team.length;
+
+  const globalAvg =
+    sorted.length === 0
+      ? DEFAULT_RATING
+      : sorted.reduce((s, p) => s + Number(p.rating), 0) / sorted.length;
+
+  const objective = () => {
+    const avgs = teams.map(teamAvg);
+    const variance = avgs.reduce((s, a) => s + Math.pow(a - globalAvg, 2), 0);
+    const spread = Math.max(...avgs) - Math.min(...avgs);
+    return variance + spread * 0.5;
+  };
+
+  // Phase 2: Pairwise swap local search until no improving swap exists
+  let improved = true;
+  let iterations = 0;
+  while (improved && iterations < 200) {
+    improved = false;
+    iterations++;
+    let bestScore = objective();
+
+    for (let t1 = 0; t1 < count; t1++) {
+      for (let t2 = t1 + 1; t2 < count; t2++) {
+        for (let i = 0; i < teams[t1].length; i++) {
+          for (let j = 0; j < teams[t2].length; j++) {
+            const tmp = teams[t1][i];
+            teams[t1][i] = teams[t2][j];
+            teams[t2][j] = tmp;
+
+            const newScore = objective();
+            if (newScore < bestScore - 1e-6) {
+              bestScore = newScore;
+              improved = true;
+            } else {
+              // Revert
+              teams[t2][j] = teams[t1][i];
+              teams[t1][i] = tmp;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const assignments = {};
+  teams.forEach((team, idx) => {
+    team.sort((a, b) => Number(b.rating) - Number(a.rating));
+    team.forEach((p) => {
+      assignments[p.signupId] = idx + 1;
+    });
+  });
+
+  const avgs = teams.map(teamAvg);
+  const spread = avgs.length > 0 ? Math.round((Math.max(...avgs) - Math.min(...avgs)) * 10) / 10 : 0;
+
+  return {
+    teams,
+    assignments,
+    spread,
+    globalAvg: Math.round(globalAvg * 10) / 10,
+  };
+}
+
+/**
+ * Generates standard round-robin matchups for 4 teams (or any N teams).
+ */
+export function generateRoundRobinMatchups(numTeams = 4) {
+  if (numTeams === 4) {
+    return [
+      { round: 1, court: 'Court 1', teamA: 1, teamB: 2 },
+      { round: 1, court: 'Court 2', teamA: 3, teamB: 4 },
+      { round: 2, court: 'Court 1', teamA: 1, teamB: 3 },
+      { round: 2, court: 'Court 2', teamA: 2, teamB: 4 },
+      { round: 3, court: 'Court 1', teamA: 1, teamB: 4 },
+      { round: 3, court: 'Court 2', teamA: 2, teamB: 3 },
+    ];
+  }
+
+  const matchups = [];
+  let idx = 0;
+  for (let a = 1; a <= numTeams; a++) {
+    for (let b = a + 1; b <= numTeams; b++) {
+      matchups.push({
+        round: Math.floor(idx / 2) + 1,
+        court: idx % 2 === 0 ? 'Court 1' : 'Court 2',
+        teamA: a,
+        teamB: b,
+      });
+      idx++;
+    }
+  }
+  return matchups;
+}
