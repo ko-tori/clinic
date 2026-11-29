@@ -10,6 +10,21 @@ export const DEFAULT_PITY_TICKETS_GAIN = 1;
 export const DEFAULT_EVENT_TIME = '9am-1pm';
 export const DEFAULT_LOCATION = 'CCUC South';
 
+/**
+ * Returns true if a player's name is missing or looks incomplete
+ * (e.g. blank, single word without a last name, or first/last initial only).
+ */
+export function isNameIncomplete(name) {
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return true;
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return true;
+  const first = parts[0].replace(/\.+$/, '');
+  const last = parts[parts.length - 1].replace(/\.+$/, '');
+  if (first.length < 2 || last.length < 2) return true;
+  return false;
+}
+
 function toLocalISODate(date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');

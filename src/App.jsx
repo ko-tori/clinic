@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
+import { isNameIncomplete } from './lib/clinicAlgorithms';
 import ClinicSignup from './components/clinic/ClinicSignup';
 import AdminLogin from './components/AdminLogin';
 import PlayerLogin from './components/PlayerLogin';
@@ -169,6 +170,7 @@ function UnifiedApp({ route, basePath, navigate }) {
 
   // Shared auth state (cookie-backed across all routes)
   const [playerSession, setPlayerSession] = useState(null);
+  const [playerProfileName, setPlayerProfileName] = useState(null); // null = not yet loaded
   const [clinicAdminSession, setClinicAdminSession] = useState(null);
   const [openGymAdminSession, setOpenGymAdminSession] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -212,6 +214,32 @@ function UnifiedApp({ route, basePath, navigate }) {
       active = false;
     };
   }, [clinicStore, openGymStore]);
+
+  // Fetch player's saved name whenever signed in so we can flag missing/incomplete names
+  useEffect(() => {
+    let active = true;
+    if (!playerSession) {
+      setPlayerProfileName(null);
+      return;
+    }
+    clinicStore
+      .getMyPlayerProfile()
+      .then((res) => {
+        if (!active) return;
+        if (res?.ok) {
+          setPlayerProfileName(res.player?.name || '');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [clinicStore, playerSession]);
+
+  const needsFullName =
+    Boolean(playerSession) &&
+    playerProfileName !== null &&
+    isNameIncomplete(playerProfileName);
 
   // Clinic admin dashboard loader
   const refreshClinicDashboard = useCallback(
@@ -367,17 +395,31 @@ function UnifiedApp({ route, basePath, navigate }) {
               )
             )}
 
-            {/* My Profile (Clinic pages only) / Log In */}
+            {/* My Profile / Log In */}
             {authChecked && !isAnyAdminRoute && (
               playerSession ? (
-                !isOpenGymSection && route !== 'profile' && (
+                route !== 'profile' && (
                   <a
                     href={routeHref('profile')}
                     onClick={onNavClick('profile')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition"
+                    title={needsFullName ? 'Please set your full name in your profile' : 'My Profile'}
+                    className={`relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      needsFullName
+                        ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                        : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    }`}
                   >
                     <User className="w-3.5 h-3.5" />
                     My Profile
+                    {needsFullName && (
+                      <span
+                        className="relative flex h-2 w-2 ml-0.5"
+                        aria-label="Action needed: set your full name"
+                      >
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
+                      </span>
+                    )}
                   </a>
                 )
               ) : (
@@ -430,6 +472,27 @@ function UnifiedApp({ route, basePath, navigate }) {
 
       {/* Main Route Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8">
+        {needsFullName && !isAnyAdminRoute && route !== 'profile' && route !== 'login' && (
+          <div className="max-w-2xl mx-auto mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-100">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                {!playerProfileName
+                  ? 'Please set your full name (first and last name) on your profile so coaches and groupmates can identify you.'
+                  : `Your profile name (“${playerProfileName}”) looks incomplete. Please update it to your full first and last name.`}
+              </span>
+            </div>
+            <a
+              href={routeHref('profile')}
+              onClick={onNavClick('profile')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 transition shrink-0"
+            >
+              <User className="w-3.5 h-3.5" />
+              Set Full Name
+            </a>
+          </div>
+        )}
+
         <Suspense fallback={<LoadingSpinner />}>
           {route === 'clinic' ? (
             <ClinicSignup
@@ -504,7 +567,11 @@ function UnifiedApp({ route, basePath, navigate }) {
                 }}
               />
             ) : (
-              <PlayerProfile store={clinicStore} onSignOut={handleSignOut} />
+              <PlayerProfile
+                store={clinicStore}
+                onSignOut={handleSignOut}
+                onNameUpdated={(nextName) => setPlayerProfileName(nextName)}
+              />
             )
           ) : isClinicAdminRoute ? (
             !authChecked ? (

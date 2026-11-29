@@ -20,6 +20,7 @@ import {
   formatDateTime,
   formatPhone,
   formatSessionDate,
+  isNameIncomplete,
 } from '../lib/clinicAlgorithms';
 
 function statusBadge(status, waitlistOrder) {
@@ -57,7 +58,7 @@ function statusBadge(status, waitlistOrder) {
   }
 }
 
-export default function PlayerProfile({ store, onSignOut }) {
+export default function PlayerProfile({ store, onSignOut, onNameUpdated }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -104,6 +105,7 @@ export default function PlayerProfile({ store, onSignOut }) {
       } else {
         setEditingName(false);
         setNameFeedback({ type: 'success', text: 'Name updated!' });
+        if (onNameUpdated) onNameUpdated(trimmed);
         await loadProfile();
       }
     } catch (err) {
@@ -155,6 +157,7 @@ export default function PlayerProfile({ store, onSignOut }) {
 
   const player = profile?.player || {};
   const notes = profile?.profile_notes || [];
+  const nameNeedsAttention = isNameIncomplete(player.name);
   const clinicCount = (profile?.clinic_history || []).filter(
     (s) => s.status === 'confirmed' || s.status === 'selected'
   ).length;
@@ -164,6 +167,37 @@ export default function PlayerProfile({ store, onSignOut }) {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
+      {/* Incomplete / Missing Full Name Callout */}
+      {nameNeedsAttention && !editingName && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 text-sm text-amber-100">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-amber-200">
+                {!player.name ? 'Set Your Full Name' : 'Complete Your Full Name'}
+              </p>
+              <p className="text-xs text-amber-100/85 mt-0.5">
+                {!player.name
+                  ? 'Please enter your first and last name so coaches and groupmates can recognize you on sign-up rosters.'
+                  : `Your current name (“${player.name}”) looks incomplete. Please update it to your full first and last name.`}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setNameDraft(player.name || '');
+              setNameFeedback(null);
+              setEditingName(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 transition shrink-0"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            {!player.name ? 'Set Full Name' : 'Update Name'}
+          </button>
+        </div>
+      )}
+
       {/* Player Identity Card */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -215,10 +249,24 @@ export default function PlayerProfile({ store, onSignOut }) {
                       setNameFeedback(null);
                       setEditingName(true);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700 transition"
+                    title={nameNeedsAttention ? 'Please enter your full first and last name' : 'Edit Name'}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      nameNeedsAttention
+                        ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                        : 'border border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                    }`}
                   >
                     <Pencil className="w-3 h-3" />
                     {player.name ? 'Edit Name' : 'Set Name'}
+                    {nameNeedsAttention && (
+                      <span
+                        className="relative flex h-2 w-2"
+                        aria-label="Action needed: set your full name"
+                      >
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
+                      </span>
+                    )}
                   </button>
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-semibold border ${
