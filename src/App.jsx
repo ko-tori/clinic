@@ -287,6 +287,17 @@ function UnifiedApp({ route, basePath, navigate }) {
     }
   }, [isOpenGymAdminRoute, openGymAdminSession, refreshOpenGymDashboard]);
 
+  const handleAccountDeleted = async () => {
+    await clinicStore.signOutPlayer().catch(() => {});
+    setPlayerSession(null);
+    setPlayerProfileName(null);
+    setClinicAdminSession(null);
+    setOpenGymAdminSession(null);
+    setClinicDashboard(null);
+    setOpenGymDashboard(null);
+    showToast('Your profile has been permanently deleted.');
+    navigate('clinic');
+  };
   const handleSignOut = async () => {
     await clinicStore.signOutPlayer();
     setPlayerSession(null);
@@ -570,6 +581,7 @@ function UnifiedApp({ route, basePath, navigate }) {
               <PlayerProfile
                 store={clinicStore}
                 onSignOut={handleSignOut}
+                onAccountDeleted={handleAccountDeleted}
                 onNameUpdated={(nextName) => setPlayerProfileName(nextName)}
               />
             )

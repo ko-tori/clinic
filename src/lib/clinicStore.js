@@ -167,6 +167,12 @@ function createSupabaseStore() {
       return data;
     },
 
+    async deleteMyPlayerAccount() {
+      const { data, error } = await supabase.rpc('delete_my_player_account');
+      if (error) throw error;
+      return data;
+    },
+
     async getPublicState() {
       const { data, error } = await supabase.rpc('get_public_clinic_state');
       if (error) throw error;

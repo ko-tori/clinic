@@ -67,4 +67,70 @@ create policy "bingo_admins_read_self" on public.bingo_admins
     )
   );
 
+-- 4. Allow logged-in players to permanently delete their own profile & account
+create or replace function public.delete_my_player_account()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_phone text;
+  v_is_admin boolean := false;
+  v_deleted_count int := 0;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'Not logged in.');
+  end if;
+
+  select public.normalize_phone(u.phone) into v_phone
+  from auth.users u
+  where u.id = v_uid;
+
+  if v_phone is null or length(v_phone) < 10 then
+    select public.normalize_phone(player_phone) into v_phone
+    from public.clinic_admins
+    where user_id = v_uid and player_phone is not null
+    limit 1;
+  end if;
+
+  if v_phone is null or length(v_phone) < 10 then
+    select public.normalize_phone(player_phone) into v_phone
+    from public.opengym_admins
+    where user_id = v_uid and player_phone is not null
+    limit 1;
+  end if;
+
+  if v_phone is null or length(v_phone) < 10 then
+    return jsonb_build_object('ok', false, 'error', 'Could not determine your player phone number.');
+  end if;
+
+  -- Cascades to clinic_signups, opengym_signups, profiles, ratings, notes, bingo_players
+  -- and sets *_admins.player_phone to NULL if linked.
+  delete from public.players where phone = v_phone;
+  get diagnostics v_deleted_count = row_count;
+
+  -- Also remove phone-only auth user if not an admin
+  select exists (
+    select 1 from public.clinic_admins where user_id = v_uid
+    union all
+    select 1 from public.opengym_admins where user_id = v_uid
+    union all
+    select 1 from public.bingo_admins where user_id = v_uid
+  ) into v_is_admin;
+
+  if not v_is_admin then
+    delete from auth.users where id = v_uid and (email is null or email = '');
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'deleted_player', v_deleted_count > 0
+  );
+end;
+$$;
+
+grant execute on function public.delete_my_player_account() to authenticated;
+
 notify pgrst, 'reload schema';

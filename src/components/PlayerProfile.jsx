@@ -15,6 +15,7 @@ import {
   Pencil,
   Save,
   X,
+  Trash2,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -58,7 +59,12 @@ function statusBadge(status, waitlistOrder) {
   }
 }
 
-export default function PlayerProfile({ store, onSignOut, onNameUpdated }) {
+export default function PlayerProfile({
+  store,
+  onSignOut,
+  onAccountDeleted,
+  onNameUpdated,
+}) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -67,6 +73,10 @@ export default function PlayerProfile({ store, onSignOut, onNameUpdated }) {
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
   const [nameFeedback, setNameFeedback] = useState(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -112,6 +122,32 @@ export default function PlayerProfile({ store, onSignOut, onNameUpdated }) {
       setNameFeedback({ type: 'error', text: err.message || 'Failed to update name.' });
     } finally {
       setSavingName(false);
+    }
+  };
+
+  const handleDeleteAccount = async (e) => {
+    e.preventDefault();
+    setDeleteError('');
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+      setDeleteError('Please type DELETE to confirm.');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      const res = await store.deleteMyPlayerAccount();
+      if (!res?.ok) {
+        setDeleteError(res?.error || 'Could not delete your profile.');
+        return;
+      }
+      if (onAccountDeleted) {
+        await onAccountDeleted();
+      } else if (onSignOut) {
+        await onSignOut();
+      }
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete profile.');
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -460,6 +496,84 @@ export default function PlayerProfile({ store, onSignOut, onNameUpdated }) {
               );
             })}
           </div>
+        )}
+      </div>
+
+      {/* Danger Zone: Delete Profile */}
+      <div className="rounded-2xl border border-rose-500/25 bg-slate-900/60 p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-rose-200 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-400" />
+              Delete My Profile
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Permanently delete your player profile, active sign-ups, pity tickets, ratings,
+              and session history. This cannot be undone.
+            </p>
+          </div>
+
+          {!showDeleteConfirm && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowDeleteConfirm(true);
+                setDeleteConfirmText('');
+                setDeleteError('');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 transition shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete My Profile
+            </button>
+          )}
+        </div>
+
+        {showDeleteConfirm && (
+          <form
+            onSubmit={handleDeleteAccount}
+            className="rounded-xl border border-rose-500/40 bg-rose-950/25 p-4 space-y-3"
+          >
+            <p className="text-xs text-rose-200">
+              Type <strong className="font-mono text-white">DELETE</strong> below to permanently
+              remove your player profile and sign out.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => {
+                  setDeleteConfirmText(e.target.value);
+                  setDeleteError('');
+                }}
+                placeholder="Type DELETE"
+                className="w-44 rounded-lg border border-rose-500/40 bg-slate-950 px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:border-rose-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={
+                  deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deletingAccount ? 'Deleting...' : 'Confirm Permanent Delete'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => {
+                  setShowDeleteConfirm(false);
+                  setDeleteConfirmText('');
+                  setDeleteError('');
+                }}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 transition"
+              >
+                Cancel
+              </button>
+            </div>
+            {deleteError && <p className="text-xs text-rose-300">{deleteError}</p>}
+          </form>
         )}
       </div>
     </div>
