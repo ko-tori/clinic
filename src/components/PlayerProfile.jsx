@@ -236,8 +236,8 @@ export default function PlayerProfile({
 
   const combinedHistory = useMemo(() => {
     if (!profile) return [];
-    const clinic = profile.clinic_history || [];
-    const opengym = profile.opengym_history || [];
+    const clinic = (profile.clinic_history || []).filter((s) => s.status !== 'withdrawn');
+    const opengym = (profile.opengym_history || []).filter((s) => s.status !== 'withdrawn');
     const all =
       historyFilter === 'clinic'
         ? clinic

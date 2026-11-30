@@ -308,14 +308,11 @@ function createSupabaseStore() {
       const historyByPhone = {};
 
       for (const s of allSignups) {
+        if (s.withdrawn_at) continue;
         const sess = sessionsById[s.session_id];
         const happened = hasSessionHappened(sess?.session_date);
 
-        if (
-          !s.withdrawn_at &&
-          (s.status === 'confirmed' || s.status === 'selected') &&
-          happened
-        ) {
+        if ((s.status === 'confirmed' || s.status === 'selected') && happened) {
           attendanceByPhone[s.player_phone] = (attendanceByPhone[s.player_phone] || 0) + 1;
         }
 
@@ -328,7 +325,7 @@ function createSupabaseStore() {
           session_date: sess?.session_date || null,
           event_time: sess?.event_time || null,
           location: sess?.location || null,
-          status: s.withdrawn_at ? 'withdrawn' : s.status,
+          status: s.status,
           waitlist_order: s.waitlist_order,
           created_at: s.created_at,
         });
