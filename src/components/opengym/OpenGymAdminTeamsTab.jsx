@@ -27,6 +27,30 @@ const TEAM_COLORS = [
   'border-blue-500/40 bg-blue-500/10 text-blue-300',
 ];
 
+const POSITION_META = {
+  Setter: { short: 'S', cls: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-200' },
+  'Outside Hitter': { short: 'OH', cls: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200' },
+  Opposite: { short: 'OPP', cls: 'bg-amber-500/15 border-amber-500/35 text-amber-200' },
+  'Middle Blocker': { short: 'MB', cls: 'bg-violet-500/15 border-violet-500/35 text-violet-200' },
+  'Libero / DS': { short: 'L/DS', cls: 'bg-rose-500/15 border-rose-500/35 text-rose-200' },
+};
+
+function PositionBadge({ position }) {
+  if (!position) return null;
+  const meta = POSITION_META[position] || {
+    short: position,
+    cls: 'bg-slate-800 border-slate-700 text-slate-300',
+  };
+  return (
+    <span
+      title={`Preferred Position: ${position}`}
+      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${meta.cls}`}
+    >
+      {meta.short}
+    </span>
+  );
+}
+
 export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
   const { activeSession, signups, matches } = data;
   const [numTeams, setNumTeams] = useState(DEFAULT_NUM_TEAMS);
@@ -419,6 +443,7 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
                 >
                   <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span className="font-medium text-slate-100">{s.player?.name}</span>
+                  <PositionBadge position={s.player?.preferred_position} />
                   <span className="text-cyan-300">
                     {Math.round(Number(s.player?.rating || DEFAULT_RATING))}
                   </span>
@@ -480,6 +505,35 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
                 </span>
               </div>
 
+              {(() => {
+                const posCounts = {};
+                for (const m of members) {
+                  const pos = m.player?.preferred_position;
+                  if (pos) posCounts[pos] = (posCounts[pos] || 0) + 1;
+                }
+                const entries = Object.entries(posCounts);
+                if (entries.length === 0) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5 -mt-1">
+                    {entries.map(([pos, cnt]) => {
+                      const meta = POSITION_META[pos] || {
+                        short: pos,
+                        cls: 'bg-slate-800 border-slate-700 text-slate-300',
+                      };
+                      return (
+                        <span
+                          key={pos}
+                          title={`${cnt} ${pos}`}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${meta.cls}`}
+                        >
+                          {cnt} {meta.short}
+                        </span>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
               <div className="divide-y divide-slate-800/80 flex-1 min-h-[120px]">
                 {members.length === 0 ? (
                   <p className="py-8 text-center text-xs text-slate-500">
@@ -507,8 +561,9 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
                             <div className="font-medium text-slate-100 truncate">
                               {s.player?.name}
                             </div>
-                            <div className="text-[11px] text-cyan-300/90">
-                              {Number(s.player?.rating || DEFAULT_RATING).toFixed(1)}
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-cyan-300/90">
+                              <span>{Number(s.player?.rating || DEFAULT_RATING).toFixed(1)}</span>
+                              <PositionBadge position={s.player?.preferred_position} />
                             </div>
                           </div>
                         </div>
