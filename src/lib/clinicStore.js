@@ -167,6 +167,14 @@ function createSupabaseStore() {
       return data;
     },
 
+    async updateMyPreferredPosition(position) {
+      const { data, error } = await supabase.rpc('update_my_preferred_position', {
+        p_position: position || '',
+      });
+      if (error) throw error;
+      return data;
+    },
+
     async deleteMyPlayerAccount() {
       const { data, error } = await supabase.rpc('delete_my_player_account');
       if (error) throw error;
@@ -226,7 +234,7 @@ function createSupabaseStore() {
             .order('created_at', { ascending: false }),
           supabase
             .from('players')
-            .select('phone, name, skill_level, updated_at')
+            .select('phone, name, skill_level, preferred_position, updated_at')
             .order('name', { ascending: true }),
           supabase
             .from('clinic_player_profiles')
@@ -279,6 +287,7 @@ function createSupabaseStore() {
           phone: p.phone,
           name: p.name,
           skill_level: p.skill_level || 'Beginner',
+          preferred_position: p.preferred_position || null,
           updated_at: p.updated_at,
           extra_tickets: prof.extra_tickets ?? 0,
           consecutive_losses: prof.consecutive_losses ?? 0,

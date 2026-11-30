@@ -10,6 +10,14 @@ export const DEFAULT_PITY_TICKETS_GAIN = 1;
 export const DEFAULT_EVENT_TIME = '9am-1pm';
 export const DEFAULT_LOCATION = 'CCUC South';
 
+export const VOLLEYBALL_POSITIONS = [
+  'Setter',
+  'Outside Hitter',
+  'Opposite',
+  'Middle Blocker',
+  'Libero / DS',
+];
+
 /**
  * Returns true if a player's name is missing or looks incomplete
  * (e.g. blank, single word without a last name, or first/last initial only).

@@ -22,6 +22,7 @@ import {
   formatPhone,
   formatSessionDate,
   isNameIncomplete,
+  VOLLEYBALL_POSITIONS,
 } from '../lib/clinicAlgorithms';
 
 function statusBadge(status, waitlistOrder) {
@@ -73,6 +74,8 @@ export default function PlayerProfile({
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
   const [nameFeedback, setNameFeedback] = useState(null);
+  const [savingPosition, setSavingPosition] = useState(false);
+  const [positionFeedback, setPositionFeedback] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
@@ -122,6 +125,45 @@ export default function PlayerProfile({
       setNameFeedback({ type: 'error', text: err.message || 'Failed to update name.' });
     } finally {
       setSavingName(false);
+    }
+  };
+
+  const handleSelectPosition = async (nextPosition) => {
+    setPositionFeedback(null);
+    setSavingPosition(true);
+    try {
+      const res = await store.updateMyPreferredPosition(nextPosition);
+      if (!res?.ok) {
+        setPositionFeedback({
+          type: 'error',
+          text: res?.error || 'Could not update preferred position.',
+        });
+      } else {
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                player: {
+                  ...prev.player,
+                  preferred_position: res.preferred_position || null,
+                },
+              }
+            : prev
+        );
+        setPositionFeedback({
+          type: 'success',
+          text: res.preferred_position
+            ? `Preferred position set to ${res.preferred_position}.`
+            : 'Preferred position cleared.',
+        });
+      }
+    } catch (err) {
+      setPositionFeedback({
+        type: 'error',
+        text: err.message || 'Failed to update preferred position.',
+      });
+    } finally {
+      setSavingPosition(false);
     }
   };
 
@@ -372,6 +414,52 @@ export default function PlayerProfile({
             <div className="text-[11px] text-slate-400">Open Gyms Attended</div>
             <div className="text-lg font-bold text-cyan-300 mt-0.5">{openGymCount}</div>
           </div>
+        </div>
+
+        {/* Preferred Position Selector */}
+        <div className="mt-5 pt-4 border-t border-slate-800/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Preferred Position
+            </span>
+            {player.preferred_position && (
+              <span className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300">
+                {player.preferred_position}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {['No Preference', ...VOLLEYBALL_POSITIONS].map((pos) => {
+              const isSelected =
+                pos === 'No Preference'
+                  ? !player.preferred_position
+                  : player.preferred_position === pos;
+              return (
+                <button
+                  key={pos}
+                  type="button"
+                  disabled={savingPosition}
+                  onClick={() => handleSelectPosition(pos === 'No Preference' ? '' : pos)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold border transition disabled:opacity-50 ${
+                    isSelected
+                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  {pos}
+                </button>
+              );
+            })}
+          </div>
+          {positionFeedback && (
+            <p
+              className={`text-xs ${
+                positionFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
+              }`}
+            >
+              {positionFeedback.text}
+            </p>
+          )}
         </div>
       </div>
 
