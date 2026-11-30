@@ -13,6 +13,7 @@ export default defineConfig({
         admin: resolve(import.meta.dirname, 'admin/index.html'),
         login: resolve(import.meta.dirname, 'login/index.html'),
         profile: resolve(import.meta.dirname, 'profile/index.html'),
+        requirements: resolve(import.meta.dirname, 'requirements/index.html'),
         opengym: resolve(import.meta.dirname, 'opengym/index.html'),
         opengymAdmin: resolve(import.meta.dirname, 'opengym/admin/index.html'),
         bingo: resolve(import.meta.dirname, 'bingo/index.html'),

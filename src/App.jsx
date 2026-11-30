@@ -32,6 +32,9 @@ const ClinicAdminPlayersTab = lazy(() =>
 const ClinicAdminPromotionsTab = lazy(() =>
   import('./components/clinic/ClinicAdminPromotionsTab')
 );
+const IntermediateRequirements = lazy(() =>
+  import('./components/clinic/IntermediateRequirements')
+);
 const OpenGymSignup = lazy(() => import('./components/opengym/OpenGymSignup'));
 const OpenGymAdminLotteryTab = lazy(() =>
   import('./components/opengym/OpenGymAdminLotteryTab')
@@ -52,6 +55,7 @@ const ROUTE_TITLES = {
   'opengym-admin': 'CCUC Open Gym Admin',
   login: 'Player Login · CCUC',
   profile: 'My Profile · CCUC',
+  requirements: 'Intermediate Requirements · CCUC Clinic',
   bingo: 'CCUC Clinic Bingo',
 };
 
@@ -75,6 +79,9 @@ function getRouteFromPath(rawPath) {
   if (path.endsWith('/profile') || path.endsWith('/profile/index.html')) {
     return 'profile';
   }
+  if (path.endsWith('/requirements') || path.endsWith('/requirements/index.html')) {
+    return 'requirements';
+  }
   return 'clinic';
 }
 
@@ -83,7 +90,7 @@ function getBasePath(initialPath) {
     .replace(/\/index\.html$/, '')
     .replace(/\/+$/, '');
   const stripped = cleaned.replace(
-    /\/(opengym\/admin|opengym|bingo|admin|login|profile)$/,
+    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements)$/,
     ''
   );
   return stripped ? `${stripped}/` : '/';
@@ -96,6 +103,7 @@ function getRoutePath(basePath, target) {
   if (target === 'opengym-admin') return `${basePath}opengym/admin/`;
   if (target === 'login') return `${basePath}login/`;
   if (target === 'profile') return `${basePath}profile/`;
+  if (target === 'requirements') return `${basePath}requirements/`;
   if (target === 'bingo') return `${basePath}bingo/`;
   return basePath;
 }
@@ -362,7 +370,10 @@ function UnifiedApp({ route, basePath, navigate }) {
 
           <div className="flex items-center gap-2">
             {/* Back to Sign-Up Form on sub-pages */}
-            {(isClinicAdminRoute || route === 'login' || route === 'profile') && (
+            {(isClinicAdminRoute ||
+              route === 'login' ||
+              route === 'profile' ||
+              route === 'requirements') && (
               <a
                 href={routeHref('clinic')}
                 onClick={onNavClick('clinic')}
@@ -587,8 +598,16 @@ function UnifiedApp({ route, basePath, navigate }) {
                 onSignOut={handleSignOut}
                 onAccountDeleted={handleAccountDeleted}
                 onNameUpdated={(nextName) => setPlayerProfileName(nextName)}
+                onNavigate={navigate}
+                routeHref={routeHref}
               />
             )
+          ) : route === 'requirements' ? (
+            <IntermediateRequirements
+              playerSession={playerSession}
+              onNavigate={navigate}
+              routeHref={routeHref}
+            />
           ) : isClinicAdminRoute ? (
             !authChecked ? (
               <LoadingSpinner label="Checking admin session..." />

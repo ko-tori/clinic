@@ -17,6 +17,7 @@ import {
   X,
   Trash2,
   ArrowUpCircle,
+  BookOpen,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -67,6 +68,8 @@ export default function PlayerProfile({
   onSignOut,
   onAccountDeleted,
   onNameUpdated,
+  onNavigate,
+  routeHref,
 }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -516,8 +519,29 @@ export default function PlayerProfile({
                 <p className="text-xs text-slate-400 mt-0.5">
                   {hasPendingPromo
                     ? `Requested ${formatDateTime(promotionRequest.created_at)} — waiting for coach review.`
-                    : 'Ready to move up to Intermediate? Send a request for coaches to review.'}
+                    : 'Ready to move up to Intermediate? Review the requirements and send a request for coaches to review.'}
                 </p>
+                <a
+                  href={routeHref ? routeHref('requirements') : '../requirements/'}
+                  onClick={(e) => {
+                    if (
+                      !onNavigate ||
+                      e.metaKey ||
+                      e.ctrlKey ||
+                      e.shiftKey ||
+                      e.altKey ||
+                      e.button !== 0
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    onNavigate('requirements');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300 hover:text-cyan-200 underline underline-offset-2 mt-1.5"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  View Intermediate Clinic Requirements
+                </a>
               </div>
 
               {hasPendingPromo ? (
