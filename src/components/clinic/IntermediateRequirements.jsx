@@ -2,8 +2,6 @@ import React from 'react';
 import {
   Award,
   CheckCircle2,
-  ExternalLink,
-  Info,
   Shield,
   Target,
   User,
@@ -52,13 +50,6 @@ const POSITION_REQUIREMENTS = [
       'Cover all hits',
     ],
   },
-];
-
-const RELAXED_BB_REQUIREMENTS = [
-  'I am capable of playing more than one position.',
-  'I have a thorough understanding of different types of sets to each hitter.',
-  'I am proficient at blocking, setting, passing, and hitting.',
-  'Knows the footwork of and how to approach hitting effectively.',
 ];
 
 export default function IntermediateRequirements({ playerSession, onNavigate, routeHref }) {
@@ -152,62 +143,6 @@ export default function IntermediateRequirements({ playerSession, onNavigate, ro
               </ul>
             </div>
           ))}
-        </div>
-      </div>
-
-      {/* Additional Notes */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <Info className="w-5 h-5 text-amber-400" />
-          Additional Notes
-        </h2>
-
-        <div className="space-y-3 text-sm text-slate-300 leading-relaxed">
-          <p>There are plenty of lists online detailing BB requirements. Here are a few:</p>
-          <ul className="space-y-1.5">
-            <li>
-              <a
-                href="https://grabagame.com/volleyball-skill-levels/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 underline underline-offset-2"
-              >
-                Grab A Game — Volleyball Skill Levels
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </li>
-            <li>
-              <a
-                href="https://www.xososports.com/page/volleyball-skill-level"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200 underline underline-offset-2"
-              >
-                Xoso Sports — Volleyball Skill Level
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </li>
-          </ul>
-
-          <div className="pt-2 space-y-2">
-            <p className="text-slate-200 font-medium">
-              There are quite a few requirements that I am relaxing for our &lsquo;intermediate&rsquo;
-              level:
-            </p>
-            <ul className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs sm:text-sm text-slate-300">
-              {RELAXED_BB_REQUIREMENTS.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-amber-400/80 shrink-0" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <p className="text-xs sm:text-sm text-slate-400 italic">
-            Just so people are aware that there is quite some distance from our version of
-            intermediate and actual BB.
-          </p>
         </div>
       </div>
     </div>
