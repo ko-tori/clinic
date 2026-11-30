@@ -384,7 +384,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                       : `${result.name}, you've been entered into the Intermediate lottery!`}
                 </p>
                 <p className="text-sm text-cyan-200/80 mt-0.5">
-                  Up to {session?.intermediate_slot_cap ?? 8} Intermediate players will be
+                  Up to {session?.intermediate_slot_cap ?? 6} Intermediate players will be
                   drawn by weighted pity lottery (groups drawn together) once sign-ups close.
                 </p>
               </div>

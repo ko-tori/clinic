@@ -1,11 +1,11 @@
 // Core algorithms & helpers for CCUC Clinic Sign-Up:
 // 1. Saturday scheduling & Beginner/Intermediate alternation (anchor: Sat 2026-12-05 = Beginner)
 // 2. Phone normalization & formatting
-// 3. Weighted intermediate lottery with pity tickets (default max 8 slots)
+// 3. Weighted intermediate lottery with pity tickets (default max 6 slots)
 
 export const FIRST_SESSION_DATE = '2026-12-05'; // Saturday, Dec 5, 2026 (Beginner)
 export const FIRST_SESSION_LEVEL = 'Beginner';
-export const DEFAULT_INTERMEDIATE_CAP = 8;
+export const DEFAULT_INTERMEDIATE_CAP = 6;
 export const DEFAULT_PITY_TICKETS_GAIN = 1;
 export const DEFAULT_EVENT_TIME = '9am-1pm';
 export const DEFAULT_LOCATION = 'CCUC South';
