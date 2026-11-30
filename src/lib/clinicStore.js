@@ -5,6 +5,7 @@ import {
   DEFAULT_LOCATION,
   DEFAULT_PITY_TICKETS_GAIN,
   FIRST_SESSION_DATE,
+  hasSessionHappened,
   normalizePhone,
   runWeightedIntermediateLottery,
 } from './clinicAlgorithms';
@@ -265,8 +266,7 @@ function createSupabaseStore() {
             .select('player_phone, extra_tickets, consecutive_losses, notes, updated_at'),
           supabase
             .from('clinic_signups')
-            .select('id, session_id, player_phone, group_id, is_guaranteed, status, waitlist_order, lottery_weight, previous_extra_tickets, created_at')
-            .is('withdrawn_at', null)
+            .select('id, session_id, player_phone, group_id, is_guaranteed, status, waitlist_order, lottery_weight, previous_extra_tickets, withdrawn_at, created_at')
             .order('created_at', { ascending: true }),
           supabase
             .from('player_profile_notes')
@@ -303,11 +303,43 @@ function createSupabaseStore() {
       }
 
       const allSignups = allSignupsRes.data || [];
+      const sessionsById = Object.fromEntries(sessions.map((s) => [s.id, s]));
       const attendanceByPhone = {};
+      const historyByPhone = {};
+
       for (const s of allSignups) {
-        if (s.status === 'confirmed' || s.status === 'selected') {
+        const sess = sessionsById[s.session_id];
+        const happened = hasSessionHappened(sess?.session_date);
+
+        if (
+          !s.withdrawn_at &&
+          (s.status === 'confirmed' || s.status === 'selected') &&
+          happened
+        ) {
           attendanceByPhone[s.player_phone] = (attendanceByPhone[s.player_phone] || 0) + 1;
         }
+
+        if (!historyByPhone[s.player_phone]) historyByPhone[s.player_phone] = [];
+        historyByPhone[s.player_phone].push({
+          id: s.id,
+          session_id: s.session_id,
+          title: sess?.title || 'Clinic',
+          level: sess?.level || 'Beginner',
+          session_date: sess?.session_date || null,
+          event_time: sess?.event_time || null,
+          location: sess?.location || null,
+          status: s.withdrawn_at ? 'withdrawn' : s.status,
+          waitlist_order: s.waitlist_order,
+          created_at: s.created_at,
+        });
+      }
+
+      for (const list of Object.values(historyByPhone)) {
+        list.sort(
+          (a, b) =>
+            String(b.session_date || '').localeCompare(String(a.session_date || '')) ||
+            String(b.created_at || '').localeCompare(String(a.created_at || ''))
+        );
       }
 
       const players = (playersRes.data || []).map((p) => {
@@ -322,6 +354,7 @@ function createSupabaseStore() {
           consecutive_losses: prof.consecutive_losses ?? 0,
           notes: prof.notes ?? '',
           attendance_count: attendanceByPhone[p.phone] || 0,
+          clinic_history: historyByPhone[p.phone] || [],
           profile_notes: notesByPhone[p.phone] || [],
         };
       });
@@ -330,7 +363,7 @@ function createSupabaseStore() {
 
       const signups = activeSession
         ? allSignups
-            .filter((s) => s.session_id === activeSession.id)
+            .filter((s) => s.session_id === activeSession.id && !s.withdrawn_at)
             .map((s) => ({
               ...s,
               player: playersByPhone[s.player_phone] || {

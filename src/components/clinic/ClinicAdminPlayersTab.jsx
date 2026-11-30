@@ -11,8 +11,50 @@ import {
   Users,
   MessageSquareText,
   Plus,
+  Calendar,
 } from 'lucide-react';
-import { formatDateTime, formatPhone, playerLotteryWeight } from '../../lib/clinicAlgorithms';
+import {
+  formatDateTime,
+  formatPhone,
+  formatSessionDate,
+  hasSessionHappened,
+  playerLotteryWeight,
+} from '../../lib/clinicAlgorithms';
+
+function historyStatusBadge(status, waitlistOrder) {
+  switch (status) {
+    case 'confirmed':
+      return {
+        label: 'Confirmed',
+        cls: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300',
+      };
+    case 'selected':
+      return {
+        label: 'Selected (Lottery)',
+        cls: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300',
+      };
+    case 'lottery_pending':
+      return {
+        label: 'In Lottery',
+        cls: 'bg-amber-500/15 border-amber-500/30 text-amber-300',
+      };
+    case 'waitlisted':
+      return {
+        label: waitlistOrder ? `Waitlist #${waitlistOrder}` : 'Waitlisted',
+        cls: 'bg-slate-800 border-slate-700 text-slate-300',
+      };
+    case 'withdrawn':
+      return {
+        label: 'Withdrawn',
+        cls: 'bg-rose-500/10 border-rose-500/30 text-rose-300',
+      };
+    default:
+      return {
+        label: status || 'Recorded',
+        cls: 'bg-slate-800 border-slate-700 text-slate-300',
+      };
+  }
+}
 
 export default function AdminPlayersTab({ store, players = [], onRefresh, onToast }) {
   const [query, setQuery] = useState('');
@@ -351,6 +393,11 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                       <span className="text-xs text-slate-400">
                         {formatPhone(player.phone)}
                       </span>
+                      {player.preferred_position && (
+                        <span className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
+                          {player.preferred_position}
+                        </span>
+                      )}
                       {player.notes?.trim() && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] text-amber-300">
                           <StickyNote className="w-3 h-3" />
@@ -577,6 +624,57 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                           Delete Player
                         </button>
                       </div>
+                    </div>
+
+                    {/* Clinic History */}
+                    <div className="md:col-span-3 pt-3 border-t border-slate-800/80 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
+                          <Calendar className="w-3.5 h-3.5" />
+                          Clinic History ({(player.clinic_history || []).length})
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Past attended: {player.attendance_count || 0}
+                        </span>
+                      </div>
+
+                      {(player.clinic_history || []).length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          No clinic sign-ups recorded yet.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-slate-900/60 overflow-hidden">
+                          {player.clinic_history.map((item) => {
+                            const badge = historyStatusBadge(item.status, item.waitlist_order);
+                            const upcoming = !hasSessionHappened(item.session_date);
+                            return (
+                              <div
+                                key={item.id}
+                                className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                  <span className="font-medium text-slate-100">
+                                    {item.title}
+                                  </span>
+                                  <span className="text-slate-400">
+                                    {formatSessionDate(item.session_date)}
+                                  </span>
+                                  {upcoming && (
+                                    <span className="rounded-full bg-slate-800 border border-slate-700 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                                      Upcoming
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

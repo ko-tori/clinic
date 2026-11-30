@@ -40,6 +40,16 @@ function toLocalISODate(date) {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Returns true if a session's YYYY-MM-DD date is strictly before today (local date),
+ * so upcoming / not-yet-happened sessions are not counted as attended.
+ */
+export function hasSessionHappened(sessionDateStr) {
+  if (!sessionDateStr) return false;
+  const todayISO = toLocalISODate(new Date());
+  return String(sessionDateStr).slice(0, 10) < todayISO;
+}
+
 function parseISODateLocal(dateStr) {
   const [y, m, d] = String(dateStr || '').split('-').map(Number);
   if (!y || !m || !d) return null;

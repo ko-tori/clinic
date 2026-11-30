@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient';
+import { hasSessionHappened } from './clinicAlgorithms';
 import {
   DEFAULT_CAPACITY,
   DEFAULT_PITY_TICKETS_DECAY,
@@ -181,8 +182,9 @@ export function createStore() {
         supabase.from('opengym_player_profiles').select('*'),
         supabase
           .from('opengym_signups')
-          .select('player_phone')
+          .select('player_phone, session_id')
           .eq('status', 'selected')
+          .is('withdrawn_at', null)
           .range(0, 9999),
       ]);
 
@@ -191,12 +193,15 @@ export function createStore() {
       if (profilesRes.error) throw profilesRes.error;
       if (attendedRes.error) throw attendedRes.error;
 
+      const sessions = sessRes.data || [];
+      const sessionsById = Object.fromEntries(sessions.map((s) => [s.id, s]));
       const attendanceCounts = {};
       for (const row of attendedRes.data || []) {
-        attendanceCounts[row.player_phone] = (attendanceCounts[row.player_phone] || 0) + 1;
+        if (hasSessionHappened(sessionsById[row.session_id]?.session_date)) {
+          attendanceCounts[row.player_phone] = (attendanceCounts[row.player_phone] || 0) + 1;
+        }
       }
 
-      const sessions = sessRes.data || [];
       const activeSession = sessions.find((s) => s.is_active) || sessions[0] || null;
 
       const profilesByPhone = Object.fromEntries(

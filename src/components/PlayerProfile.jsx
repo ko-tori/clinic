@@ -22,6 +22,7 @@ import {
   formatDateTime,
   formatPhone,
   formatSessionDate,
+  hasSessionHappened,
   isNameIncomplete,
   VOLLEYBALL_POSITIONS,
 } from '../lib/clinicAlgorithms';
@@ -277,10 +278,12 @@ export default function PlayerProfile({
   const hasPendingPromo = promotionRequest?.status === 'pending';
   const nameNeedsAttention = isNameIncomplete(player.name);
   const clinicCount = (profile?.clinic_history || []).filter(
-    (s) => s.status === 'confirmed' || s.status === 'selected'
+    (s) =>
+      (s.status === 'confirmed' || s.status === 'selected') &&
+      hasSessionHappened(s.session_date)
   ).length;
   const openGymCount = (profile?.opengym_history || []).filter(
-    (s) => s.status === 'selected'
+    (s) => s.status === 'selected' && hasSessionHappened(s.session_date)
   ).length;
 
   return (
