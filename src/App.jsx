@@ -12,6 +12,7 @@ import {
   LogIn,
   User,
   ShieldCheck,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -27,6 +28,9 @@ const ClinicAdminSessionsTab = lazy(() =>
 );
 const ClinicAdminPlayersTab = lazy(() =>
   import('./components/clinic/ClinicAdminPlayersTab')
+);
+const ClinicAdminPromotionsTab = lazy(() =>
+  import('./components/clinic/ClinicAdminPromotionsTab')
 );
 const OpenGymSignup = lazy(() => import('./components/opengym/OpenGymSignup'));
 const OpenGymAdminLotteryTab = lazy(() =>
@@ -629,6 +633,29 @@ function UnifiedApp({ route, basePath, navigate }) {
 
                     <button
                       type="button"
+                      onClick={() => setClinicAdminTab('promotions')}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                        clinicAdminTab === 'promotions'
+                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <ArrowUpCircle className="w-4 h-4" />
+                      Promotion Requests
+                      {(() => {
+                        const pendingCount = (clinicDashboard?.promotionRequests || []).filter(
+                          (r) => r.status === 'pending'
+                        ).length;
+                        return pendingCount > 0 ? (
+                          <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none">
+                            {pendingCount}
+                          </span>
+                        ) : null;
+                      })()}
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setClinicAdminTab('admins')}
                       className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                         clinicAdminTab === 'admins'
@@ -668,6 +695,13 @@ function UnifiedApp({ route, basePath, navigate }) {
                   <ClinicAdminPlayersTab
                     store={clinicStore}
                     players={clinicDashboard.players}
+                    onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
+                    onToast={showToast}
+                  />
+                ) : clinicAdminTab === 'promotions' ? (
+                  <ClinicAdminPromotionsTab
+                    store={clinicStore}
+                    requests={clinicDashboard.promotionRequests || []}
                     onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
                     onToast={showToast}
                   />

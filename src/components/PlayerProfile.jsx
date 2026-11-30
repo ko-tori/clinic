@@ -16,6 +16,7 @@ import {
   Save,
   X,
   Trash2,
+  ArrowUpCircle,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -76,6 +77,10 @@ export default function PlayerProfile({
   const [nameFeedback, setNameFeedback] = useState(null);
   const [savingPosition, setSavingPosition] = useState(false);
   const [positionFeedback, setPositionFeedback] = useState(null);
+  const [showPromoForm, setShowPromoForm] = useState(false);
+  const [promoNote, setPromoNote] = useState('');
+  const [submittingPromo, setSubmittingPromo] = useState(false);
+  const [promoFeedback, setPromoFeedback] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
@@ -167,6 +172,38 @@ export default function PlayerProfile({
     }
   };
 
+  const handleRequestPromotion = async (e) => {
+    e.preventDefault();
+    setPromoFeedback(null);
+    setSubmittingPromo(true);
+    try {
+      const res = await store.requestIntermediatePromotion(promoNote.trim());
+      if (!res?.ok) {
+        setPromoFeedback({
+          type: 'error',
+          text: res?.error || 'Could not submit promotion request.',
+        });
+      } else {
+        setShowPromoForm(false);
+        setPromoNote('');
+        setPromoFeedback({
+          type: 'success',
+          text: res.already_pending
+            ? 'Your promotion request is already pending coach review.'
+            : 'Promotion request submitted! Coaches will review it and follow up here.',
+        });
+        await loadProfile();
+      }
+    } catch (err) {
+      setPromoFeedback({
+        type: 'error',
+        text: err.message || 'Failed to submit promotion request.',
+      });
+    } finally {
+      setSubmittingPromo(false);
+    }
+  };
+
   const handleDeleteAccount = async (e) => {
     e.preventDefault();
     setDeleteError('');
@@ -235,6 +272,9 @@ export default function PlayerProfile({
 
   const player = profile?.player || {};
   const notes = profile?.profile_notes || [];
+  const promotionRequest = profile?.promotion_request || null;
+  const isBeginner = (player.skill_level || 'Beginner') !== 'Intermediate';
+  const hasPendingPromo = promotionRequest?.status === 'pending';
   const nameNeedsAttention = isNameIncomplete(player.name);
   const clinicCount = (profile?.clinic_history || []).filter(
     (s) => s.status === 'confirmed' || s.status === 'selected'
@@ -461,6 +501,97 @@ export default function PlayerProfile({
             </p>
           )}
         </div>
+
+        {/* Beginner -> Intermediate Promotion Request */}
+        {isBeginner && (
+          <div className="mt-5 pt-4 border-t border-slate-800/80 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Skill Level Progression
+                </div>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {hasPendingPromo
+                    ? `Requested ${formatDateTime(promotionRequest.created_at)} — waiting for coach review.`
+                    : 'Ready to move up to Intermediate? Send a request for coaches to review.'}
+                </p>
+              </div>
+
+              {hasPendingPromo ? (
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 shrink-0">
+                  <Clock className="w-3.5 h-3.5" />
+                  Promotion Requested
+                </span>
+              ) : (
+                !showPromoForm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPromoForm(true);
+                      setPromoFeedback(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/45 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 transition shrink-0"
+                  >
+                    <ArrowUpCircle className="w-4 h-4" />
+                    Request Promotion to Intermediate
+                  </button>
+                )
+              )}
+            </div>
+
+            {showPromoForm && !hasPendingPromo && (
+              <form
+                onSubmit={handleRequestPromotion}
+                className="rounded-xl border border-violet-500/30 bg-slate-950/70 p-4 space-y-3"
+              >
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    Optional Note for Coaches
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={promoNote}
+                    onChange={(e) => setPromoNote(e.target.value)}
+                    placeholder="e.g. Experience level, positions you play, or anything helpful for coaches..."
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={submittingPromo}
+                    onClick={() => {
+                      setShowPromoForm(false);
+                      setPromoNote('');
+                    }}
+                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingPromo}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-50 transition"
+                  >
+                    <ArrowUpCircle className="w-3.5 h-3.5" />
+                    {submittingPromo ? 'Submitting...' : 'Submit Request'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {promoFeedback && (
+              <p
+                className={`text-xs ${
+                  promoFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {promoFeedback.text}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Admin / Coach Notes */}

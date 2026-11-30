@@ -175,6 +175,24 @@ function createSupabaseStore() {
       return data;
     },
 
+    async requestIntermediatePromotion(note = '') {
+      const { data, error } = await supabase.rpc('request_intermediate_promotion', {
+        p_note: note || '',
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async reviewPromotionRequest(requestId, action, note = '') {
+      const { data, error } = await supabase.rpc('review_promotion_request', {
+        p_request_id: requestId,
+        p_action: action,
+        p_note: note || '',
+      });
+      if (error) throw error;
+      return data;
+    },
+
     async deleteMyPlayerAccount() {
       const { data, error } = await supabase.rpc('delete_my_player_account');
       if (error) throw error;
@@ -225,8 +243,14 @@ function createSupabaseStore() {
     },
 
     async loadAdminDashboard(selectedSessionId = null) {
-      const [sessionsRes, playersRes, profilesRes, allSignupsRes, profileNotesRes] =
-        await Promise.all([
+      const [
+        sessionsRes,
+        playersRes,
+        profilesRes,
+        allSignupsRes,
+        profileNotesRes,
+        promoReqRes,
+      ] = await Promise.all([
           supabase
             .from('clinic_sessions')
             .select('*')
@@ -248,6 +272,10 @@ function createSupabaseStore() {
             .from('player_profile_notes')
             .select('id, player_phone, author_name, author_email, note, created_at, updated_at')
             .order('created_at', { ascending: false }),
+          supabase
+            .from('clinic_promotion_requests')
+            .select('*')
+            .order('created_at', { ascending: false }),
         ]);
 
       if (sessionsRes.error) throw sessionsRes.error;
@@ -255,6 +283,7 @@ function createSupabaseStore() {
       if (profilesRes.error) throw profilesRes.error;
       if (allSignupsRes.error) throw allSignupsRes.error;
       if (profileNotesRes.error) throw profileNotesRes.error;
+      if (promoReqRes.error) throw promoReqRes.error;
 
       const sessions = sessionsRes.data || [];
       const activeSession =
@@ -313,7 +342,19 @@ function createSupabaseStore() {
             }))
         : [];
 
-      return { sessions, activeSession, players, signups };
+      const promotionRequests = (promoReqRes.data || []).map((r) => ({
+        ...r,
+        player: playersByPhone[r.player_phone] || {
+          phone: r.player_phone,
+          name: 'Unknown',
+          skill_level: 'Beginner',
+          preferred_position: null,
+          attendance_count: 0,
+          profile_notes: [],
+        },
+      }));
+
+      return { sessions, activeSession, players, signups, promotionRequests };
     },
 
     async createNewSession({
