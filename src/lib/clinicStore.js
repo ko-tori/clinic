@@ -784,14 +784,66 @@ function createSupabaseStore() {
       return data;
     },
 
-    async listActivityLogs({ limit = 300 } = {}) {
-      const { data, error } = await supabase
-        .from('activity_logs')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(limit);
-      if (error) throw error;
-      return data || [];
+    async listActivityLogs({ scope = 'clinic', days = 7 } = {}) {
+      const sinceISO = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const [logsRes, promoRes] = await Promise.all([
+        supabase
+          .from('activity_logs')
+          .select('*')
+          .in('scope', [scope, 'shared'])
+          .gte('created_at', sinceISO)
+          .order('created_at', { ascending: false })
+          .limit(500),
+        scope === 'clinic'
+          ? supabase
+              .from('clinic_promotion_requests')
+              .select('id, player_phone, status, player_note, admin_response, reviewed_by_name, reviewed_at, created_at, players(name)')
+              .gte('created_at', sinceISO)
+              .order('created_at', { ascending: false })
+              .limit(200)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+      if (logsRes.error) throw logsRes.error;
+      if (promoRes.error) throw promoRes.error;
+
+      const promoEvents = [];
+      for (const r of promoRes.data || []) {
+        const playerName = r.players?.name || null;
+        promoEvents.push({
+          id: `promo-req-${r.id}`,
+          scope: 'clinic',
+          event_type: 'promotion',
+          player_phone: r.player_phone,
+          player_name: playerName,
+          details:
+            'Requested promotion to Intermediate' +
+            (r.player_note ? ` — "${r.player_note}"` : ''),
+          created_at: r.created_at,
+        });
+        if (r.reviewed_at && r.status !== 'pending') {
+          promoEvents.push({
+            id: `promo-rev-${r.id}`,
+            scope: 'clinic',
+            event_type: 'promotion',
+            player_phone: r.player_phone,
+            player_name: playerName,
+            details:
+              r.status === 'approved'
+                ? `Promoted to Intermediate${r.reviewed_by_name ? ` by ${r.reviewed_by_name}` : ''}${
+                    r.admin_response ? ` — "${r.admin_response}"` : ''
+                  }`
+                : `Promotion request responded${r.reviewed_by_name ? ` by ${r.reviewed_by_name}` : ''}${
+                    r.admin_response ? `: "${r.admin_response}"` : ''
+                  }`,
+            created_at: r.reviewed_at,
+          });
+        }
+      }
+
+      return [...(logsRes.data || []), ...promoEvents].sort((a, b) =>
+        String(b.created_at || '').localeCompare(String(a.created_at || ''))
+      );
     },
   };
 }

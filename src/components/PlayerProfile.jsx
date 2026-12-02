@@ -444,14 +444,15 @@ export default function PlayerProfile({
           </div>
         </div>
 
-        {/* Active 4-Week Suspension Notice */}
+        {/* Active Open Gym 4-Week Suspension Notice */}
         {player.blacklisted_until && new Date(player.blacklisted_until) > new Date() && (
           <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200 flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
             <span>
-              <strong>Active Suspension:</strong> Your account is currently blacklisted until{' '}
+              <strong>Active Open Gym Suspension:</strong> Your Open Gym profile is currently
+              blacklisted until{' '}
               <strong className="text-white">{formatDateTime(player.blacklisted_until)}</strong>{' '}
-              due to repeated late withdrawals.
+              due to repeated late Open Gym withdrawals.
             </span>
           </div>
         )}
@@ -480,9 +481,9 @@ export default function PlayerProfile({
                   ? 'border-amber-500/40 bg-amber-500/10'
                   : 'border-slate-800 bg-slate-950/60'
             }`}
-            title="Late withdrawals after sign-ups close add 1 warning. After 2 warnings, late withdrawals trigger an automatic 4-week blacklist."
+            title="Open Gym late withdrawals after sign-ups close add 1 warning. After 2 warnings, late withdrawals trigger an automatic 4-week Open Gym blacklist."
           >
-            <div className="text-[11px] text-slate-400">Warnings</div>
+            <div className="text-[11px] text-slate-400">Open Gym Warnings</div>
             <div
               className={`text-lg font-bold mt-0.5 ${
                 (player.late_withdrawal_warnings ?? 0) >= 2

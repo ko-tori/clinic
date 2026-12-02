@@ -18,7 +18,7 @@ function mergePlayerWithProfile(basePlayer, profile) {
     phone: basePlayer.phone,
     name: basePlayer.name,
     preferred_position: basePlayer.preferred_position || null,
-    late_withdrawal_warnings: basePlayer.late_withdrawal_warnings ?? 0,
+    late_withdrawal_warnings: profile?.late_withdrawal_warnings ?? 0,
     rating: profile?.rating != null ? Number(profile.rating) : DEFAULT_RATING,
     matches_played: profile?.matches_played ?? 0,
     extra_tickets: profile?.extra_tickets ?? 0,
@@ -929,12 +929,15 @@ export function createStore() {
       return data;
     },
 
-    async listActivityLogs({ limit = 300 } = {}) {
+    async listActivityLogs({ scope = 'opengym', days = 7 } = {}) {
+      const sinceISO = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
       const { data, error } = await supabase
         .from('activity_logs')
         .select('*')
+        .in('scope', [scope, 'shared'])
+        .gte('created_at', sinceISO)
         .order('created_at', { ascending: false })
-        .limit(limit);
+        .limit(500);
       if (error) throw error;
       return data || [];
     },

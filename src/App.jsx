@@ -742,7 +742,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                 ) : clinicAdminTab === 'activity' ? (
                   <AdminActivityLogTab
                     store={clinicStore}
-                    defaultScope="clinic"
+                    pageScope="clinic"
                     onToast={showToast}
                   />
                 ) : (
@@ -874,7 +874,7 @@ function UnifiedApp({ route, basePath, navigate }) {
               ) : openGymAdminTab === 'activity' ? (
                 <AdminActivityLogTab
                   store={openGymStore}
-                  defaultScope="opengym"
+                  pageScope="opengym"
                   onToast={showToast}
                 />
               ) : (

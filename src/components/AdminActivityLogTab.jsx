@@ -12,6 +12,8 @@ import {
   Pencil,
   Copy,
   RotateCcw,
+  ArrowUpCircle,
+  Calendar,
 } from 'lucide-react';
 import { formatDateTime, formatPhone } from '../lib/clinicAlgorithms';
 
@@ -34,6 +36,12 @@ const EVENT_CONFIG = {
     icon: UserMinus,
     cls: 'bg-amber-500/15 border-amber-500/35 text-amber-300',
   },
+  promotion: {
+    label: 'Promotions',
+    defaultOn: true,
+    icon: ArrowUpCircle,
+    cls: 'bg-violet-500/15 border-violet-500/35 text-violet-300',
+  },
   warning: {
     label: 'Warnings',
     defaultOn: true,
@@ -50,7 +58,7 @@ const EVENT_CONFIG = {
     label: 'Position Changes',
     defaultOn: true,
     icon: Compass,
-    cls: 'bg-violet-500/15 border-violet-500/35 text-violet-300',
+    cls: 'bg-sky-500/15 border-sky-500/35 text-sky-300',
   },
   name_change: {
     label: 'Name Changes',
@@ -66,30 +74,65 @@ const EVENT_CONFIG = {
   },
 };
 
-const DEFAULT_ACTIVE_TYPES = new Set(
-  Object.entries(EVENT_CONFIG)
-    .filter(([, cfg]) => cfg.defaultOn)
-    .map(([key]) => key)
-);
+const SCOPE_EVENT_TYPES = {
+  clinic: [
+    'new_user',
+    'signup',
+    'withdrawal',
+    'promotion',
+    'position_change',
+    'name_change',
+    'duplicate_submission',
+  ],
+  opengym: [
+    'new_user',
+    'signup',
+    'withdrawal',
+    'warning',
+    'blacklist',
+    'position_change',
+    'name_change',
+  ],
+};
 
-export default function AdminActivityLogTab({ store, defaultScope = 'all', onToast }) {
+const DAY_OPTIONS = [
+  { value: 1, label: '1 day' },
+  { value: 3, label: '3 days' },
+  { value: 7, label: '7 days' },
+  { value: 30, label: '30 days' },
+];
+
+function getDefaultEnabledTypes(pageScope) {
+  const allowed = SCOPE_EVENT_TYPES[pageScope] || SCOPE_EVENT_TYPES.clinic;
+  return new Set(allowed.filter((t) => EVENT_CONFIG[t]?.defaultOn));
+}
+
+export default function AdminActivityLogTab({ store, pageScope = 'clinic', onToast }) {
+  const allowedTypes = SCOPE_EVENT_TYPES[pageScope] || SCOPE_EVENT_TYPES.clinic;
+
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
-  const [scopeFilter, setScopeFilter] = useState(defaultScope); // all | clinic | opengym
-  const [enabledTypes, setEnabledTypes] = useState(() => new Set(DEFAULT_ACTIVE_TYPES));
+  const [days, setDays] = useState(7);
+  const [enabledTypes, setEnabledTypes] = useState(() =>
+    getDefaultEnabledTypes(pageScope)
+  );
+
+  useEffect(() => {
+    setEnabledTypes(getDefaultEnabledTypes(pageScope));
+  }, [pageScope]);
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
     try {
-      const rows = await store.listActivityLogs({ limit: 300 });
+      const rows = await store.listActivityLogs({ scope: pageScope, days });
       setLogs(rows || []);
     } catch (err) {
       onToast(err.message || 'Failed to load activity log.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [store, onToast]);
+  }, [store, pageScope, days, onToast]);
 
   useEffect(() => {
     loadLogs();
@@ -105,28 +148,24 @@ export default function AdminActivityLogTab({ store, defaultScope = 'all', onToa
   };
 
   const resetFilters = () => {
-    setEnabledTypes(new Set(DEFAULT_ACTIVE_TYPES));
-    setScopeFilter(defaultScope);
+    setEnabledTypes(getDefaultEnabledTypes(pageScope));
+    setDays(7);
     setQuery('');
   };
 
   const typeCounts = useMemo(() => {
     const counts = {};
-    for (const key of Object.keys(EVENT_CONFIG)) counts[key] = 0;
+    for (const key of allowedTypes) counts[key] = 0;
     for (const row of logs) {
-      if (scopeFilter === 'clinic' && row.scope === 'opengym') continue;
-      if (scopeFilter === 'opengym' && row.scope === 'clinic') continue;
       if (counts[row.event_type] !== undefined) counts[row.event_type] += 1;
     }
     return counts;
-  }, [logs, scopeFilter]);
+  }, [logs, allowedTypes]);
 
   const filteredLogs = useMemo(() => {
     const q = query.trim().toLowerCase();
     return logs.filter((row) => {
       if (!enabledTypes.has(row.event_type)) return false;
-      if (scopeFilter === 'clinic' && row.scope === 'opengym') return false;
-      if (scopeFilter === 'opengym' && row.scope === 'clinic') return false;
       if (!q) return true;
       return (
         (row.player_name || '').toLowerCase().includes(q) ||
@@ -136,7 +175,9 @@ export default function AdminActivityLogTab({ store, defaultScope = 'all', onToa
         (row.details || '').toLowerCase().includes(q)
       );
     });
-  }, [logs, enabledTypes, scopeFilter, query]);
+  }, [logs, enabledTypes, query]);
+
+  const scopeLabel = pageScope === 'opengym' ? 'Open Gym' : 'Clinic';
 
   return (
     <div className="space-y-4">
@@ -146,11 +187,11 @@ export default function AdminActivityLogTab({ store, defaultScope = 'all', onToa
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <Activity className="w-5 h-5 text-cyan-400" />
-              Activity Log ({filteredLogs.length})
+              {scopeLabel} Activity Log ({filteredLogs.length})
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Tracks new users, sign-ups, withdrawals, late-withdrawal warnings, blacklists,
-              position updates, name changes, and duplicates.
+              Showing {scopeLabel} and shared profile activity from the last {days}{' '}
+              {days === 1 ? 'day' : 'days'}.
             </p>
           </div>
 
@@ -175,7 +216,7 @@ export default function AdminActivityLogTab({ store, defaultScope = 'all', onToa
           </div>
         </div>
 
-        {/* Search + Scope Switcher */}
+        {/* Search + Timeframe Switcher */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[220px]">
             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -189,17 +230,14 @@ export default function AdminActivityLogTab({ store, defaultScope = 'all', onToa
           </div>
 
           <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
-            {[
-              { id: 'all', label: 'All' },
-              { id: 'clinic', label: 'Clinic + Shared' },
-              { id: 'opengym', label: 'Open Gym + Shared' },
-            ].map((opt) => (
+            <Calendar className="w-3.5 h-3.5 text-slate-500 ml-1.5 mr-0.5" />
+            {DAY_OPTIONS.map((opt) => (
               <button
-                key={opt.id}
+                key={opt.value}
                 type="button"
-                onClick={() => setScopeFilter(opt.id)}
+                onClick={() => setDays(opt.value)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                  scopeFilter === opt.id
+                  days === opt.value
                     ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
@@ -212,7 +250,9 @@ export default function AdminActivityLogTab({ store, defaultScope = 'all', onToa
 
         {/* Event Type Filter Pills */}
         <div className="flex flex-wrap items-center gap-2">
-          {Object.entries(EVENT_CONFIG).map(([type, cfg]) => {
+          {allowedTypes.map((type) => {
+            const cfg = EVENT_CONFIG[type];
+            if (!cfg) return null;
             const active = enabledTypes.has(type);
             const Icon = cfg.icon;
             return (
@@ -244,7 +284,8 @@ export default function AdminActivityLogTab({ store, defaultScope = 'all', onToa
           </div>
         ) : filteredLogs.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">
-            No activity matches the selected filters.
+            No activity in the last {days} {days === 1 ? 'day' : 'days'} matches the selected
+            filters.
           </div>
         ) : (
           filteredLogs.map((row) => {
