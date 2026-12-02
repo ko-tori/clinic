@@ -444,8 +444,20 @@ export default function PlayerProfile({
           </div>
         </div>
 
+        {/* Active 4-Week Suspension Notice */}
+        {player.blacklisted_until && new Date(player.blacklisted_until) > new Date() && (
+          <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>
+              <strong>Active Suspension:</strong> Your account is currently blacklisted until{' '}
+              <strong className="text-white">{formatDateTime(player.blacklisted_until)}</strong>{' '}
+              due to repeated late withdrawals.
+            </span>
+          </div>
+        )}
+
         {/* Quick Stats */}
-        <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
             <div className="text-[11px] text-slate-400">Skill Level</div>
             <div className="text-lg font-bold text-white mt-0.5">
@@ -456,9 +468,32 @@ export default function PlayerProfile({
             <div className="text-[11px] text-slate-400">Clinics Attended</div>
             <div className="text-lg font-bold text-emerald-300 mt-0.5">{clinicCount}</div>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 col-span-2 sm:col-span-1">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
             <div className="text-[11px] text-slate-400">Open Gyms Attended</div>
             <div className="text-lg font-bold text-cyan-300 mt-0.5">{openGymCount}</div>
+          </div>
+          <div
+            className={`rounded-xl border p-3 ${
+              (player.late_withdrawal_warnings ?? 0) >= 2
+                ? 'border-rose-500/40 bg-rose-500/10'
+                : (player.late_withdrawal_warnings ?? 0) === 1
+                  ? 'border-amber-500/40 bg-amber-500/10'
+                  : 'border-slate-800 bg-slate-950/60'
+            }`}
+            title="Late withdrawals after sign-ups close add 1 warning. After 2 warnings, late withdrawals trigger an automatic 4-week blacklist."
+          >
+            <div className="text-[11px] text-slate-400">Warnings</div>
+            <div
+              className={`text-lg font-bold mt-0.5 ${
+                (player.late_withdrawal_warnings ?? 0) >= 2
+                  ? 'text-rose-300'
+                  : (player.late_withdrawal_warnings ?? 0) === 1
+                    ? 'text-amber-300'
+                    : 'text-slate-200'
+              }`}
+            >
+              {player.late_withdrawal_warnings ?? 0}
+            </div>
           </div>
         </div>
 

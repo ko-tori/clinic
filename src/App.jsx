@@ -13,6 +13,7 @@ import {
   User,
   ShieldCheck,
   ArrowUpCircle,
+  Activity,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -46,6 +47,7 @@ const OpenGymAdminTeamsTab = lazy(() =>
   import('./components/opengym/OpenGymAdminTeamsTab')
 );
 const AdminManagersPanel = lazy(() => import('./components/AdminManagersPanel'));
+const AdminActivityLogTab = lazy(() => import('./components/AdminActivityLogTab'));
 const BingoApp = lazy(() => import('./components/bingo/BingoApp'));
 
 const ROUTE_TITLES = {
@@ -675,6 +677,19 @@ function UnifiedApp({ route, basePath, navigate }) {
 
                     <button
                       type="button"
+                      onClick={() => setClinicAdminTab('activity')}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                        clinicAdminTab === 'activity'
+                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Activity className="w-4 h-4" />
+                      Activity Log
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setClinicAdminTab('admins')}
                       className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                         clinicAdminTab === 'admins'
@@ -722,6 +737,12 @@ function UnifiedApp({ route, basePath, navigate }) {
                     store={clinicStore}
                     requests={clinicDashboard.promotionRequests || []}
                     onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
+                    onToast={showToast}
+                  />
+                ) : clinicAdminTab === 'activity' ? (
+                  <AdminActivityLogTab
+                    store={clinicStore}
+                    defaultScope="clinic"
                     onToast={showToast}
                   />
                 ) : (
@@ -790,6 +811,19 @@ function UnifiedApp({ route, basePath, navigate }) {
 
                   <button
                     type="button"
+                    onClick={() => setOpenGymAdminTab('activity')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                      openGymAdminTab === 'activity'
+                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Activity className="w-4 h-4" />
+                    Activity Log
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setOpenGymAdminTab('admins')}
                     className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                       openGymAdminTab === 'admins'
@@ -835,6 +869,12 @@ function UnifiedApp({ route, basePath, navigate }) {
                   store={openGymStore}
                   data={openGymDashboard}
                   onRefresh={refreshOpenGymDashboard}
+                  onToast={showToast}
+                />
+              ) : openGymAdminTab === 'activity' ? (
+                <AdminActivityLogTab
+                  store={openGymStore}
+                  defaultScope="opengym"
                   onToast={showToast}
                 />
               ) : (

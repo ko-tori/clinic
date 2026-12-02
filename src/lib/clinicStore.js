@@ -259,7 +259,7 @@ function createSupabaseStore() {
             .order('created_at', { ascending: false }),
           supabase
             .from('players')
-            .select('phone, name, skill_level, preferred_position, updated_at')
+            .select('phone, name, skill_level, preferred_position, late_withdrawal_warnings, updated_at')
             .order('name', { ascending: true }),
           supabase
             .from('clinic_player_profiles')
@@ -346,6 +346,7 @@ function createSupabaseStore() {
           name: p.name,
           skill_level: p.skill_level || 'Beginner',
           preferred_position: p.preferred_position || null,
+          late_withdrawal_warnings: p.late_withdrawal_warnings ?? 0,
           updated_at: p.updated_at,
           extra_tickets: prof.extra_tickets ?? 0,
           consecutive_losses: prof.consecutive_losses ?? 0,
@@ -781,6 +782,16 @@ function createSupabaseStore() {
       });
       if (error) throw error;
       return data;
+    },
+
+    async listActivityLogs({ limit = 300 } = {}) {
+      const { data, error } = await supabase
+        .from('activity_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (error) throw error;
+      return data || [];
     },
   };
 }

@@ -23,6 +23,7 @@ import {
 } from '../../lib/clinicAlgorithms';
 import PlayerSelector from '../PlayerSelector';
 import PlayerChip from '../PlayerChip';
+import LateWithdrawalModal from '../LateWithdrawalModal';
 
 export default function PublicSignup({ store, playerSession, onNavigate }) {
   const [state, setState] = useState(null);
@@ -46,6 +47,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
   const [withdrawPhone, setWithdrawPhone] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawResult, setWithdrawResult] = useState(null);
+  const [lateWithdrawConfirm, setLateWithdrawConfirm] = useState(null); // { withdrawGroup: boolean } | null
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -165,14 +167,8 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     }
   };
 
-  const handleWithdraw = async (withdrawGroup = false) => {
+  const executeWithdraw = async (withdrawGroup = false) => {
     if (!state?.session?.id) return;
-    if (
-      withdrawGroup &&
-      !window.confirm('Withdraw your entire group from the Intermediate lottery?')
-    ) {
-      return;
-    }
 
     setError('');
     setResult(null);
@@ -198,6 +194,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
         setWithdrawResult(res);
         setWithdrawPhone('');
         setShowWithdraw(false);
+        setLateWithdrawConfirm(null);
         await Promise.all([loadState(), loadLoggedInProfile()]);
       }
     } catch (err) {
@@ -205,6 +202,21 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     } finally {
       setWithdrawing(false);
     }
+  };
+
+  const handleWithdraw = async (withdrawGroup = false) => {
+    if (!state?.session?.id) return;
+    if (!state.session.is_open) {
+      setLateWithdrawConfirm({ withdrawGroup });
+      return;
+    }
+    if (
+      withdrawGroup &&
+      !window.confirm('Withdraw your entire group from the Intermediate lottery?')
+    ) {
+      return;
+    }
+    await executeWithdraw(withdrawGroup);
   };
 
   if (loading && !state) {
@@ -424,6 +436,16 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                   ? `Removed from ${session?.title}: ${withdrawResult.withdrawn_names.join(', ')}`
                   : `Your sign-up for ${session?.title} on ${formatSessionDate(session?.session_date)} has been removed.`}
               </p>
+              {withdrawResult.is_late_withdrawal && withdrawResult.penalties?.length > 0 && (
+                <div className="mt-2 space-y-1 text-xs text-rose-200">
+                  {withdrawResult.penalties.map((p, idx) => (
+                    <p key={idx}>
+                      <strong>{p.name}:</strong> Late-withdrawal warning #{p.warnings}
+                      {p.blacklisted ? ' — automatically blacklisted for 4 weeks.' : '.'}
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -814,6 +836,30 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
           </div>
         </div>
       )}
+
+      <LateWithdrawalModal
+        open={Boolean(lateWithdrawConfirm)}
+        sessionTitle={session?.title || 'Clinic'}
+        isGroup={Boolean(lateWithdrawConfirm?.withdrawGroup)}
+        busy={withdrawing}
+        affectedPlayers={
+          lateWithdrawConfirm?.withdrawGroup && myGroupMembers.length > 1
+            ? myGroupMembers
+            : [
+                {
+                  name: state?.my_signup?.name || loggedInPlayer?.name || 'You',
+                  phone: loggedInPlayer?.phone || playerSession?.phone,
+                  is_me: true,
+                  late_withdrawal_warnings:
+                    state?.my_signup?.late_withdrawal_warnings ??
+                    loggedInPlayer?.late_withdrawal_warnings ??
+                    0,
+                },
+              ]
+        }
+        onCancel={() => setLateWithdrawConfirm(null)}
+        onConfirm={() => executeWithdraw(Boolean(lateWithdrawConfirm?.withdrawGroup))}
+      />
     </div>
   );
 }

@@ -18,6 +18,7 @@ function mergePlayerWithProfile(basePlayer, profile) {
     phone: basePlayer.phone,
     name: basePlayer.name,
     preferred_position: basePlayer.preferred_position || null,
+    late_withdrawal_warnings: basePlayer.late_withdrawal_warnings ?? 0,
     rating: profile?.rating != null ? Number(profile.rating) : DEFAULT_RATING,
     matches_played: profile?.matches_played ?? 0,
     extra_tickets: profile?.extra_tickets ?? 0,
@@ -177,7 +178,7 @@ export function createStore() {
           .order('session_date', { ascending: false }),
         supabase
           .from('players')
-          .select('phone, name, preferred_position, updated_at')
+          .select('phone, name, preferred_position, late_withdrawal_warnings, updated_at')
           .order('name', { ascending: true }),
         supabase.from('opengym_player_profiles').select('*'),
         supabase
@@ -685,17 +686,33 @@ export function createStore() {
     },
 
     async blacklistPlayer(playerPhone) {
+      const until = fourWeeksFromNowISO();
       const { error } = await supabase
         .from('opengym_player_profiles')
         .upsert(
           {
             player_phone: playerPhone,
-            blacklisted_until: fourWeeksFromNowISO(),
+            blacklisted_until: until,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'player_phone' }
         );
       if (error) throw error;
+
+      const { data: pl } = await supabase
+        .from('players')
+        .select('name')
+        .eq('phone', playerPhone)
+        .maybeSingle();
+
+      await supabase.from('activity_logs').insert({
+        scope: 'opengym',
+        event_type: 'blacklist',
+        player_phone: playerPhone,
+        player_name: pl?.name || null,
+        details: 'Manually blacklisted for 4 weeks by admin',
+        metadata: { blacklisted_until: until, manual: true },
+      });
     },
 
     async unblacklistPlayer(playerPhone) {
@@ -910,6 +927,16 @@ export function createStore() {
       });
       if (error) throw error;
       return data;
+    },
+
+    async listActivityLogs({ limit = 300 } = {}) {
+      const { data, error } = await supabase
+        .from('activity_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (error) throw error;
+      return data || [];
     },
   };
 }

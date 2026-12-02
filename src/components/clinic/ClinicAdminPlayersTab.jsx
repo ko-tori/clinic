@@ -398,6 +398,18 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                           {player.preferred_position}
                         </span>
                       )}
+                      {(player.late_withdrawal_warnings ?? 0) > 0 && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                            player.late_withdrawal_warnings >= 2
+                              ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                              : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                          }`}
+                        >
+                          {player.late_withdrawal_warnings}{' '}
+                          {player.late_withdrawal_warnings === 1 ? 'Warning' : 'Warnings'}
+                        </span>
+                      )}
                       {player.notes?.trim() && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] text-amber-300">
                           <StickyNote className="w-3 h-3" />
