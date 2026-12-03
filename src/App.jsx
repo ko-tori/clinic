@@ -424,8 +424,8 @@ function UnifiedApp({ route, basePath, navigate }) {
             )}
 
             {/* My Profile / Log In */}
-            {authChecked && !isAnyAdminRoute && (
-              playerSession ? (
+            {authChecked &&
+              (playerSession ? (
                 route !== 'profile' && (
                   <a
                     href={routeHref('profile')}
@@ -451,6 +451,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                   </a>
                 )
               ) : (
+                !isAnyAdminRoute &&
                 route !== 'login' && (
                   <a
                     href={routeHref('login')}
@@ -461,8 +462,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                     Log In
                   </a>
                 )
-              )
-            )}
+              ))}
 
             {isSignedIn && (
               <button
