@@ -16,9 +16,11 @@ import {
   LogIn,
 } from 'lucide-react';
 import {
+  areTeamsVisible,
   formatDateTime,
   formatPhone,
   formatSessionDate,
+  getSessionStartTime,
   normalizePhone,
 } from '../../lib/opengymAlgorithms';
 import PlayerSelector from '../PlayerSelector';
@@ -44,6 +46,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawResult, setWithdrawResult] = useState(null);
   const [lateWithdrawConfirm, setLateWithdrawConfirm] = useState(null); // { withdrawGroup: boolean } | null
+  const [now, setNow] = useState(() => new Date());
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -61,6 +64,23 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   useEffect(() => {
     loadState();
   }, [loadState]);
+
+  // Automatically reveal teams if the page is left open across the session start time
+  const activeSessionDate = state?.session?.session_date;
+  const activeSessionTime = state?.session?.event_time;
+  useEffect(() => {
+    const current = new Date();
+    setNow(current);
+    const startTime = getSessionStartTime({
+      session_date: activeSessionDate,
+      event_time: activeSessionTime,
+    });
+    if (!startTime) return;
+    const delay = startTime.getTime() - current.getTime();
+    if (delay <= 0 || delay > 24 * 60 * 60 * 1000) return;
+    const timer = setTimeout(() => setNow(new Date()), delay + 250);
+    return () => clearTimeout(timer);
+  }, [activeSessionDate, activeSessionTime]);
 
   // Load logged-in player's profile + registered players list for groupmate selector
   useEffect(() => {
@@ -264,6 +284,8 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const signupCount = state?.signup_count || 0;
   const mySignup = playerSession ? state?.my_signup || null : null;
   const myGroupMembers = mySignup?.group_members || [];
+  const sessionStartTime = getSessionStartTime(session);
+  const teamsVisible = areTeamsVisible(session, now);
   const isScheduledFuture =
     Boolean(session) &&
     !session.is_open &&
@@ -785,9 +807,11 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
               Selected Roster ({selectedPlayers.length})
             </h2>
             <span className="text-xs text-slate-400">
-              {selectedPlayers.some((p) => p.team_number)
-                ? 'Teams assigned'
-                : 'Teams pending'}
+              {!teamsVisible
+                ? `Teams revealed ${sessionStartTime ? formatDateTime(sessionStartTime) : 'at start time'}`
+                : selectedPlayers.some((p) => p.team_number)
+                  ? 'Teams assigned'
+                  : 'Teams pending'}
             </span>
           </div>
 
@@ -801,7 +825,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                   <span className="text-slate-500 mr-2 text-xs">{idx + 1}.</span>
                   {p.name}
                 </span>
-                {p.team_number && (
+                {teamsVisible && p.team_number && (
                   <span className="rounded-md bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-xs font-semibold text-cyan-300">
                     Team {p.team_number}
                   </span>

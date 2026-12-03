@@ -360,7 +360,8 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
           <p className="text-xs text-slate-400 mt-0.5">
             {selectedSignups.length} selected players · Drag players between teams or use
             Autobalance · Rating spread:{' '}
-            <strong className="text-cyan-300">{ratingSpread} pts</strong>
+            <strong className="text-cyan-300">{ratingSpread} pts</strong> · Hidden on public
+            sign-up page until start time
             {swapSource && (
               <span className="ml-2 text-amber-300">
                 · Click another player to swap with {swapSource.player?.name}

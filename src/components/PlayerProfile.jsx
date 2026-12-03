@@ -18,6 +18,10 @@ import {
   Trash2,
   ArrowUpCircle,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Trophy,
+  Users,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -72,6 +76,8 @@ export default function PlayerProfile({
   routeHref,
 }) {
   const [profile, setProfile] = useState(null);
+  const [openGymMatches, setOpenGymMatches] = useState([]);
+  const [expandedSessions, setExpandedSessions] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [historyFilter, setHistoryFilter] = useState('all'); // all | clinic | opengym
@@ -94,11 +100,17 @@ export default function PlayerProfile({
     setLoading(true);
     setError('');
     try {
-      const data = await store.getMyPlayerProfile();
+      const [data, matchesRes] = await Promise.all([
+        store.getMyPlayerProfile(),
+        store.getMyOpenGymMatches ? store.getMyOpenGymMatches().catch(() => null) : null,
+      ]);
       if (!data?.ok) {
         setError(data?.error || 'Could not load player profile.');
       } else {
         setProfile(data);
+        setOpenGymMatches(
+          matchesRes?.ok && Array.isArray(matchesRes.matches) ? matchesRes.matches : []
+        );
       }
     } catch (err) {
       setError(err.message || 'Failed to load profile.');
@@ -232,6 +244,47 @@ export default function PlayerProfile({
     } finally {
       setDeletingAccount(false);
     }
+  };
+
+  const matchesIndex = useMemo(() => {
+    const bySessionId = new Map();
+    const byDate = new Map();
+    for (const m of openGymMatches) {
+      if (m.session_id) {
+        if (!bySessionId.has(m.session_id)) bySessionId.set(m.session_id, []);
+        bySessionId.get(m.session_id).push(m);
+      }
+      const dateKey = String(m.session_date || '').slice(0, 10);
+      if (dateKey) {
+        if (!byDate.has(dateKey)) byDate.set(dateKey, []);
+        byDate.get(dateKey).push(m);
+      }
+    }
+    return { bySessionId, byDate };
+  }, [openGymMatches]);
+
+  const getMatchesForSession = useCallback(
+    (item) => {
+      if (item.type !== 'opengym') return [];
+      if (item.session_id && matchesIndex.bySessionId.has(item.session_id)) {
+        return matchesIndex.bySessionId.get(item.session_id);
+      }
+      if (item.id && matchesIndex.bySessionId.has(item.id)) {
+        return matchesIndex.bySessionId.get(item.id);
+      }
+      const dateKey = String(item.session_date || '').slice(0, 10);
+      if (dateKey && matchesIndex.byDate.has(dateKey)) {
+        const sameDate = matchesIndex.byDate.get(dateKey);
+        const byTitle = sameDate.filter((m) => m.session_title === item.title);
+        return byTitle.length > 0 ? byTitle : sameDate;
+      }
+      return [];
+    },
+    [matchesIndex]
+  );
+
+  const toggleSessionExpanded = (key) => {
+    setExpandedSessions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const combinedHistory = useMemo(() => {
@@ -725,55 +778,262 @@ export default function PlayerProfile({
         ) : (
           <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
             {combinedHistory.map((item) => {
+              const rowKey = `${item.type}-${item.id}`;
               const badge = statusBadge(item.status, item.waitlist_order);
+              const sessionMatches = getMatchesForSession(item);
+              const canExpand = item.type === 'opengym' && sessionMatches.length > 0;
+              const isExpanded = Boolean(expandedSessions[rowKey]);
+
+              let wins = 0;
+              let losses = 0;
+              let ties = 0;
+              for (const m of sessionMatches) {
+                const myScore = m.my_team === 'a' ? Number(m.score_a) : Number(m.score_b);
+                const oppScore = m.my_team === 'a' ? Number(m.score_b) : Number(m.score_a);
+                if (myScore > oppScore) wins += 1;
+                else if (myScore < oppScore) losses += 1;
+                else ties += 1;
+              }
+              const recordLabel = ties > 0 ? `${wins}–${losses}–${ties}` : `${wins}–${losses}`;
+
               return (
-                <div
-                  key={`${item.type}-${item.id}`}
-                  className="p-4 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">{item.title}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider border ${
-                          item.type === 'clinic'
-                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                            : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
-                        }`}
-                      >
-                        {item.type === 'clinic' ? 'Clinic' : 'Open Gym'}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                        {formatSessionDate(item.session_date)}
-                      </span>
-                      {item.event_time && (
+                <div key={rowKey}>
+                  <div
+                    role={canExpand ? 'button' : undefined}
+                    tabIndex={canExpand ? 0 : undefined}
+                    aria-expanded={canExpand ? isExpanded : undefined}
+                    onClick={canExpand ? () => toggleSessionExpanded(rowKey) : undefined}
+                    onKeyDown={
+                      canExpand
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleSessionExpanded(rowKey);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={`p-4 flex flex-wrap items-center justify-between gap-3 ${
+                      canExpand
+                        ? 'cursor-pointer hover:bg-slate-900/70 transition select-none'
+                        : ''
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-white">{item.title}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider border ${
+                            item.type === 'clinic'
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                              : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                          }`}
+                        >
+                          {item.type === 'clinic' ? 'Clinic' : 'Open Gym'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
                         <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-slate-500" />
-                          {item.event_time}
+                          <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                          {formatSessionDate(item.session_date)}
+                        </span>
+                        {item.event_time && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-slate-500" />
+                            {item.event_time}
+                          </span>
+                        )}
+                        {item.location && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                            {item.location}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canExpand && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-200">
+                          <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                          {sessionMatches.length}{' '}
+                          {sessionMatches.length === 1 ? 'match' : 'matches'} · {recordLabel}
                         </span>
                       )}
-                      {item.location && (
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                          {item.location}
+
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${badge.cls}`}
+                      >
+                        {item.status === 'confirmed' || item.status === 'selected' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        ) : item.status === 'lottery_pending' ? (
+                          <Ticket className="w-3.5 h-3.5" />
+                        ) : null}
+                        {badge.label}
+                      </span>
+
+                      {canExpand && (
+                        <span className="text-slate-400 ml-0.5">
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${badge.cls}`}
-                  >
-                    {item.status === 'confirmed' || item.status === 'selected' ? (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    ) : item.status === 'lottery_pending' ? (
-                      <Ticket className="w-3.5 h-3.5" />
-                    ) : null}
-                    {badge.label}
-                  </span>
+                  {canExpand && isExpanded && (
+                    <div className="border-t border-slate-800/80 bg-slate-900/50 px-4 py-4 space-y-3">
+                      <div className="flex items-center justify-between text-xs text-slate-400">
+                        <span className="font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                          <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                          Your Matches ({sessionMatches.length})
+                        </span>
+                        <span>Record: {recordLabel}</span>
+                      </div>
+
+                      <div className="space-y-3">
+                        {sessionMatches.map((m, idx) => {
+                          const scoreA = Number(m.score_a);
+                          const scoreB = Number(m.score_b);
+                          const myScore = m.my_team === 'a' ? scoreA : scoreB;
+                          const oppScore = m.my_team === 'a' ? scoreB : scoreA;
+                          const outcome =
+                            myScore > oppScore ? 'win' : myScore < oppScore ? 'loss' : 'tie';
+                          const teamAPlayers = Array.isArray(m.team_a_players)
+                            ? m.team_a_players
+                            : [];
+                          const teamBPlayers = Array.isArray(m.team_b_players)
+                            ? m.team_b_players
+                            : [];
+
+                          return (
+                            <div
+                              key={m.id || idx}
+                              className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 space-y-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                    Match {idx + 1}
+                                  </span>
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                      outcome === 'win'
+                                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                        : outcome === 'loss'
+                                          ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                          : 'border-slate-700 bg-slate-800 text-slate-300'
+                                    }`}
+                                  >
+                                    {outcome === 'win'
+                                      ? 'Win'
+                                      : outcome === 'loss'
+                                        ? 'Loss'
+                                        : 'Tie'}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 text-sm font-semibold">
+                                  <span
+                                    className={
+                                      m.my_team === 'a' ? 'text-cyan-300' : 'text-slate-300'
+                                    }
+                                  >
+                                    Team {m.team_a}
+                                  </span>
+                                  <span className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-0.5 font-mono text-white">
+                                    <span
+                                      className={
+                                        scoreA > scoreB ? 'text-emerald-300' : 'text-slate-300'
+                                      }
+                                    >
+                                      {scoreA}
+                                    </span>
+                                    <span className="text-slate-500 mx-1.5">–</span>
+                                    <span
+                                      className={
+                                        scoreB > scoreA ? 'text-emerald-300' : 'text-slate-300'
+                                      }
+                                    >
+                                      {scoreB}
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={
+                                      m.my_team === 'b' ? 'text-cyan-300' : 'text-slate-300'
+                                    }
+                                  >
+                                    Team {m.team_b}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {[
+                                  {
+                                    side: 'a',
+                                    teamNum: m.team_a,
+                                    players: teamAPlayers,
+                                  },
+                                  {
+                                    side: 'b',
+                                    teamNum: m.team_b,
+                                    players: teamBPlayers,
+                                  },
+                                ].map((team) => {
+                                  const isMyTeam = m.my_team === team.side;
+                                  return (
+                                    <div
+                                      key={team.side}
+                                      className={`rounded-lg border p-2.5 space-y-1.5 ${
+                                        isMyTeam
+                                          ? 'border-cyan-500/35 bg-cyan-500/5'
+                                          : 'border-slate-800/80 bg-slate-900/50'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between text-[11px] font-semibold">
+                                        <span
+                                          className={`inline-flex items-center gap-1 ${
+                                            isMyTeam ? 'text-cyan-300' : 'text-slate-300'
+                                          }`}
+                                        >
+                                          <Users className="w-3 h-3" />
+                                          Team {team.teamNum}
+                                        </span>
+                                        {isMyTeam && (
+                                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                                            Your Team
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {team.players.map((pl, pIdx) => (
+                                          <span
+                                            key={pIdx}
+                                            className={`rounded-md px-2 py-0.5 text-xs ${
+                                              pl.is_me
+                                                ? 'bg-emerald-500/20 border border-emerald-500/40 font-semibold text-emerald-200'
+                                                : 'bg-slate-800/80 text-slate-200'
+                                            }`}
+                                          >
+                                            {pl.name}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

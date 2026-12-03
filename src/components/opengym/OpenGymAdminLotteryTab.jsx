@@ -953,20 +953,43 @@ export default function AdminLotteryTab({
                         ({s.player?.extra_tickets || 0} extra)
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        runAction(
-                          () => store.promoteFromWaitlist(s.id),
-                          `Promoted ${s.player?.name} to selected roster.`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition"
-                    >
-                      <ArrowUpCircle className="w-3.5 h-3.5" />
-                      Promote
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(
+                            () => store.promoteFromWaitlist(s.id),
+                            `Promoted ${s.player?.name} to selected roster.`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition"
+                      >
+                        <ArrowUpCircle className="w-3.5 h-3.5" />
+                        Promote
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `Remove ${s.player?.name || 'this player'} from the waitlist?`
+                            )
+                          ) {
+                            return;
+                          }
+                          runAction(
+                            () => store.removeSignup(s.id),
+                            `Removed ${s.player?.name || 'player'} from the waitlist.`
+                          );
+                        }}
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition"
+                        title="Remove from waitlist"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

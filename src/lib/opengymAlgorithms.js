@@ -146,6 +146,70 @@ export function isSessionEffectivelyOpen(session, now = new Date()) {
   return getSessionWindowState(session, now) === 'open';
 }
 
+/**
+ * Parses a session's `session_date` (YYYY-MM-DD) and `event_time` (e.g. "7:00-10:15pm",
+ * "7pm-10pm", "9:00-1:00pm", "19:00-22:15") into a local Date for the start time.
+ * Returns null if the date or time cannot be parsed.
+ */
+export function getSessionStartTime(session) {
+  if (!session?.session_date) return null;
+  const [y, m, d] = String(session.session_date).slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return null;
+
+  const rawTime = String(session.event_time || '7:00-10:15pm').trim();
+  const match = rawTime.match(
+    /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*(?:[-–—]|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?/i
+  );
+  if (!match) return null;
+
+  let startHour = Number(match[1]);
+  const startMinute = match[2] ? Number(match[2]) : 0;
+  let startMeridiem = match[3] ? match[3].toLowerCase() : null;
+  const endHour = match[4] ? Number(match[4]) : null;
+  const endMeridiem = match[6] ? match[6].toLowerCase() : null;
+
+  if (Number.isNaN(startHour) || Number.isNaN(startMinute) || startMinute > 59) return null;
+
+  // Infer start am/pm from end am/pm when omitted (e.g. "7:00-10:15pm" -> 7pm, "9:00-1:00pm" -> 9am)
+  if (!startMeridiem && endMeridiem && startHour >= 1 && startHour <= 12) {
+    if (endMeridiem === 'pm') {
+      if (endHour === 12 && startHour < 12) {
+        startMeridiem = 'am';
+      } else if (startHour === 12) {
+        startMeridiem = 'pm';
+      } else if (endHour !== null && startHour > endHour) {
+        startMeridiem = 'am';
+      } else {
+        startMeridiem = 'pm';
+      }
+    } else if (endMeridiem === 'am') {
+      if (endHour !== null && startHour > endHour && startHour !== 12) {
+        startMeridiem = 'pm';
+      } else {
+        startMeridiem = 'am';
+      }
+    }
+  }
+
+  if (startMeridiem === 'pm' && startHour < 12) {
+    startHour += 12;
+  } else if (startMeridiem === 'am' && startHour === 12) {
+    startHour = 0;
+  }
+
+  if (startHour < 0 || startHour > 23) return null;
+  return new Date(y, m - 1, d, startHour, startMinute, 0, 0);
+}
+
+/**
+ * Returns true once the session's start time has been reached (so teams can be shown publicly).
+ */
+export function areTeamsVisible(session, now = new Date()) {
+  const startTime = getSessionStartTime(session);
+  if (!startTime) return true;
+  return now.getTime() >= startTime.getTime();
+}
+
 export function normalizePhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (digits.length === 11 && digits.startsWith('1')) {

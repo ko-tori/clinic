@@ -160,6 +160,12 @@ function createSupabaseStore() {
       return data;
     },
 
+    async getMyOpenGymMatches() {
+      const { data, error } = await supabase.rpc('get_my_opengym_matches');
+      if (error) throw error;
+      return data;
+    },
+
     async updateMyPlayerName(name) {
       const { data, error } = await supabase.rpc('update_my_player_name', {
         p_name: name,

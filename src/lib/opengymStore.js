@@ -617,8 +617,36 @@ export function createStore() {
     },
 
     async removeSignup(signupId) {
+      const { data: target } = await supabase
+        .from('opengym_signups')
+        .select('session_id, status')
+        .eq('id', signupId)
+        .maybeSingle();
+
       const { error } = await supabase.from('opengym_signups').delete().eq('id', signupId);
       if (error) throw error;
+
+      if (target?.status === 'waitlisted' && target?.session_id) {
+        const { data: remaining } = await supabase
+          .from('opengym_signups')
+          .select('id')
+          .eq('session_id', target.session_id)
+          .eq('status', 'waitlisted')
+          .is('withdrawn_at', null)
+          .order('waitlist_order', { ascending: true, nullsFirst: false })
+          .order('created_at', { ascending: true });
+
+        if (remaining?.length) {
+          await Promise.all(
+            remaining.map((row, idx) =>
+              supabase
+                .from('opengym_signups')
+                .update({ waitlist_order: idx + 1 })
+                .eq('id', row.id)
+            )
+          );
+        }
+      }
     },
 
     async adminAddSignup(sessionId, { name, phone, status = 'pending', groupId = null }) {
