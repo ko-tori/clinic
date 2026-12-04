@@ -38,7 +38,7 @@ export function createStore() {
     async getPublicState() {
       const { data, error } = await supabase.rpc('get_public_opengym_state');
       if (error) throw error;
-      return data || { session: null, signup_count: 0, selected_players: [] };
+      return data || { session: null, signup_count: 0, selected_players: [], waitlisted_players: [] };
     },
 
     async listRegisteredPlayers() {
@@ -171,6 +171,9 @@ export function createStore() {
     },
 
     async loadAdminDashboard() {
+      // Ensure any active session whose signup_closes_at has passed is auto-drawn first
+      await supabase.rpc('get_public_opengym_state').catch(() => {});
+
       const [sessRes, basePlayersRes, profilesRes, attendedRes] = await Promise.all([
         supabase
           .from('opengym_sessions')

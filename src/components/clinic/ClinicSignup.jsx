@@ -82,6 +82,22 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     loadState();
   }, [loadState]);
 
+  // Automatically draw & display lottery results if the page is left open across signup_closes_at
+  const activeSessionClosesAt = state?.session?.signup_closes_at;
+  const activeSessionIsOpen = state?.session?.is_open;
+  const activeSessionDrawnAt = state?.session?.lottery_drawn_at;
+  useEffect(() => {
+    if (!activeSessionIsOpen || activeSessionDrawnAt || !activeSessionClosesAt) return;
+    const closesMs = new Date(activeSessionClosesAt).getTime();
+    if (Number.isNaN(closesMs)) return;
+    const delay = closesMs - Date.now();
+    if (delay < 0 || delay > 24 * 60 * 60 * 1000) return;
+    const timer = setTimeout(() => {
+      loadState();
+    }, delay + 500);
+    return () => clearTimeout(timer);
+  }, [activeSessionIsOpen, activeSessionDrawnAt, activeSessionClosesAt, loadState]);
+
   useEffect(() => {
     loadLoggedInProfile();
   }, [loadLoggedInProfile]);

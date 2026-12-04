@@ -102,6 +102,39 @@ const DAY_OPTIONS = [
   { value: 30, label: '30 days' },
 ];
 
+const POSITION_CHANGE_CONDENSE_WINDOW_MS = 60 * 1000;
+
+function condensePositionChanges(rows) {
+  const lastSeenByPlayer = new Map();
+  const result = [];
+
+  for (const row of rows) {
+    if (row.event_type !== 'position_change') {
+      result.push(row);
+      continue;
+    }
+
+    const key = row.player_phone || row.player_name || row.id;
+    const ts = new Date(row.created_at).getTime();
+    const prevTs = lastSeenByPlayer.get(key);
+
+    if (
+      prevTs !== undefined &&
+      !Number.isNaN(ts) &&
+      !Number.isNaN(prevTs) &&
+      Math.abs(prevTs - ts) <= POSITION_CHANGE_CONDENSE_WINDOW_MS
+    ) {
+      lastSeenByPlayer.set(key, ts);
+      continue;
+    }
+
+    lastSeenByPlayer.set(key, ts);
+    result.push(row);
+  }
+
+  return result;
+}
+
 function getDefaultEnabledTypes(pageScope) {
   const allowed = SCOPE_EVENT_TYPES[pageScope] || SCOPE_EVENT_TYPES.clinic;
   return new Set(allowed.filter((t) => EVENT_CONFIG[t]?.defaultOn));
@@ -153,18 +186,20 @@ export default function AdminActivityLogTab({ store, pageScope = 'clinic', onToa
     setQuery('');
   };
 
+  const condensedLogs = useMemo(() => condensePositionChanges(logs), [logs]);
+
   const typeCounts = useMemo(() => {
     const counts = {};
     for (const key of allowedTypes) counts[key] = 0;
-    for (const row of logs) {
+    for (const row of condensedLogs) {
       if (counts[row.event_type] !== undefined) counts[row.event_type] += 1;
     }
     return counts;
-  }, [logs, allowedTypes]);
+  }, [condensedLogs, allowedTypes]);
 
   const filteredLogs = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return logs.filter((row) => {
+    return condensedLogs.filter((row) => {
       if (!enabledTypes.has(row.event_type)) return false;
       if (!q) return true;
       return (
@@ -175,7 +210,7 @@ export default function AdminActivityLogTab({ store, pageScope = 'clinic', onToa
         (row.details || '').toLowerCase().includes(q)
       );
     });
-  }, [logs, enabledTypes, query]);
+  }, [condensedLogs, enabledTypes, query]);
 
   const scopeLabel = pageScope === 'opengym' ? 'Open Gym' : 'Clinic';
 

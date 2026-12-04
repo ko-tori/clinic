@@ -67,6 +67,22 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     loadState();
   }, [loadState]);
 
+  // Automatically draw & reveal lottery results if the page is left open across signup_closes_at
+  const activeSessionClosesAt = state?.session?.signup_closes_at;
+  const activeSessionIsOpen = state?.session?.is_open;
+  const activeSessionDrawnAt = state?.session?.lottery_drawn_at;
+  useEffect(() => {
+    if (!activeSessionIsOpen || activeSessionDrawnAt || !activeSessionClosesAt) return;
+    const closesMs = new Date(activeSessionClosesAt).getTime();
+    if (Number.isNaN(closesMs)) return;
+    const delay = closesMs - Date.now();
+    if (delay < 0 || delay > 24 * 60 * 60 * 1000) return;
+    const timer = setTimeout(() => {
+      loadState();
+    }, delay + 500);
+    return () => clearTimeout(timer);
+  }, [activeSessionIsOpen, activeSessionDrawnAt, activeSessionClosesAt, loadState]);
+
   // Automatically reveal teams if the page is left open across the session start time
   const activeSessionDate = state?.session?.session_date;
   const activeSessionTime = state?.session?.event_time;
@@ -287,6 +303,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
 
   const session = state?.session;
   const selectedPlayers = state?.selected_players || [];
+  const waitlistedPlayers = state?.waitlisted_players || [];
   const signupCount = state?.signup_count || 0;
   const mySignup = playerSession ? state?.my_signup || null : null;
   const myGroupMembers = mySignup?.group_members || [];
@@ -894,6 +911,30 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                     Team {p.team_number}
                   </span>
                 )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Waitlist (publicly visible after lottery is drawn; names only) */}
+      {waitlistedPlayers.length > 0 && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
+          <h2 className="text-sm font-semibold text-slate-300">
+            Waitlist ({waitlistedPlayers.length})
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {waitlistedPlayers.map((p, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
+              >
+                <span>
+                  <span className="text-slate-500 mr-2 text-xs">
+                    #{p.waitlist_order ?? idx + 1}
+                  </span>
+                  {p.name}
+                </span>
               </div>
             ))}
           </div>

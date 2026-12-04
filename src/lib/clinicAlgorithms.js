@@ -145,12 +145,21 @@ export function fromDateTimeLocalValue(localStr) {
 }
 
 /**
- * Default sign-up close time: 2:00 AM local time on the day of the clinic.
+ * Default sign-up close time: Friday at 12:00 PM (noon) local time before the clinic.
  * Sign-ups open immediately on creation (signup_opens_at = null, is_open = true).
  */
 export function getDefaultSignupClosesAt(sessionDateStr) {
   const base = parseISODateLocal(sessionDateStr || FIRST_SESSION_DATE) || new Date();
-  const closes = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 2, 0, 0, 0);
+  const daysBackToFriday = (base.getDay() - 5 + 7) % 7;
+  const closes = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() - daysBackToFriday,
+    12,
+    0,
+    0,
+    0
+  );
   return {
     closesLocal: toDateTimeLocalValue(closes),
     closesISO: closes.toISOString(),
