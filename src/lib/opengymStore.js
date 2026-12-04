@@ -702,12 +702,12 @@ export function createStore() {
 
       const { data: existing } = await supabase
         .from('opengym_signups')
-        .select('id')
+        .select('id, withdrawn_at')
         .eq('session_id', sessionId)
         .eq('player_phone', normPhone)
         .maybeSingle();
 
-      if (existing) {
+      if (existing && !existing.withdrawn_at) {
         throw new Error(`${cleanName} is already signed up for this session.`);
       }
 
@@ -729,19 +729,35 @@ export function createStore() {
           .select('waitlist_order')
           .eq('session_id', sessionId)
           .eq('status', 'waitlisted')
+          .is('withdrawn_at', null)
           .order('waitlist_order', { ascending: false })
           .limit(1);
         waitlistOrder = (wlRows?.[0]?.waitlist_order || 0) + 1;
       }
 
-      const { error: insErr } = await supabase.from('opengym_signups').insert({
-        session_id: sessionId,
-        group_id: targetGroupId,
-        player_phone: normPhone,
-        status,
-        waitlist_order: waitlistOrder,
-      });
-      if (insErr) throw insErr;
+      if (existing && existing.withdrawn_at) {
+        const { error: updErr } = await supabase
+          .from('opengym_signups')
+          .update({
+            group_id: targetGroupId,
+            status,
+            waitlist_order: waitlistOrder,
+            withdrawn_at: null,
+            team_number: null,
+            created_at: new Date().toISOString(),
+          })
+          .eq('id', existing.id);
+        if (updErr) throw updErr;
+      } else {
+        const { error: insErr } = await supabase.from('opengym_signups').insert({
+          session_id: sessionId,
+          group_id: targetGroupId,
+          player_phone: normPhone,
+          status,
+          waitlist_order: waitlistOrder,
+        });
+        if (insErr) throw insErr;
+      }
     },
 
     async blacklistPlayer(playerPhone) {
