@@ -251,7 +251,11 @@ function createSupabaseStore() {
 
     async loadAdminDashboard(selectedSessionId = null) {
       // Ensure any active session whose signup_closes_at has passed is auto-drawn first
-      await supabase.rpc('get_public_clinic_state').catch(() => {});
+      try {
+        await supabase.rpc('get_public_clinic_state');
+      } catch {
+        // ignore and continue loading dashboard
+      }
 
       const [
         sessionsRes,

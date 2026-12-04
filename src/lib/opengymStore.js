@@ -172,7 +172,11 @@ export function createStore() {
 
     async loadAdminDashboard() {
       // Ensure any active session whose signup_closes_at has passed is auto-drawn first
-      await supabase.rpc('get_public_opengym_state').catch(() => {});
+      try {
+        await supabase.rpc('get_public_opengym_state');
+      } catch {
+        // ignore and continue loading dashboard
+      }
 
       const [sessRes, basePlayersRes, profilesRes, attendedRes] = await Promise.all([
         supabase
