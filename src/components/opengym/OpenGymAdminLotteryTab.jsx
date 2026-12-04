@@ -1001,6 +1001,60 @@ export default function AdminLotteryTab({
                                 <button
                                   type="button"
                                   disabled={busy}
+                                  onClick={() => {
+                                    if (s.marked_late_at) {
+                                      if (
+                                        !window.confirm(
+                                          `Undo "Late" mark for ${s.player?.name}? This will revert 1 Open Gym warning.`
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      runAction(
+                                        () => store.undoMarkPlayerLate(s.id),
+                                        `Undid late mark for ${s.player?.name}.`
+                                      );
+                                      return;
+                                    }
+                                    const curr = s.player?.late_withdrawal_warnings ?? 0;
+                                    const next = curr + 1;
+                                    const warnNote =
+                                      curr >= 2
+                                        ? `\n\nWARNING: ${s.player?.name} already has ${curr} warnings — this will trigger an automatic 4-week blacklist!`
+                                        : '';
+                                    if (
+                                      !window.confirm(
+                                        `Mark ${s.player?.name} as late (30+ min past start without communication)? This adds +1 Open Gym warning (${curr} → ${next}).${warnNote}`
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    runAction(async () => {
+                                      const res = await store.markSelectedPlayerLate(s.id);
+                                      onToast(
+                                        res?.blacklisted
+                                          ? `Marked ${s.player?.name} as late (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
+                                          : `Marked ${s.player?.name} as late (warning #${res?.warnings ?? next}).`
+                                      );
+                                    });
+                                  }}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                                    s.marked_late_at
+                                      ? 'border-orange-400/50 bg-orange-500/25 text-orange-200 hover:bg-orange-500/35'
+                                      : 'border-orange-500/30 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20'
+                                  }`}
+                                  title={
+                                    s.marked_late_at
+                                      ? 'Marked late — click to undo'
+                                      : 'Mark as late (+1 Open Gym warning)'
+                                  }
+                                >
+                                  <Clock className="w-3.5 h-3.5" />
+                                  {s.marked_late_at ? 'Late ✓' : 'Late'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
                                   onClick={() => setDropConfirmSignup(s)}
                                   className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25 transition"
                                   title="Mark player as dropped"

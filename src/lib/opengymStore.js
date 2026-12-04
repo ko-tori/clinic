@@ -680,6 +680,28 @@ export function createStore() {
       return data;
     },
 
+    async markSelectedPlayerLate(signupId) {
+      const { data, error } = await supabase.rpc('admin_mark_opengym_player_late', {
+        p_signup_id: signupId,
+      });
+      if (error) throw error;
+      if (data && data.ok === false) {
+        throw new Error(data.error || 'Could not mark player as late.');
+      }
+      return data;
+    },
+
+    async undoMarkPlayerLate(signupId) {
+      const { data, error } = await supabase.rpc('admin_undo_mark_opengym_player_late', {
+        p_signup_id: signupId,
+      });
+      if (error) throw error;
+      if (data && data.ok === false) {
+        throw new Error(data.error || 'Could not undo late mark.');
+      }
+      return data;
+    },
+
     async adminAddSignup(sessionId, { name, phone, status = 'pending', groupId = null }) {
       const cleanName = String(name || '').trim();
       const normPhone = normalizePhone(phone);

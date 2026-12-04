@@ -534,7 +534,7 @@ export default function PlayerProfile({
                   ? 'border-amber-500/40 bg-amber-500/10'
                   : 'border-slate-800 bg-slate-950/60'
             }`}
-            title="Open Gym late withdrawals after sign-ups close add 1 warning. After 2 warnings, late withdrawals trigger an automatic 4-week Open Gym blacklist."
+            title="Dropping after sign-ups close or arriving 30+ minutes past start time without communication adds 1 warning. After 2 warnings, another triggers an automatic 4-week Open Gym blacklist."
           >
             <div className="text-[11px] text-slate-400">Open Gym Warnings</div>
             <div

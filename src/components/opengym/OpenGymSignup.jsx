@@ -409,10 +409,11 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                   }`}
                 />
                 <span>
-                  <strong className="text-white">Drop Policy:</strong> Withdrawing after
-                  sign-ups close adds <strong>+1 warning</strong>. After{' '}
-                  <strong>2 warnings</strong>, late withdrawals trigger an automatic{' '}
-                  <strong>4-week Open Gym blacklist</strong> (warnings do not reset).
+                  <strong className="text-white">Drop &amp; Late Policy:</strong> Dropping after
+                  sign-ups close or arriving more than <strong>30 minutes past start time</strong>{' '}
+                  without communication adds <strong>+1 warning</strong>. After{' '}
+                  <strong>2 warnings</strong>, any further late drop or late arrival triggers an
+                  automatic <strong>4-week Open Gym blacklist</strong> (warnings do not reset).
                   {isSuspended && (
                     <span className="block mt-1 text-rose-300 font-semibold">
                       Your account is currently blacklisted until{' '}
