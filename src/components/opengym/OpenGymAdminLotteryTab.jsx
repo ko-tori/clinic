@@ -1198,9 +1198,6 @@ export default function AdminLotteryTab({
                 <UserMinus className="w-5 h-5 text-rose-400" />
                 Dropped Players ({droppedSignups.length})
               </h2>
-              <span className="text-xs text-slate-400">
-                +1 Open Gym warning per drop (auto-blacklist after 2 warnings)
-              </span>
             </div>
 
             {droppedSignups.length === 0 ? (
