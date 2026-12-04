@@ -49,6 +49,7 @@ export default function AdminLotteryTab({
     duplicateLogs,
   } = data;
   const [busy, setBusy] = useState(false);
+  const [dropConfirmSignup, setDropConfirmSignup] = useState(null);
   const [showNewForm, setShowNewForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const initialDate = activeSession?.session_date
@@ -1000,31 +1001,9 @@ export default function AdminLotteryTab({
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => {
-                                    const curr = s.player?.late_withdrawal_warnings ?? 0;
-                                    const next = curr + 1;
-                                    const warnNote =
-                                      curr >= 2
-                                        ? `\n\nWARNING: ${s.player?.name} already has ${curr} warnings — this will trigger an automatic 4-week blacklist!`
-                                        : '';
-                                    if (
-                                      !window.confirm(
-                                        `Mark ${s.player?.name} as dropped? This adds +1 Open Gym warning (${curr} → ${next}).${warnNote}`
-                                      )
-                                    ) {
-                                      return;
-                                    }
-                                    runAction(async () => {
-                                      const res = await store.dropSelectedPlayer(s.id);
-                                      onToast(
-                                        res?.blacklisted
-                                          ? `Dropped ${s.player?.name} (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
-                                          : `Dropped ${s.player?.name} (warning #${res?.warnings ?? next}).`
-                                      );
-                                    });
-                                  }}
+                                  onClick={() => setDropConfirmSignup(s)}
                                   className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25 transition"
-                                  title="Mark player as dropped (+1 Open Gym warning)"
+                                  title="Mark player as dropped"
                                 >
                                   <UserMinus className="w-3.5 h-3.5" />
                                   Drop
@@ -1373,6 +1352,107 @@ export default function AdminLotteryTab({
           </div>
         </div>
       )}
+      {/* Drop Player Confirmation Modal */}
+      {dropConfirmSignup && (() => {
+        const curr = dropConfirmSignup.player?.late_withdrawal_warnings ?? 0;
+        const next = curr + 1;
+        const willBlacklist = curr >= 2;
+        const playerName = dropConfirmSignup.player?.name || 'this player';
+
+        const confirmDrop = (addWarning) => {
+          const target = dropConfirmSignup;
+          setDropConfirmSignup(null);
+          runAction(async () => {
+            const res = await store.dropSelectedPlayer(target.id, addWarning);
+            if (!addWarning) {
+              onToast(`Dropped ${playerName} without adding a warning.`);
+            } else if (res?.blacklisted) {
+              onToast(
+                `Dropped ${playerName} (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
+              );
+            } else {
+              onToast(`Dropped ${playerName} (warning #${res?.warnings ?? next}).`);
+            }
+          });
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className={`w-full max-w-md rounded-2xl border bg-slate-900 p-6 shadow-2xl space-y-4 ${
+                willBlacklist ? 'border-rose-500/50' : 'border-amber-500/40'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
+                  <UserMinus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    Drop {playerName}?
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Current Open Gym warnings:{' '}
+                    <strong className="text-slate-200">{curr}</strong>
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                Choose whether to add a late-withdrawal warning when moving{' '}
+                <strong className="text-white">{playerName}</strong> to Dropped Players.
+              </p>
+
+              {willBlacklist && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>
+                    Adding a warning ({curr} → {next}) will{' '}
+                    <strong>automatically blacklist {playerName} for 4 weeks</strong>.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setDropConfirmSignup(null)}
+                  className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => confirmDrop(false)}
+                  className="rounded-xl border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition"
+                >
+                  Drop (No Warning)
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => confirmDrop(true)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                    willBlacklist
+                      ? 'bg-rose-600 text-white hover:bg-rose-500'
+                      : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                  }`}
+                >
+                  {willBlacklist
+                    ? `Drop + Warning #${next} (4-wk Blacklist)`
+                    : `Drop + Add Warning (${curr} → ${next})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

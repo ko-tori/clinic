@@ -785,19 +785,6 @@ function UnifiedApp({ route, basePath, navigate }) {
 
                   <button
                     type="button"
-                    onClick={() => setOpenGymAdminTab('players')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                      openGymAdminTab === 'players'
-                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Users className="w-4 h-4" />
-                    Players, Blacklist &amp; Notes
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={() => setOpenGymAdminTab('teams')}
                     className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                       openGymAdminTab === 'teams'
@@ -807,6 +794,19 @@ function UnifiedApp({ route, basePath, navigate }) {
                   >
                     <Scale className="w-4 h-4" />
                     Teams, Autobalance &amp; Scores
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setOpenGymAdminTab('players')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                      openGymAdminTab === 'players'
+                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                    Players, Blacklist &amp; Notes
                   </button>
 
                   <button

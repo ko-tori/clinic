@@ -657,9 +657,10 @@ export function createStore() {
       }
     },
 
-    async dropSelectedPlayer(signupId) {
+    async dropSelectedPlayer(signupId, addWarning = true) {
       const { data, error } = await supabase.rpc('admin_drop_opengym_player', {
         p_signup_id: signupId,
+        p_add_warning: Boolean(addWarning),
       });
       if (error) throw error;
       if (data && data.ok === false) {
