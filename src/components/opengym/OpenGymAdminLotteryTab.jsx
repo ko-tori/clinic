@@ -105,6 +105,47 @@ export default function AdminLotteryTab({
     const waitlisted = signups
       .filter((s) => s.status === 'waitlisted')
       .sort((a, b) => (a.waitlist_order || 999) - (b.waitlist_order || 999));
+
+    const selectedGroupMap = new Map();
+    for (const s of selected) {
+      const key = s.group_id || s.id;
+      if (!selectedGroupMap.has(key)) selectedGroupMap.set(key, []);
+      selectedGroupMap.get(key).push(s);
+    }
+    const selectedGroups = Array.from(selectedGroupMap.entries())
+      .map(([groupId, members]) => ({
+        groupId,
+        members: [...members].sort((a, b) =>
+          (a.player?.name || '').localeCompare(b.player?.name || '')
+        ),
+      }))
+      .sort(
+        (a, b) =>
+          b.members.length - a.members.length ||
+          (a.members[0]?.player?.name || '').localeCompare(
+            b.members[0]?.player?.name || ''
+          )
+      );
+
+    const waitlistedGroupMap = new Map();
+    for (const s of waitlisted) {
+      const key = s.group_id || s.id;
+      if (!waitlistedGroupMap.has(key)) waitlistedGroupMap.set(key, []);
+      waitlistedGroupMap.get(key).push(s);
+    }
+    const waitlistedGroups = Array.from(waitlistedGroupMap.entries())
+      .map(([groupId, members]) => {
+        const sorted = [...members].sort(
+          (a, b) => (a.waitlist_order || 999) - (b.waitlist_order || 999)
+        );
+        return {
+          groupId,
+          members: sorted,
+          minOrder: sorted[0]?.waitlist_order || 999,
+        };
+      })
+      .sort((a, b) => a.minOrder - b.minOrder);
+
     const pending = signups.filter((s) => s.status === 'pending');
     const blacklisted = signups.filter(
       (s) => s.status === 'blacklisted' || isPlayerBlacklisted(s.player)
@@ -118,7 +159,9 @@ export default function AdminLotteryTab({
       groupCount: groups.size,
       groups: Array.from(groups.entries()),
       selected,
+      selectedGroups,
       waitlisted,
+      waitlistedGroups,
       pending,
       blacklisted,
       guaranteedPendingCount,
@@ -876,89 +919,129 @@ export default function AdminLotteryTab({
       {/* Lottery Results OR Pending Groups */}
       {activeSession?.lottery_drawn_at ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Selected 32 Players */}
+          {/* Selected Players (Grouped) */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-white flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                 Selected Players ({groupedStats.selected.length})
               </h2>
-              <span className="text-xs text-slate-400">-1 extra ticket on selection</span>
+              <span className="text-xs text-slate-400">
+                {groupedStats.selectedGroups.length} groups · -1 extra ticket
+              </span>
             </div>
-            <div className="divide-y divide-slate-800/80 max-h-[480px] overflow-y-auto pr-1">
-              {groupedStats.selected.map((s, idx) => (
-                <div
-                  key={s.id}
-                  className="py-2.5 flex items-center justify-between gap-2 text-sm"
-                >
-                  <div>
-                    <div className="font-medium text-slate-100">
-                      <span className="text-slate-500 text-xs mr-2">{idx + 1}.</span>
-                      {s.player?.name}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {formatPhone(s.player?.phone)} · Rating{' '}
-                      <span className="text-cyan-300 font-medium">
-                        {Math.round(Number(s.player?.rating || 1500))}
-                      </span>
-                      {s.lottery_weight ? ` · Drawn at ${s.lottery_weight}x` : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        runAction(
-                          () => store.moveToWaitlist(s.id),
-                          `Moved ${s.player?.name} to the waitlist.`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25 transition"
-                      title="Move to waitlist"
+            <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+              {(() => {
+                let runningIdx = 0;
+                return groupedStats.selectedGroups.map((grp, gIdx) => {
+                  const isMulti = grp.members.length > 1;
+                  const drawnWeight = grp.members[0]?.lottery_weight;
+                  return (
+                    <div
+                      key={grp.groupId}
+                      className={`rounded-xl border p-3 space-y-2 ${
+                        isMulti
+                          ? 'border-cyan-500/25 bg-slate-950/70'
+                          : 'border-slate-800/90 bg-slate-950/45'
+                      }`}
                     >
-                      <ArrowDownCircle className="w-3.5 h-3.5" />
-                      Waitlist
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        const curr = s.player?.late_withdrawal_warnings ?? 0;
-                        const next = curr + 1;
-                        const warnNote =
-                          curr >= 2
-                            ? `\n\nWARNING: ${s.player?.name} already has ${curr} warnings — this will trigger an automatic 4-week blacklist!`
-                            : '';
-                        if (
-                          !window.confirm(
-                            `Mark ${s.player?.name} as dropped? This adds +1 Open Gym warning (${curr} → ${next}).${warnNote}`
-                          )
-                        ) {
-                          return;
-                        }
-                        runAction(async () => {
-                          const res = await store.dropSelectedPlayer(s.id);
-                          onToast(
-                            res?.blacklisted
-                              ? `Dropped ${s.player?.name} (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
-                              : `Dropped ${s.player?.name} (warning #${res?.warnings ?? next}).`
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span
+                          className={`font-semibold uppercase tracking-wider ${
+                            isMulti ? 'text-cyan-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {isMulti
+                            ? `Group #${gIdx + 1} (${grp.members.length} players)`
+                            : 'Solo'}
+                        </span>
+                        {drawnWeight ? (
+                          <span className="text-slate-500">Drawn at {drawnWeight}x</span>
+                        ) : null}
+                      </div>
+                      <div className="divide-y divide-slate-800/70">
+                        {grp.members.map((s) => {
+                          runningIdx += 1;
+                          return (
+                            <div
+                              key={s.id}
+                              className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2 text-sm"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-100 truncate">
+                                  <span className="text-slate-500 text-xs mr-2">
+                                    {runningIdx}.
+                                  </span>
+                                  {s.player?.name}
+                                </div>
+                                <div className="text-xs text-slate-400">
+                                  {formatPhone(s.player?.phone)} · Rating{' '}
+                                  <span className="text-cyan-300 font-medium">
+                                    {Math.round(Number(s.player?.rating || 1500))}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    runAction(
+                                      () => store.moveToWaitlist(s.id),
+                                      `Moved ${s.player?.name} to the waitlist.`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25 transition"
+                                  title="Move to waitlist"
+                                >
+                                  <ArrowDownCircle className="w-3.5 h-3.5" />
+                                  Waitlist
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    const curr = s.player?.late_withdrawal_warnings ?? 0;
+                                    const next = curr + 1;
+                                    const warnNote =
+                                      curr >= 2
+                                        ? `\n\nWARNING: ${s.player?.name} already has ${curr} warnings — this will trigger an automatic 4-week blacklist!`
+                                        : '';
+                                    if (
+                                      !window.confirm(
+                                        `Mark ${s.player?.name} as dropped? This adds +1 Open Gym warning (${curr} → ${next}).${warnNote}`
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    runAction(async () => {
+                                      const res = await store.dropSelectedPlayer(s.id);
+                                      onToast(
+                                        res?.blacklisted
+                                          ? `Dropped ${s.player?.name} (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
+                                          : `Dropped ${s.player?.name} (warning #${res?.warnings ?? next}).`
+                                      );
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25 transition"
+                                  title="Mark player as dropped (+1 Open Gym warning)"
+                                >
+                                  <UserMinus className="w-3.5 h-3.5" />
+                                  Drop
+                                </button>
+                              </div>
+                            </div>
                           );
-                        });
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25 transition"
-                      title="Mark player as dropped (+1 Open Gym warning)"
-                    >
-                      <UserMinus className="w-3.5 h-3.5" />
-                      Drop
-                    </button>
-                  </div>
-                </div>
-              ))}
+                        })}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           </div>
 
-          {/* Waitlist */}
+          {/* Waitlist (Grouped) */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-white flex items-center gap-2">
@@ -966,74 +1049,111 @@ export default function AdminLotteryTab({
                 Waitlist ({groupedStats.waitlisted.length})
               </h2>
               <span className="text-xs text-slate-400">
-                +{activeSession?.pity_tickets_gain ?? pityGain} extra tickets next draw
+                {groupedStats.waitlistedGroups.length} groups · +
+                {activeSession?.pity_tickets_gain ?? pityGain} extra tix
               </span>
             </div>
-            {groupedStats.waitlisted.length === 0 ? (
+            {groupedStats.waitlistedGroups.length === 0 ? (
               <p className="text-sm text-slate-500 py-8 text-center">
                 No waitlisted players — everyone who signed up got in!
               </p>
             ) : (
-              <div className="divide-y divide-slate-800/80 max-h-[480px] overflow-y-auto pr-1">
-                {groupedStats.waitlisted.map((s) => (
-                  <div
-                    key={s.id}
-                    className="py-2.5 flex items-center justify-between gap-2 text-sm"
-                  >
-                    <div>
-                      <div className="font-medium text-slate-100">
-                        <span className="text-amber-400 text-xs font-semibold mr-2">
-                          #{s.waitlist_order}
+              <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+                {groupedStats.waitlistedGroups.map((grp) => {
+                  const isMulti = grp.members.length > 1;
+                  const firstOrder = grp.members[0]?.waitlist_order;
+                  const lastOrder = grp.members[grp.members.length - 1]?.waitlist_order;
+                  return (
+                    <div
+                      key={grp.groupId}
+                      className={`rounded-xl border p-3 space-y-2 ${
+                        isMulti
+                          ? 'border-amber-500/25 bg-slate-950/70'
+                          : 'border-slate-800/90 bg-slate-950/45'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span
+                          className={`font-semibold uppercase tracking-wider ${
+                            isMulti ? 'text-amber-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {isMulti
+                            ? `Waitlist Group (${grp.members.length} players)`
+                            : 'Solo'}
                         </span>
-                        {s.player?.name}
+                        {firstOrder ? (
+                          <span className="text-slate-500">
+                            {isMulti && lastOrder && lastOrder !== firstOrder
+                              ? `#${firstOrder}–#${lastOrder}`
+                              : `#${firstOrder}`}
+                          </span>
+                        ) : null}
                       </div>
-                      <div className="text-xs text-slate-400">
-                        {formatPhone(s.player?.phone)} · Next draw entries:{' '}
-                        <span className="text-amber-300 font-semibold">
-                          {playerLotteryWeight(s.player?.extra_tickets)}
-                        </span>{' '}
-                        ({s.player?.extra_tickets || 0} extra)
+                      <div className="divide-y divide-slate-800/70">
+                        {grp.members.map((s) => (
+                          <div
+                            key={s.id}
+                            className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2 text-sm"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-100 truncate">
+                                <span className="text-amber-400 text-xs font-semibold mr-2">
+                                  #{s.waitlist_order}
+                                </span>
+                                {s.player?.name}
+                              </div>
+                              <div className="text-xs text-slate-400">
+                                {formatPhone(s.player?.phone)} · Next draw entries:{' '}
+                                <span className="text-amber-300 font-semibold">
+                                  {playerLotteryWeight(s.player?.extra_tickets)}
+                                </span>{' '}
+                                ({s.player?.extra_tickets || 0} extra)
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  runAction(
+                                    () => store.promoteFromWaitlist(s.id),
+                                    `Promoted ${s.player?.name} to selected roster.`
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition"
+                              >
+                                <ArrowUpCircle className="w-3.5 h-3.5" />
+                                Promote
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (
+                                    !window.confirm(
+                                      `Remove ${s.player?.name || 'this player'} from the waitlist?`
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  runAction(
+                                    () => store.removeSignup(s.id),
+                                    `Removed ${s.player?.name || 'player'} from the waitlist.`
+                                  );
+                                }}
+                                className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition"
+                                title="Remove from waitlist"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          runAction(
-                            () => store.promoteFromWaitlist(s.id),
-                            `Promoted ${s.player?.name} to selected roster.`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition"
-                      >
-                        <ArrowUpCircle className="w-3.5 h-3.5" />
-                        Promote
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `Remove ${s.player?.name || 'this player'} from the waitlist?`
-                            )
-                          ) {
-                            return;
-                          }
-                          runAction(
-                            () => store.removeSignup(s.id),
-                            `Removed ${s.player?.name || 'player'} from the waitlist.`
-                          );
-                        }}
-                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition"
-                        title="Remove from waitlist"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
