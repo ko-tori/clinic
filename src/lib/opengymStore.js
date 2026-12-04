@@ -215,6 +215,7 @@ export function createStore() {
       const playersByPhone = Object.fromEntries(players.map((p) => [p.phone, p]));
 
       let signups = [];
+      let droppedSignups = [];
       let duplicateLogs = [];
       let matches = [];
 
@@ -224,7 +225,6 @@ export function createStore() {
             .from('opengym_signups')
             .select('*')
             .eq('session_id', activeSession.id)
-            .is('withdrawn_at', null)
             .order('created_at', { ascending: true }),
           supabase
             .from('opengym_signup_groups')
@@ -251,11 +251,18 @@ export function createStore() {
           (grpRes.data || []).map((g) => [g.id, Boolean(g.is_guaranteed)])
         );
 
-        signups = (sigRes.data || []).map((s) => ({
+        const enriched = (sigRes.data || []).map((s) => ({
           ...s,
           group_is_guaranteed: Boolean(guaranteedByGroup[s.group_id]),
           player: playersByPhone[s.player_phone],
         }));
+
+        signups = enriched.filter((s) => !s.withdrawn_at);
+        droppedSignups = enriched
+          .filter((s) => Boolean(s.withdrawn_at) && s.status === 'selected')
+          .sort((a, b) =>
+            String(b.withdrawn_at || '').localeCompare(String(a.withdrawn_at || ''))
+          );
         duplicateLogs = dupRes.data || [];
         matches = matchRes.data || [];
       }
@@ -265,6 +272,7 @@ export function createStore() {
         activeSession,
         players,
         signups,
+        droppedSignups,
         duplicateLogs,
         matches,
       };
@@ -647,6 +655,28 @@ export function createStore() {
           );
         }
       }
+    },
+
+    async dropSelectedPlayer(signupId) {
+      const { data, error } = await supabase.rpc('admin_drop_opengym_player', {
+        p_signup_id: signupId,
+      });
+      if (error) throw error;
+      if (data && data.ok === false) {
+        throw new Error(data.error || 'Could not drop player.');
+      }
+      return data;
+    },
+
+    async undoDropPlayer(signupId) {
+      const { data, error } = await supabase.rpc('admin_undo_drop_opengym_player', {
+        p_signup_id: signupId,
+      });
+      if (error) throw error;
+      if (data && data.ok === false) {
+        throw new Error(data.error || 'Could not undo drop.');
+      }
+      return data;
     },
 
     async adminAddSignup(sessionId, { name, phone, status = 'pending', groupId = null }) {

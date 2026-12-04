@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   Star,
   Copy,
+  UserMinus,
 } from 'lucide-react';
 import {
   DEFAULT_PITY_TICKETS_GAIN,
@@ -39,7 +40,14 @@ export default function AdminLotteryTab({
   onRefresh,
   onToast,
 }) {
-  const { sessions, activeSession, players = [], signups, duplicateLogs } = data;
+  const {
+    sessions,
+    activeSession,
+    players = [],
+    signups,
+    droppedSignups = [],
+    duplicateLogs,
+  } = data;
   const [busy, setBusy] = useState(false);
   const [showNewForm, setShowNewForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -896,21 +904,55 @@ export default function AdminLotteryTab({
                       {s.lottery_weight ? ` · Drawn at ${s.lottery_weight}x` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      runAction(
-                        () => store.moveToWaitlist(s.id),
-                        `Moved ${s.player?.name} to the waitlist.`
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25 transition"
-                    title="Move to waitlist"
-                  >
-                    <ArrowDownCircle className="w-3.5 h-3.5" />
-                    Waitlist
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          () => store.moveToWaitlist(s.id),
+                          `Moved ${s.player?.name} to the waitlist.`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25 transition"
+                      title="Move to waitlist"
+                    >
+                      <ArrowDownCircle className="w-3.5 h-3.5" />
+                      Waitlist
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const curr = s.player?.late_withdrawal_warnings ?? 0;
+                        const next = curr + 1;
+                        const warnNote =
+                          curr >= 2
+                            ? `\n\nWARNING: ${s.player?.name} already has ${curr} warnings — this will trigger an automatic 4-week blacklist!`
+                            : '';
+                        if (
+                          !window.confirm(
+                            `Mark ${s.player?.name} as dropped? This adds +1 Open Gym warning (${curr} → ${next}).${warnNote}`
+                          )
+                        ) {
+                          return;
+                        }
+                        runAction(async () => {
+                          const res = await store.dropSelectedPlayer(s.id);
+                          onToast(
+                            res?.blacklisted
+                              ? `Dropped ${s.player?.name} (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
+                              : `Dropped ${s.player?.name} (warning #${res?.warnings ?? next}).`
+                          );
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25 transition"
+                      title="Mark player as dropped (+1 Open Gym warning)"
+                    >
+                      <UserMinus className="w-3.5 h-3.5" />
+                      Drop
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -992,6 +1034,73 @@ export default function AdminLotteryTab({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+
+          {/* Dropped Players */}
+          <div className="lg:col-span-2 rounded-2xl border border-rose-500/25 bg-slate-900/80 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                <UserMinus className="w-5 h-5 text-rose-400" />
+                Dropped Players ({droppedSignups.length})
+              </h2>
+              <span className="text-xs text-slate-400">
+                +1 Open Gym warning per drop (auto-blacklist after 2 warnings)
+              </span>
+            </div>
+
+            {droppedSignups.length === 0 ? (
+              <p className="text-sm text-slate-500 py-4 text-center">
+                No dropped players for this session.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-800/80">
+                {droppedSignups.map((s) => {
+                  const warnings = s.player?.late_withdrawal_warnings ?? 0;
+                  return (
+                    <div
+                      key={s.id}
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 font-medium text-slate-100">
+                          <span>{s.player?.name || 'Unknown'}</span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                              warnings >= 2
+                                ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                                : warnings === 1
+                                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                  : 'bg-slate-800 border-slate-700 text-slate-300'
+                            }`}
+                          >
+                            {warnings} {warnings === 1 ? 'Warning' : 'Warnings'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {formatPhone(s.player?.phone || s.player_phone)}
+                          {s.withdrawn_at ? ` · Dropped ${formatDateTime(s.withdrawn_at)}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(
+                            () => store.undoDropPlayer(s.id),
+                            `Undid drop for ${s.player?.name} — moved back to Selected Players.`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition"
+                        title="Restore player to Selected Players and revert 1 warning"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Undo Drop
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
