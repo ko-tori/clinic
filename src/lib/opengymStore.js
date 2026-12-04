@@ -846,6 +846,20 @@ export function createStore() {
       if (error) throw error;
     },
 
+    async updatePlayerWarnings(playerPhone, warnings) {
+      const { error } = await supabase
+        .from('opengym_player_profiles')
+        .upsert(
+          {
+            player_phone: playerPhone,
+            late_withdrawal_warnings: Math.max(0, Math.round(Number(warnings) || 0)),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'player_phone' }
+        );
+      if (error) throw error;
+    },
+
     async deletePlayer(playerPhone) {
       const { error } = await supabase
         .from('players')

@@ -34,6 +34,8 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const [primaryName, setPrimaryName] = useState('');
   const [primaryLockedName, setPrimaryLockedName] = useState('');
   const [primaryPhone, setPrimaryPhone] = useState('');
+  const [myWarnings, setMyWarnings] = useState(null);
+  const [myBlacklistedUntil, setMyBlacklistedUntil] = useState(null);
   const [groupmates, setGroupmates] = useState([]);
   const [registeredPlayers, setRegisteredPlayers] = useState([]);
   const [showNewGuest, setShowNewGuest] = useState(false);
@@ -89,6 +91,8 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
       setPrimaryPhone('');
       setPrimaryName('');
       setPrimaryLockedName('');
+      setMyWarnings(null);
+      setMyBlacklistedUntil(null);
       setRegisteredPlayers([]);
       return;
     }
@@ -104,6 +108,8 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
           setPrimaryPhone(verifiedPhone);
           setPrimaryLockedName(verifiedName);
           if (verifiedName) setPrimaryName(verifiedName);
+          setMyWarnings(p?.late_withdrawal_warnings ?? 0);
+          setMyBlacklistedUntil(p?.blacklisted_until || null);
         })
         .catch(() => {
           if (active) setPrimaryPhone(playerSession.phone || '');
@@ -375,6 +381,63 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
             </button>
           </div>
         </div>
+
+        {/* Open Gym Drop Policy & Player Warning Counter */}
+        {(() => {
+          const effectiveWarnings =
+            mySignup?.late_withdrawal_warnings ?? myWarnings;
+          const isSuspended =
+            Boolean(myBlacklistedUntil) && new Date(myBlacklistedUntil) > new Date();
+          return (
+            <div
+              className={`mt-4 rounded-xl border px-4 py-3 text-xs flex flex-wrap items-start justify-between gap-2.5 ${
+                isSuspended || (effectiveWarnings ?? 0) >= 2
+                  ? 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                  : (effectiveWarnings ?? 0) === 1
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-100'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-300'
+              }`}
+            >
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    isSuspended || (effectiveWarnings ?? 0) >= 2
+                      ? 'text-rose-400'
+                      : (effectiveWarnings ?? 0) === 1
+                        ? 'text-amber-400'
+                        : 'text-slate-400'
+                  }`}
+                />
+                <span>
+                  <strong className="text-white">Drop Policy:</strong> Withdrawing after
+                  sign-ups close adds <strong>+1 warning</strong>. After{' '}
+                  <strong>2 warnings</strong>, late withdrawals trigger an automatic{' '}
+                  <strong>4-week Open Gym blacklist</strong> (warnings do not reset).
+                  {isSuspended && (
+                    <span className="block mt-1 text-rose-300 font-semibold">
+                      Your account is currently blacklisted until{' '}
+                      {formatDateTime(myBlacklistedUntil)}.
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              {playerSession && effectiveWarnings !== null && effectiveWarnings !== undefined && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold shrink-0 ${
+                    effectiveWarnings >= 2
+                      ? 'border-rose-500/45 bg-rose-500/20 text-rose-200'
+                      : effectiveWarnings === 1
+                        ? 'border-amber-500/45 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-300'
+                  }`}
+                >
+                  Your Warnings: {effectiveWarnings}
+                </span>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Submission Result Banner */}

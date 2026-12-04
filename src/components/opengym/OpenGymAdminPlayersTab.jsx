@@ -25,6 +25,7 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
   const [noteDrafts, setNoteDrafts] = useState({});
   const [ratingDrafts, setRatingDrafts] = useState({});
   const [ticketDrafts, setTicketDrafts] = useState({});
+  const [warningDrafts, setWarningDrafts] = useState({});
   const [busyId, setBusyId] = useState(null);
 
   const filteredPlayers = useMemo(() => {
@@ -64,6 +65,10 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
         ...prev,
         [player.id]: String(player.extra_tickets ?? 0),
       }));
+      setWarningDrafts((prev) => ({
+        ...prev,
+        [player.id]: String(player.late_withdrawal_warnings ?? 0),
+      }));
     }
   };
 
@@ -101,6 +106,19 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
       onToast(`Updated extra lottery tickets for ${player.name}.`);
     } catch (err) {
       onToast(err.message || 'Failed to update extra tickets.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSaveWarnings = async (player) => {
+    setBusyId(player.id);
+    try {
+      await store.updatePlayerWarnings(player.id, Number(warningDrafts[player.id]));
+      await onRefresh();
+      onToast(`Updated Open Gym warnings for ${player.name}.`);
+    } catch (err) {
+      onToast(err.message || 'Failed to update warnings.', 'error');
     } finally {
       setBusyId(null);
     }
@@ -350,6 +368,36 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
                             type="button"
                             disabled={busyId === player.id}
                             onClick={() => handleSaveRating(player)}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            Save
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-slate-400">
+                          Late-Withdrawal Warnings (4-wk ban after 2)
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={warningDrafts[player.id] ?? '0'}
+                            onChange={(e) =>
+                              setWarningDrafts((prev) => ({
+                                ...prev,
+                                [player.id]: e.target.value,
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === player.id}
+                            onClick={() => handleSaveWarnings(player)}
                             className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
                           >
                             <Save className="w-3.5 h-3.5" />
