@@ -299,12 +299,6 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                   {session.level} Week
                 </span>
               )}
-              {session?.host_name && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200">
-                  <Shield className="w-3 h-3 text-violet-300" />
-                  Host: {session.host_name}
-                </span>
-              )}
             </div>
 
             <h1 className="mt-1.5 text-2xl font-bold text-white">
@@ -332,6 +326,12 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                       ? ` · ${spectatorPlayers.length} spectator${spectatorPlayers.length === 1 ? '' : 's'}`
                       : ''}
                   </span>
+                  {session.host_name && (
+                    <span className="inline-flex items-center gap-1.5 text-slate-300">
+                      <Shield className="w-3.5 h-3.5 text-violet-400" />
+                      Host: {session.host_name}
+                    </span>
+                  )}
                 </div>
 
                 {(session.signup_opens_at || session.signup_closes_at) && (
