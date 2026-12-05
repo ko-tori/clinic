@@ -332,12 +332,6 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                       ? ` · ${spectatorPlayers.length} spectator${spectatorPlayers.length === 1 ? '' : 's'}`
                       : ''}
                   </span>
-                  {session.host_name && (
-                    <span className="inline-flex items-center gap-1.5 text-slate-300">
-                      <Shield className="w-3.5 h-3.5 text-violet-400" />
-                      Host: {session.host_name}
-                    </span>
-                  )}
                 </div>
 
                 {(session.signup_opens_at || session.signup_closes_at) && (
