@@ -340,24 +340,24 @@ function UnifiedApp({ route, basePath, navigate }) {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
       {/* Unified Top Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 sm:gap-6">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-6 min-w-0">
             <a
               href={routeHref(isOpenGymSection ? 'opengym' : 'clinic')}
               onClick={onNavClick(isOpenGymSection ? 'opengym' : 'clinic')}
-              className="flex items-center gap-3 hover:opacity-90 transition"
+              className="flex items-center gap-3 hover:opacity-90 transition shrink-0"
             >
-              <CcucLogo className="w-10 h-10 shrink-0 shadow-md rounded-full" />
+              <CcucLogo className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 shadow-md rounded-full" />
               <div className="hidden sm:block font-bold text-white leading-tight">
                 {isOpenGymSection ? 'CCUC Open Gym' : 'CCUC Clinic'}
               </div>
             </a>
 
-            <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 p-1">
+            <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 p-1 shrink-0">
               <a
                 href={routeHref('clinic')}
                 onClick={onNavClick('clinic')}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                className={`rounded-lg px-2.5 sm:px-3 py-1 text-xs font-semibold whitespace-nowrap transition ${
                   !isOpenGymSection
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -368,7 +368,7 @@ function UnifiedApp({ route, basePath, navigate }) {
               <a
                 href={routeHref('opengym')}
                 onClick={onNavClick('opengym')}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                className={`rounded-lg px-2.5 sm:px-3 py-1 text-xs font-semibold whitespace-nowrap transition ${
                   isOpenGymSection
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -379,7 +379,7 @@ function UnifiedApp({ route, basePath, navigate }) {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Back to Sign-Up Form on sub-pages */}
             {(isClinicAdminRoute ||
               route === 'login' ||
@@ -388,20 +388,24 @@ function UnifiedApp({ route, basePath, navigate }) {
               <a
                 href={routeHref('clinic')}
                 onClick={onNavClick('clinic')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
+                title="Back to Sign-Up Form"
+                aria-label="Back to Sign-Up Form"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Sign-Up Form
+                <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <span className="hidden sm:inline">Sign-Up Form</span>
               </a>
             )}
             {isOpenGymAdminRoute && (
               <a
                 href={routeHref('opengym')}
                 onClick={onNavClick('opengym')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
+                title="Back to Sign-Up Form"
+                aria-label="Back to Sign-Up Form"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Sign-Up Form
+                <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <span className="hidden sm:inline">Sign-Up Form</span>
               </a>
             )}
 
@@ -412,10 +416,12 @@ function UnifiedApp({ route, basePath, navigate }) {
                   <a
                     href={routeHref('opengym-admin')}
                     onClick={onNavClick('opengym-admin')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                    title="Open Gym Admin"
+                    aria-label="Open Gym Admin"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    Admin
+                    <ShieldCheck className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">Admin</span>
                   </a>
                 )
               ) : (
@@ -423,10 +429,14 @@ function UnifiedApp({ route, basePath, navigate }) {
                   <a
                     href={routeHref('clinic-admin')}
                     onClick={onNavClick('clinic-admin')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                    title={isClinicHostOnly ? 'Manage Hosted Clinic' : 'Clinic Admin'}
+                    aria-label={isClinicHostOnly ? 'Manage Hosted Clinic' : 'Clinic Admin'}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    Admin
+                    <ShieldCheck className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">
+                      {isClinicHostOnly ? 'Host' : 'Admin'}
+                    </span>
                   </a>
                 )
               )
@@ -440,17 +450,18 @@ function UnifiedApp({ route, basePath, navigate }) {
                     href={routeHref('profile')}
                     onClick={onNavClick('profile')}
                     title={needsFullName ? 'Please set your full name in your profile' : 'My Profile'}
-                    className={`relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    aria-label={needsFullName ? 'My Profile (action needed)' : 'My Profile'}
+                    className={`relative inline-flex items-center gap-1.5 rounded-lg p-2 sm:px-3 sm:py-1.5 text-xs font-semibold transition ${
                       needsFullName
                         ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
                         : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                     }`}
                   >
-                    <User className="w-3.5 h-3.5" />
-                    My Profile
+                    <User className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">My Profile</span>
                     {needsFullName && (
                       <span
-                        className="relative flex h-2 w-2 ml-0.5"
+                        className="absolute -top-0.5 -right-0.5 sm:static sm:ml-0.5 flex h-2 w-2"
                         aria-label="Action needed: set your full name"
                       >
                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
@@ -465,7 +476,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                   <a
                     href={routeHref('login')}
                     onClick={onNavClick('login')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap transition"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     Log In
@@ -477,10 +488,12 @@ function UnifiedApp({ route, basePath, navigate }) {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition"
+                title="Sign Out"
+                aria-label="Sign Out"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 sm:px-3 sm:py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
+                <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
               </button>
             )}
           </div>
