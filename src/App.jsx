@@ -673,7 +673,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                           }`}
                         >
                           <ArrowUpCircle className="w-4 h-4" />
-                          Promotion Requests
+                          Feedback
                           {(() => {
                             const pendingCount = (clinicDashboard?.promotionRequests || []).filter(
                               (r) => r.status === 'pending'

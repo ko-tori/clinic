@@ -65,19 +65,19 @@ export default function ClinicAdminPromotionsTab({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <ArrowUpCircle className="w-5 h-5 text-violet-400" />
-              Pending Promotion Requests ({pending.length})
+              <MessageSquareText className="w-5 h-5 text-violet-400" />
+              Pending Feedback Requests ({pending.length})
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Accept to promote a Beginner player to Intermediate, or respond with a coach note
-              that appears on their profile.
+              Respond with a coach note that appears on the player&apos;s profile, or promote a
+              Beginner player to Intermediate.
             </p>
           </div>
         </div>
 
         {pending.length === 0 ? (
           <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-8 text-center text-sm text-slate-500">
-            No pending promotion requests right now.
+            No pending feedback requests right now.
           </div>
         ) : (
           <div className="space-y-4">
@@ -200,7 +200,7 @@ export default function ClinicAdminPromotionsTab({
                         className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
                       >
                         <Award className="w-3.5 h-3.5" />
-                        {isBusy ? 'Promoting...' : 'Accept & Promote to Intermediate'}
+                        {isBusy ? 'Promoting...' : 'Promote to Intermediate'}
                       </button>
                     </div>
                   </div>

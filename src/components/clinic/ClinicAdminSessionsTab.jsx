@@ -973,11 +973,6 @@ export default function AdminSessionsTab({
                           setAddName(p.name);
                           setAddPhone(p.phone);
                           setAddSkillLevel(p.skill_level);
-                          setAddStatus(
-                            isBeginnerSession && p.skill_level === 'Intermediate'
-                              ? 'lottery_pending'
-                              : 'confirmed'
-                          );
                         } else {
                           setAddExistingPhone('');
                           setAddName('');
