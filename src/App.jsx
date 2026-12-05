@@ -8,7 +8,6 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertTriangle,
-  ArrowLeft,
   LogIn,
   User,
   ShieldCheck,
@@ -380,35 +379,6 @@ function UnifiedApp({ route, basePath, navigate }) {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Back to Sign-Up Form on sub-pages */}
-            {(isClinicAdminRoute ||
-              route === 'login' ||
-              route === 'profile' ||
-              route === 'requirements') && (
-              <a
-                href={routeHref('clinic')}
-                onClick={onNavClick('clinic')}
-                title="Back to Sign-Up Form"
-                aria-label="Back to Sign-Up Form"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
-              >
-                <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                <span className="hidden sm:inline">Sign-Up Form</span>
-              </a>
-            )}
-            {isOpenGymAdminRoute && (
-              <a
-                href={routeHref('opengym')}
-                onClick={onNavClick('opengym')}
-                title="Back to Sign-Up Form"
-                aria-label="Back to Sign-Up Form"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
-              >
-                <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                <span className="hidden sm:inline">Sign-Up Form</span>
-              </a>
-            )}
-
             {/* Admin link for the respective section */}
             {authChecked && !isAnyAdminRoute && (
               isOpenGymSection ? (
