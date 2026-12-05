@@ -205,7 +205,8 @@ export function createStore() {
       const sessionsById = Object.fromEntries(sessions.map((s) => [s.id, s]));
       const attendanceCounts = {};
       for (const row of attendedRes.data || []) {
-        if (hasSessionHappened(sessionsById[row.session_id]?.session_date)) {
+        const sess = sessionsById[row.session_id];
+        if (hasSessionHappened(sess?.session_date, sess?.event_time)) {
           attendanceCounts[row.player_phone] = (attendanceCounts[row.player_phone] || 0) + 1;
         }
       }

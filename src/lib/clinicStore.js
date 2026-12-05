@@ -323,7 +323,7 @@ function createSupabaseStore() {
       for (const s of allSignups) {
         if (s.withdrawn_at) continue;
         const sess = sessionsById[s.session_id];
-        const happened = hasSessionHappened(sess?.session_date);
+        const happened = hasSessionHappened(sess?.session_date, sess?.event_time);
 
         if ((s.status === 'confirmed' || s.status === 'selected') && happened) {
           attendanceByPhone[s.player_phone] = (attendanceByPhone[s.player_phone] || 0) + 1;

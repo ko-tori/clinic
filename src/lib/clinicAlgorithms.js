@@ -41,13 +41,58 @@ function toLocalISODate(date) {
 }
 
 /**
- * Returns true if a session's YYYY-MM-DD date is strictly before today (local date),
- * so upcoming / not-yet-happened sessions are not counted as attended.
+ * Parses the end time from an event_time range string (e.g. "9am-1pm", "7:00-10:15pm", "19:00-22:15")
+ * for a given YYYY-MM-DD local date. Returns null if it cannot be parsed.
  */
-export function hasSessionHappened(sessionDateStr) {
+function getSessionEndTime(sessionDateStr, eventTimeStr) {
+  const base = parseISODateLocal(String(sessionDateStr || '').slice(0, 10));
+  if (!base || !eventTimeStr) return null;
+
+  const rawTime = String(eventTimeStr).trim();
+  const match = rawTime.match(
+    /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:[-–—]|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i
+  );
+  if (!match) return null;
+
+  let endHour = Number(match[4]);
+  const endMinute = match[5] ? Number(match[5]) : 0;
+  const endMeridiem = match[6] ? match[6].toLowerCase() : null;
+  if (Number.isNaN(endHour) || Number.isNaN(endMinute) || endMinute > 59) return null;
+
+  let dayOffset = 0;
+  if (endMeridiem === 'pm' && endHour < 12) {
+    endHour += 12;
+  } else if (endMeridiem === 'am' && endHour === 12) {
+    endHour = 0;
+    dayOffset = 1;
+  }
+  if (endHour < 0 || endHour > 23) return null;
+
+  return new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + dayOffset,
+    endHour,
+    endMinute,
+    0,
+    0
+  );
+}
+
+/**
+ * Returns true if a session has already ended (either its date is before today,
+ * or it is today and its parsed end time from `eventTimeStr` has passed).
+ */
+export function hasSessionHappened(sessionDateStr, eventTimeStr = null, now = new Date()) {
   if (!sessionDateStr) return false;
-  const todayISO = toLocalISODate(new Date());
-  return String(sessionDateStr).slice(0, 10) < todayISO;
+  const dateOnly = String(sessionDateStr).slice(0, 10);
+  const todayISO = toLocalISODate(now);
+  if (dateOnly < todayISO) return true;
+  if (dateOnly > todayISO) return false;
+
+  const endTime = getSessionEndTime(dateOnly, eventTimeStr);
+  if (!endTime) return false;
+  return now.getTime() >= endTime.getTime();
 }
 
 function parseISODateLocal(dateStr) {

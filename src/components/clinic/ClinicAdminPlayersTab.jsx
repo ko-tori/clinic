@@ -646,7 +646,7 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                         <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-slate-900/60 overflow-hidden">
                           {player.clinic_history.map((item) => {
                             const badge = historyStatusBadge(item.status, item.waitlist_order);
-                            const upcoming = !hasSessionHappened(item.session_date);
+                            const upcoming = !hasSessionHappened(item.session_date, item.event_time);
                             return (
                               <div
                                 key={item.id}
