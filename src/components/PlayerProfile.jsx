@@ -28,6 +28,7 @@ import {
   formatPhone,
   formatSessionDate,
   hasSessionHappened,
+  isClinicAttendanceStatus,
   isNameIncomplete,
   VOLLEYBALL_POSITIONS,
 } from '../lib/clinicAlgorithms';
@@ -53,6 +54,21 @@ function statusBadge(status, waitlistOrder) {
       return {
         label: waitlistOrder ? `Waitlist #${waitlistOrder}` : 'Waitlisted',
         cls: 'bg-slate-800 border-slate-700 text-slate-300',
+      };
+    case 'helper':
+      return {
+        label: 'Helper',
+        cls: 'bg-sky-500/15 border-sky-500/35 text-sky-300',
+      };
+    case 'spectator':
+      return {
+        label: 'Spectator',
+        cls: 'bg-slate-800 border-slate-700 text-slate-300',
+      };
+    case 'host':
+      return {
+        label: 'Host',
+        cls: 'bg-violet-500/15 border-violet-500/35 text-violet-300',
       };
     case 'withdrawn':
       return {
@@ -335,7 +351,7 @@ export default function PlayerProfile({
   const nameNeedsAttention = isNameIncomplete(player.name);
   const clinicCount = (profile?.clinic_history || []).filter(
     (s) =>
-      (s.status === 'confirmed' || s.status === 'selected') &&
+      (isClinicAttendanceStatus(s.status) || s.is_host) &&
       hasSessionHappened(s.session_date, s.event_time)
   ).length;
   const openGymCount = (profile?.opengym_history || []).filter(

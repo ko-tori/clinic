@@ -95,6 +95,20 @@ export function hasSessionHappened(sessionDateStr, eventTimeStr = null, now = ne
   return now.getTime() >= endTime.getTime();
 }
 
+/**
+ * Returns true if a clinic signup/role status counts toward Clinics Attended
+ * (confirmed players, lottery-selected intermediates, helpers, and session hosts).
+ * Spectators and waitlisted/pending entries do not count toward attendance.
+ */
+export function isClinicAttendanceStatus(status) {
+  return (
+    status === 'confirmed' ||
+    status === 'selected' ||
+    status === 'helper' ||
+    status === 'host'
+  );
+}
+
 function parseISODateLocal(dateStr) {
   const [y, m, d] = String(dateStr || '').split('-').map(Number);
   if (!y || !m || !d) return null;

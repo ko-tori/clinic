@@ -13,6 +13,8 @@ import {
   Sparkles,
   UserMinus,
   LogIn,
+  Eye,
+  Shield,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -126,8 +128,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     };
   }, [playerSession, state?.session?.level, loggedInProfile?.player?.skill_level, store]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submitSignup = async (asSpectator = false) => {
     if (!state?.session?.id) return;
 
     setError('');
@@ -149,6 +150,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     }
 
     const useGroupSubmission =
+      !asSpectator &&
       state.session.level === 'Beginner' &&
       loggedInPlayer?.skill_level === 'Intermediate' &&
       groupmates.length > 0;
@@ -164,7 +166,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
               ...(g.player_token ? { player_token: g.player_token } : {}),
             })),
           ])
-        : await store.submitPublicSignup(state.session.id, targetName, targetPhone);
+        : await store.submitPublicSignup(state.session.id, targetName, targetPhone, asSpectator);
       if (!res.ok) {
         setError(res.error || 'Could not complete sign-up.');
       } else {
@@ -179,6 +181,11 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitSignup(false);
   };
 
   const handleWithdraw = async (withdrawGroup = false) => {
@@ -236,7 +243,9 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
   const confirmedPlayers = state?.confirmed_players || [];
   const selectedIntermediate = state?.selected_intermediate_players || [];
   const waitlistedIntermediate = state?.waitlisted_intermediate_players || [];
+  const spectatorPlayers = state?.spectator_players || [];
   const pendingIntermediateCount = state?.pending_intermediate_count || 0;
+  const isSessionHost = Boolean(state?.is_host);
 
   const isBeginnerSession = session?.level === 'Beginner';
   const loggedInPlayer = loggedInProfile?.player || null;
@@ -313,7 +322,16 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                             : `${pendingIntermediateCount} intermediate in lottery (${session.intermediate_slot_cap} max)`
                         }`
                       : `${confirmedPlayers.length} signed up`}
+                    {spectatorPlayers.length > 0
+                      ? ` · ${spectatorPlayers.length} spectator${spectatorPlayers.length === 1 ? '' : 's'}`
+                      : ''}
                   </span>
+                  {session.host_name && (
+                    <span className="inline-flex items-center gap-1.5 text-slate-300">
+                      <Shield className="w-3.5 h-3.5 text-violet-400" />
+                      Host: {session.host_name}
+                    </span>
+                  )}
                 </div>
 
                 {(session.signup_opens_at || session.signup_closes_at) && (
@@ -371,6 +389,30 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
           </div>
         </div>
 
+        {/* Host Quick Link */}
+        {isSessionHost && (
+          <div className="mt-4 rounded-xl border border-violet-500/35 bg-violet-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-violet-100">
+            <span className="inline-flex items-center gap-2">
+              <Shield className="w-4 h-4 text-violet-300 shrink-0" />
+              <span>
+                You are the <strong>host</strong> for this clinic week. You can edit clinic details and manage sign-ups.
+              </span>
+            </span>
+            <a
+              href="./admin/"
+              onClick={(e) => {
+                if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onNavigate('clinic-admin');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 transition shrink-0"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Manage Clinic
+            </a>
+          </div>
+        )}
+
         {/* Beginner Clinic Intermediate Lottery Notice */}
         {isBeginnerSession && (
           <div className="mt-4 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-4 py-3 text-xs text-cyan-200 flex items-start gap-2.5">
@@ -402,6 +444,21 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                 <p className="text-sm text-cyan-200/80 mt-0.5">
                   Up to {session?.intermediate_slot_cap ?? 6} Intermediate players will be
                   drawn by weighted pity lottery (groups drawn together) once sign-ups close.
+                </p>
+              </div>
+            </div>
+          ) : result.status === 'spectator' ? (
+            <div className="flex items-start gap-3 text-slate-200">
+              <Eye className="w-5 h-5 shrink-0 mt-0.5 text-cyan-400" />
+              <div>
+                <p className="font-semibold">
+                  {result.already_signed_up
+                    ? `${result.name}, you're already signed up as a spectator!`
+                    : `You're signed up as a spectator, ${result.name}!`}
+                </p>
+                <p className="text-sm text-slate-400 mt-0.5">
+                  You&apos;re on the spectator list for {session?.title} on{' '}
+                  {formatSessionDate(session?.session_date)}.
                 </p>
               </div>
             </div>
@@ -473,7 +530,11 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                       <p className="text-base font-semibold text-white">
                         {activeSignupForLoggedIn.status === 'lottery_pending'
                           ? `You're in the Intermediate lottery, ${loggedInPlayer?.name || 'Player'}!`
-                          : `You're signed up, ${loggedInPlayer?.name || 'Player'}!`}
+                          : activeSignupForLoggedIn.status === 'spectator'
+                            ? `You're signed up as a spectator, ${loggedInPlayer?.name || 'Player'}!`
+                            : activeSignupForLoggedIn.status === 'helper'
+                              ? `You're listed as a clinic helper, ${loggedInPlayer?.name || 'Player'}!`
+                              : `You're signed up, ${loggedInPlayer?.name || 'Player'}!`}
                       </p>
                       <p className="text-xs text-slate-400 mt-0.5">
                         {formatPhone(loggedInPlayer?.phone || playerSession.phone)} ·{' '}
@@ -564,32 +625,45 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                     )}
                     {isBlockedBeginner && (
                       <p className="text-xs text-amber-300 mt-1">
-                        Intermediate Clinic only — Beginner players cannot sign up for this session.
+                        Intermediate Clinic only for players — Beginner players can still sign up as a spectator.
                       </p>
                     )}
                   </div>
 
                   {(loggedInPlayer?.name || isBlockedBeginner) && (
-                    <button
-                      type="submit"
-                      disabled={submitting || isBlockedBeginner}
-                      className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg ${
-                        isIntermediateOnBeginner
-                          ? 'bg-cyan-400 hover:bg-cyan-300 disabled:hover:bg-cyan-400 shadow-cyan-500/20'
-                          : 'bg-emerald-500 hover:bg-emerald-400 disabled:hover:bg-emerald-500 shadow-emerald-500/20'
-                      }`}
-                    >
-                      {isIntermediateOnBeginner && <Ticket className="w-4 h-4" />}
-                      {submitting
-                        ? isIntermediateOnBeginner
-                          ? 'Entering Lottery...'
-                          : 'Signing Up...'
-                        : isIntermediateOnBeginner
-                          ? groupmates.length > 0
-                            ? `Enter Group in Lottery (${groupmates.length + 1})`
-                            : 'Enter Intermediate Lottery'
-                          : 'Sign Up for Clinic'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      {!isBlockedBeginner && (
+                        <button
+                          type="submit"
+                          disabled={submitting}
+                          className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg ${
+                            isIntermediateOnBeginner
+                              ? 'bg-cyan-400 hover:bg-cyan-300 disabled:hover:bg-cyan-400 shadow-cyan-500/20'
+                              : 'bg-emerald-500 hover:bg-emerald-400 disabled:hover:bg-emerald-500 shadow-emerald-500/20'
+                          }`}
+                        >
+                          {isIntermediateOnBeginner && <Ticket className="w-4 h-4" />}
+                          {submitting
+                            ? isIntermediateOnBeginner
+                              ? 'Entering Lottery...'
+                              : 'Signing Up...'
+                            : isIntermediateOnBeginner
+                              ? groupmates.length > 0
+                                ? `Enter Group in Lottery (${groupmates.length + 1})`
+                                : 'Enter Intermediate Lottery'
+                              : 'Sign Up for Clinic'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => submitSignup(true)}
+                        className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 transition"
+                      >
+                        <Eye className="w-4 h-4 text-cyan-400" />
+                        {submitting ? 'Signing Up...' : 'Sign Up as Spectator'}
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -638,13 +712,24 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                         />
                       </div>
                     </div>
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shadow-lg shadow-emerald-500/20"
-                    >
-                      {submitting ? 'Signing Up...' : 'Sign Up for Clinic'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shadow-lg shadow-emerald-500/20"
+                      >
+                        {submitting ? 'Signing Up...' : 'Sign Up for Clinic'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => submitSignup(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50 transition"
+                      >
+                        <Eye className="w-4 h-4 text-cyan-400" />
+                        Spectator
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -823,6 +908,29 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                   <span className="text-slate-500 mr-2 text-xs">
                     #{p.waitlist_order ?? idx + 1}
                   </span>
+                  {p.name}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Spectators */}
+      {spectatorPlayers.length > 0 && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
+          <h2 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
+            <Eye className="w-4 h-4 text-cyan-400" />
+            Spectators ({spectatorPlayers.length})
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {spectatorPlayers.map((p, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
+              >
+                <span>
+                  <span className="text-slate-500 mr-2 text-xs">{idx + 1}.</span>
                   {p.name}
                 </span>
               </div>

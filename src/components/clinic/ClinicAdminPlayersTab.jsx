@@ -43,6 +43,21 @@ function historyStatusBadge(status, waitlistOrder) {
         label: waitlistOrder ? `Waitlist #${waitlistOrder}` : 'Waitlisted',
         cls: 'bg-slate-800 border-slate-700 text-slate-300',
       };
+    case 'helper':
+      return {
+        label: 'Helper',
+        cls: 'bg-sky-500/15 border-sky-500/35 text-sky-300',
+      };
+    case 'spectator':
+      return {
+        label: 'Spectator',
+        cls: 'bg-slate-800 border-slate-700 text-slate-300',
+      };
+    case 'host':
+      return {
+        label: 'Host',
+        cls: 'bg-violet-500/15 border-violet-500/35 text-violet-300',
+      };
     case 'withdrawn':
       return {
         label: 'Withdrawn',

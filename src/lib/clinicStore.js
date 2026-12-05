@@ -6,6 +6,7 @@ import {
   DEFAULT_PITY_TICKETS_GAIN,
   FIRST_SESSION_DATE,
   hasSessionHappened,
+  isClinicAttendanceStatus,
   normalizePhone,
   runWeightedIntermediateLottery,
 } from './clinicAlgorithms';
@@ -40,8 +41,21 @@ function createSupabaseStore() {
         .limit(1)
         .maybeSingle();
 
-      if (adminErr || !adminRow) return null;
-      return { ...data.session, admin: adminRow };
+      if (!adminErr && adminRow) {
+        return { ...data.session, admin: adminRow, isHostOnly: false };
+      }
+
+      // Otherwise check if this authenticated player hosts at least one clinic week
+      const { data: hostedRows, error: hostErr } = await supabase
+        .from('clinic_sessions')
+        .select('id')
+        .limit(1);
+
+      if (!hostErr && Array.isArray(hostedRows) && hostedRows.length > 0) {
+        return { ...data.session, admin: null, isHostOnly: true };
+      }
+
+      return null;
     },
 
     async signInAdmin(email, password) {
@@ -212,11 +226,12 @@ function createSupabaseStore() {
       return data;
     },
 
-    async submitPublicSignup(sessionId, name, phone) {
+    async submitPublicSignup(sessionId, name, phone, asSpectator = false) {
       const { data, error } = await supabase.rpc('submit_clinic_signup', {
         p_session_id: sessionId,
         p_name: name,
         p_phone: phone,
+        p_as_spectator: Boolean(asSpectator),
       });
       if (error) throw error;
       return data;
@@ -249,7 +264,7 @@ function createSupabaseStore() {
       return data;
     },
 
-    async loadAdminDashboard(selectedSessionId = null) {
+    async loadAdminDashboard(selectedSessionId = null, { isHostOnly = false } = {}) {
       // Ensure any active session whose signup_closes_at has passed is auto-drawn first
       try {
         await supabase.rpc('get_public_clinic_state');
@@ -281,14 +296,18 @@ function createSupabaseStore() {
             .from('clinic_signups')
             .select('id, session_id, player_phone, group_id, is_guaranteed, status, waitlist_order, lottery_weight, previous_extra_tickets, withdrawn_at, created_at')
             .order('created_at', { ascending: true }),
-          supabase
-            .from('player_profile_notes')
-            .select('id, player_phone, author_name, author_email, note, created_at, updated_at')
-            .order('created_at', { ascending: false }),
-          supabase
-            .from('clinic_promotion_requests')
-            .select('*')
-            .order('created_at', { ascending: false }),
+          isHostOnly
+            ? Promise.resolve({ data: [], error: null })
+            : supabase
+                .from('player_profile_notes')
+                .select('id, player_phone, author_name, author_email, note, created_at, updated_at')
+                .order('created_at', { ascending: false }),
+          isHostOnly
+            ? Promise.resolve({ data: [], error: null })
+            : supabase
+                .from('clinic_promotion_requests')
+                .select('*')
+                .order('created_at', { ascending: false }),
         ]);
 
       if (sessionsRes.error) throw sessionsRes.error;
@@ -298,7 +317,14 @@ function createSupabaseStore() {
       if (profileNotesRes.error) throw profileNotesRes.error;
       if (promoReqRes.error) throw promoReqRes.error;
 
-      const sessions = sessionsRes.data || [];
+      const rawSessions = sessionsRes.data || [];
+      const playerNameByPhone = Object.fromEntries(
+        (playersRes.data || []).map((p) => [p.phone, p.name])
+      );
+      const sessions = rawSessions.map((s) => ({
+        ...s,
+        host_name: s.host_phone ? playerNameByPhone[s.host_phone] || null : null,
+      }));
       const activeSession =
         (selectedSessionId && sessions.find((s) => s.id === selectedSessionId)) ||
         sessions.find((s) => s.is_active) ||
@@ -318,17 +344,23 @@ function createSupabaseStore() {
       const allSignups = allSignupsRes.data || [];
       const sessionsById = Object.fromEntries(sessions.map((s) => [s.id, s]));
       const attendanceByPhone = {};
+      const attendedPairs = new Set();
+      const historyPairs = new Set();
       const historyByPhone = {};
 
       for (const s of allSignups) {
         if (s.withdrawn_at) continue;
         const sess = sessionsById[s.session_id];
         const happened = hasSessionHappened(sess?.session_date, sess?.event_time);
+        const pairKey = `${s.session_id}:${s.player_phone}`;
+        const isHost = Boolean(sess?.host_phone && sess.host_phone === s.player_phone);
 
-        if ((s.status === 'confirmed' || s.status === 'selected') && happened) {
+        if ((isClinicAttendanceStatus(s.status) || isHost) && happened && !attendedPairs.has(pairKey)) {
+          attendedPairs.add(pairKey);
           attendanceByPhone[s.player_phone] = (attendanceByPhone[s.player_phone] || 0) + 1;
         }
 
+        historyPairs.add(pairKey);
         if (!historyByPhone[s.player_phone]) historyByPhone[s.player_phone] = [];
         historyByPhone[s.player_phone].push({
           id: s.id,
@@ -339,9 +371,38 @@ function createSupabaseStore() {
           event_time: sess?.event_time || null,
           location: sess?.location || null,
           status: s.status,
+          is_host: isHost,
           waitlist_order: s.waitlist_order,
           created_at: s.created_at,
         });
+      }
+
+      // Include hosted sessions for hosts who aren't also in clinic_signups
+      for (const sess of sessions) {
+        if (!sess.host_phone) continue;
+        const pairKey = `${sess.id}:${sess.host_phone}`;
+        const happened = hasSessionHappened(sess.session_date, sess.event_time);
+        if (happened && !attendedPairs.has(pairKey)) {
+          attendedPairs.add(pairKey);
+          attendanceByPhone[sess.host_phone] = (attendanceByPhone[sess.host_phone] || 0) + 1;
+        }
+        if (!historyPairs.has(pairKey)) {
+          historyPairs.add(pairKey);
+          if (!historyByPhone[sess.host_phone]) historyByPhone[sess.host_phone] = [];
+          historyByPhone[sess.host_phone].push({
+            id: `host-${sess.id}`,
+            session_id: sess.id,
+            title: sess.title || 'Clinic',
+            level: sess.level || 'Beginner',
+            session_date: sess.session_date || null,
+            event_time: sess.event_time || null,
+            location: sess.location || null,
+            status: 'host',
+            is_host: true,
+            waitlist_order: null,
+            created_at: sess.created_at,
+          });
+        }
       }
 
       for (const list of Object.values(historyByPhone)) {
@@ -412,7 +473,19 @@ function createSupabaseStore() {
       isOpen,
       signupOpensAt,
       signupClosesAt,
+      hostPhone,
     }) {
+      // Default host to whoever created the session (admin's linked player_phone)
+      let resolvedHostPhone = hostPhone !== undefined ? hostPhone : undefined;
+      if (resolvedHostPhone === undefined) {
+        const { data: adminRow } = await supabase
+          .from('clinic_admins')
+          .select('player_phone')
+          .limit(1)
+          .maybeSingle();
+        resolvedHostPhone = adminRow?.player_phone || null;
+      }
+
       // Deactivate previous active sessions
       const { error: deactErr } = await supabase
         .from('clinic_sessions')
@@ -434,6 +507,7 @@ function createSupabaseStore() {
           pity_tickets_gain: Number(pityTicketsGain ?? DEFAULT_PITY_TICKETS_GAIN),
           signup_opens_at: signupOpensAt || null,
           signup_closes_at: signupClosesAt || null,
+          host_phone: resolvedHostPhone || null,
         })
         .select()
         .single();
@@ -487,7 +561,7 @@ function createSupabaseStore() {
             skill_level: skillLevel || 'Beginner',
             updated_at: new Date().toISOString(),
           },
-          { onConflict: 'phone' }
+          { onConflict: 'phone', ignoreDuplicates: true }
         );
       if (playerErr) throw playerErr;
 

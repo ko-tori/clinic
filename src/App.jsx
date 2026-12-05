@@ -256,12 +256,15 @@ function UnifiedApp({ route, basePath, navigate }) {
     isNameIncomplete(playerProfileName);
 
   // Clinic admin dashboard loader
+  const isClinicHostOnly = Boolean(clinicAdminSession?.isHostOnly);
   const refreshClinicDashboard = useCallback(
     async (overrideSessionId = selectedClinicSessionId) => {
       if (!clinicAdminSession) return;
       setLoadingClinicDash(true);
       try {
-        const data = await clinicStore.loadAdminDashboard(overrideSessionId);
+        const data = await clinicStore.loadAdminDashboard(overrideSessionId, {
+          isHostOnly: Boolean(clinicAdminSession?.isHostOnly),
+        });
         setClinicDashboard(data);
         if (!overrideSessionId && data.activeSession) {
           setSelectedClinicSessionId(data.activeSession.id);
@@ -274,6 +277,12 @@ function UnifiedApp({ route, basePath, navigate }) {
     },
     [clinicStore, clinicAdminSession, selectedClinicSessionId, showToast]
   );
+
+  useEffect(() => {
+    if (isClinicHostOnly && clinicAdminTab !== 'sessions') {
+      setClinicAdminTab('sessions');
+    }
+  }, [isClinicHostOnly, clinicAdminTab]);
 
   useEffect(() => {
     if (isClinicAdminRoute && clinicAdminSession) {
@@ -636,70 +645,74 @@ function UnifiedApp({ route, basePath, navigate }) {
                       }`}
                     >
                       <Calendar className="w-4 h-4" />
-                      Clinic Weeks &amp; Lottery
+                      {isClinicHostOnly ? 'Hosted Clinic' : 'Clinic Weeks & Lottery'}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setClinicAdminTab('players')}
-                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                        clinicAdminTab === 'players'
-                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Users className="w-4 h-4" />
-                      Manage Players
-                    </button>
+                    {!isClinicHostOnly && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setClinicAdminTab('players')}
+                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            clinicAdminTab === 'players'
+                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <Users className="w-4 h-4" />
+                          Manage Players
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setClinicAdminTab('promotions')}
-                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                        clinicAdminTab === 'promotions'
-                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <ArrowUpCircle className="w-4 h-4" />
-                      Promotion Requests
-                      {(() => {
-                        const pendingCount = (clinicDashboard?.promotionRequests || []).filter(
-                          (r) => r.status === 'pending'
-                        ).length;
-                        return pendingCount > 0 ? (
-                          <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none">
-                            {pendingCount}
-                          </span>
-                        ) : null;
-                      })()}
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setClinicAdminTab('promotions')}
+                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            clinicAdminTab === 'promotions'
+                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <ArrowUpCircle className="w-4 h-4" />
+                          Promotion Requests
+                          {(() => {
+                            const pendingCount = (clinicDashboard?.promotionRequests || []).filter(
+                              (r) => r.status === 'pending'
+                            ).length;
+                            return pendingCount > 0 ? (
+                              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none">
+                                {pendingCount}
+                              </span>
+                            ) : null;
+                          })()}
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setClinicAdminTab('activity')}
-                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                        clinicAdminTab === 'activity'
-                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Activity className="w-4 h-4" />
-                      Activity Log
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setClinicAdminTab('activity')}
+                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            clinicAdminTab === 'activity'
+                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <Activity className="w-4 h-4" />
+                          Activity Log
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setClinicAdminTab('admins')}
-                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                        clinicAdminTab === 'admins'
-                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      Admins
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setClinicAdminTab('admins')}
+                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            clinicAdminTab === 'admins'
+                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <ShieldCheck className="w-4 h-4" />
+                          Admins
+                        </button>
+                      </>
+                    )}
                   </div>
 
                   <button
@@ -716,7 +729,7 @@ function UnifiedApp({ route, basePath, navigate }) {
 
                 {!clinicDashboard ? (
                   <LoadingSpinner label="Loading clinic dashboard..." />
-                ) : clinicAdminTab === 'sessions' ? (
+                ) : clinicAdminTab === 'sessions' || isClinicHostOnly ? (
                   <ClinicAdminSessionsTab
                     store={clinicStore}
                     data={clinicDashboard}
@@ -724,6 +737,8 @@ function UnifiedApp({ route, basePath, navigate }) {
                     onSelectSession={setSelectedClinicSessionId}
                     onRefresh={refreshClinicDashboard}
                     onToast={showToast}
+                    isHostOnly={isClinicHostOnly}
+                    currentAdminPhone={clinicAdminSession?.admin?.player_phone || playerSession?.phone || null}
                   />
                 ) : clinicAdminTab === 'players' ? (
                   <ClinicAdminPlayersTab

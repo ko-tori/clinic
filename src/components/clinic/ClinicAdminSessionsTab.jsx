@@ -17,6 +17,10 @@ import {
   Star,
   Copy,
   AlertTriangle,
+  Pencil,
+  Eye,
+  Shield,
+  HandHelping,
 } from 'lucide-react';
 import {
   DEFAULT_EVENT_TIME,
@@ -43,6 +47,8 @@ export default function AdminSessionsTab({
   onSelectSession,
   onRefresh,
   onToast,
+  isHostOnly = false,
+  currentAdminPhone = null,
 }) {
   const { sessions = [], activeSession, players = [], signups = [] } = data;
   const [busy, setBusy] = useState(false);
@@ -68,6 +74,7 @@ export default function AdminSessionsTab({
     () => getDefaultSignupClosesAt(nextDefaults.sessionDate).closesLocal
   );
   const [newIsOpen, setNewIsOpen] = useState(true);
+  const [newHostPhone, setNewHostPhone] = useState(currentAdminPhone || '');
 
   useEffect(() => {
     if (!showNewForm) {
@@ -77,13 +84,20 @@ export default function AdminSessionsTab({
       setNewOpensAt('');
       setNewClosesAt(getDefaultSignupClosesAt(nextDefaults.sessionDate).closesLocal);
       setNewIsOpen(true);
+      setNewHostPhone(currentAdminPhone || '');
     }
-  }, [nextDefaults, showNewForm]);
+  }, [nextDefaults, showNewForm, currentAdminPhone]);
 
-  // Edit active session window state
-  const [showWindowEditor, setShowWindowEditor] = useState(false);
+  // Consolidated Clinic Info Editor state (name, level, date, time, location, window, host)
+  const [showInfoEditor, setShowInfoEditor] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editLevel, setEditLevel] = useState('Beginner');
+  const [editDate, setEditDate] = useState('');
+  const [editEventTime, setEditEventTime] = useState('');
+  const [editLocation, setEditLocation] = useState('');
   const [editOpensAt, setEditOpensAt] = useState('');
   const [editClosesAt, setEditClosesAt] = useState('');
+  const [editHostPhone, setEditHostPhone] = useState('');
 
   // Lottery controls
   const [lotteryCap, setLotteryCap] = useState(
@@ -131,6 +145,12 @@ export default function AdminSessionsTab({
     const waitlisted = signups
       .filter((s) => s.status === 'waitlisted')
       .sort((a, b) => (a.waitlist_order || 999) - (b.waitlist_order || 999));
+    const helpers = signups
+      .filter((s) => s.status === 'helper')
+      .sort((a, b) => a.player.name.localeCompare(b.player.name));
+    const spectators = signups
+      .filter((s) => s.status === 'spectator')
+      .sort((a, b) => a.player.name.localeCompare(b.player.name));
 
     const groupCounts = {};
     for (const s of signups) {
@@ -153,6 +173,8 @@ export default function AdminSessionsTab({
       lotteryPending,
       selected,
       waitlisted,
+      helpers,
+      spectators,
       groupLabels,
       guaranteedPendingCount,
     };
@@ -190,6 +212,14 @@ export default function AdminSessionsTab({
         ...stats.waitlisted.map(
           (s, idx) => `#${s.waitlist_order ?? idx + 1} ${s.player.name}`
         )
+      );
+    }
+
+    if (stats.spectators.length > 0) {
+      lines.push(
+        '',
+        `*Spectators (${stats.spectators.length}):*`,
+        ...stats.spectators.map((s, idx) => `${idx + 1}. ${s.player.name}`)
       );
     }
 
@@ -256,6 +286,7 @@ export default function AdminSessionsTab({
         isOpen: newIsOpen,
         signupOpensAt: opensISO,
         signupClosesAt: closesISO,
+        hostPhone: newHostPhone || null,
       });
       setShowNewForm(false);
       setNewOpensAt('');
@@ -270,7 +301,7 @@ export default function AdminSessionsTab({
     }
   };
 
-  const handleSaveWindow = async (e) => {
+  const handleSaveClinicInfo = async (e) => {
     e.preventDefault();
     if (!activeSession) return;
     const opensISO = fromDateTimeLocalValue(editOpensAt);
@@ -279,15 +310,23 @@ export default function AdminSessionsTab({
       onToast('Close time must be after open time.', 'error');
       return;
     }
+    const patch = {
+      title: editTitle.trim() || `${editLevel} Clinic`,
+      level: editLevel,
+      session_date: editDate || activeSession.session_date,
+      event_time: editEventTime.trim() || DEFAULT_EVENT_TIME,
+      location: editLocation.trim() || DEFAULT_LOCATION,
+      signup_opens_at: opensISO,
+      signup_closes_at: closesISO,
+    };
+    if (!isHostOnly) {
+      patch.host_phone = editHostPhone || null;
+    }
     await runAction(
-      () =>
-        store.updateSession(activeSession.id, {
-          signup_opens_at: opensISO,
-          signup_closes_at: closesISO,
-        }),
-      'Sign-up window updated.'
+      () => store.updateSession(activeSession.id, patch),
+      'Clinic details updated.'
     );
-    setShowWindowEditor(false);
+    setShowInfoEditor(false);
   };
 
   const handleDrawLottery = async () => {
@@ -379,7 +418,7 @@ export default function AdminSessionsTab({
               ))}
             </select>
 
-            {activeSession && !activeSession.is_active && (
+            {!isHostOnly && activeSession && !activeSession.is_active && (
               <button
                 type="button"
                 disabled={busy}
@@ -395,22 +434,31 @@ export default function AdminSessionsTab({
                 Set Live
               </button>
             )}
+
+            {isHostOnly && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-500/15 px-3 py-1 text-xs font-semibold text-violet-200">
+                <Shield className="w-3.5 h-3.5" />
+                Host Access
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowNewForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition"
-            >
-              <Plus className="w-4 h-4" />
-              New Clinic Week
-            </button>
-          </div>
+          {!isHostOnly && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewForm((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition"
+              >
+                <Plus className="w-4 h-4" />
+                New Clinic Week
+              </button>
+            </div>
+          )}
         </div>
 
         {/* New Week Creation Form */}
-        {showNewForm && (
+        {!isHostOnly && showNewForm && (
           <form
             onSubmit={handleCreateSession}
             className="rounded-xl border border-cyan-500/30 bg-slate-950/80 p-5 space-y-4"
@@ -540,6 +588,18 @@ export default function AdminSessionsTab({
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
                 />
               </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-slate-400 mb-1">
+                  Clinic Host (defaults to you)
+                </label>
+                <PlayerSelector
+                  players={players}
+                  value={players.find((p) => p.phone === newHostPhone) || null}
+                  onChange={(p) => setNewHostPhone(p ? p.phone : '')}
+                  placeholder="Select host player..."
+                />
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -604,6 +664,12 @@ export default function AdminSessionsTab({
                     {formatSessionDate(activeSession.session_date)} · {activeSession.event_time}
                   </span>
                   <span>{activeSession.location}</span>
+                  {activeSession.host_name && (
+                    <span className="inline-flex items-center gap-1 text-violet-300">
+                      <Shield className="w-3.5 h-3.5" />
+                      Host: {activeSession.host_name}
+                    </span>
+                  )}
                   {(activeSession.signup_opens_at || activeSession.signup_closes_at) && (
                     <span className="inline-flex items-center gap-1 text-cyan-300">
                       <Clock className="w-3.5 h-3.5" />
@@ -656,14 +722,20 @@ export default function AdminSessionsTab({
                 <button
                   type="button"
                   onClick={() => {
+                    setEditTitle(activeSession.title || '');
+                    setEditLevel(activeSession.level || 'Beginner');
+                    setEditDate(activeSession.session_date || '');
+                    setEditEventTime(activeSession.event_time || DEFAULT_EVENT_TIME);
+                    setEditLocation(activeSession.location || DEFAULT_LOCATION);
                     setEditOpensAt(toDateTimeLocalValue(activeSession.signup_opens_at));
                     setEditClosesAt(toDateTimeLocalValue(activeSession.signup_closes_at));
-                    setShowWindowEditor((v) => !v);
+                    setEditHostPhone(activeSession.host_phone || '');
+                    setShowInfoEditor((v) => !v);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
                 >
-                  <Clock className="w-3.5 h-3.5" />
-                  Window
+                  <Pencil className="w-3.5 h-3.5" />
+                  Edit Clinic
                 </button>
 
                 <button
@@ -687,7 +759,7 @@ export default function AdminSessionsTab({
                   </button>
                 )}
 
-                {sessions.length > 1 && (
+                {!isHostOnly && sessions.length > 1 && (
                   <button
                     type="button"
                     disabled={busy}
@@ -750,47 +822,131 @@ export default function AdminSessionsTab({
               )}
             </div>
 
-            {/* Window Editor */}
-            {showWindowEditor && (
+            {/* Consolidated Clinic Info Editor */}
+            {showInfoEditor && (
               <form
-                onSubmit={handleSaveWindow}
-                className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 flex flex-wrap items-end gap-3"
+                onSubmit={handleSaveClinicInfo}
+                className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 space-y-3"
               >
-                <div className="flex-1 min-w-[180px]">
-                  <label className="block text-xs text-slate-400 mb-1">Opens At</label>
-                  <input
-                    type="datetime-local"
-                    value={editOpensAt}
-                    onChange={(e) => setEditOpensAt(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
-                  />
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  Edit Clinic Details
                 </div>
-                <div className="flex-1 min-w-[180px]">
-                  <label className="block text-xs text-slate-400 mb-1">Closes At</label>
-                  <input
-                    type="datetime-local"
-                    value={editClosesAt}
-                    onChange={(e) => setEditClosesAt(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Session Title</label>
+                    <input
+                      type="text"
+                      required
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      placeholder="Beginner Clinic"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Clinic Level</label>
+                    <select
+                      value={editLevel}
+                      onChange={(e) => {
+                        const nextLvl = e.target.value;
+                        setEditLevel(nextLvl);
+                        if (editTitle === 'Beginner Clinic' || editTitle === 'Intermediate Clinic') {
+                          setEditTitle(`${nextLvl} Clinic`);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                    >
+                      <option value="Beginner">Beginner</option>
+                      <option value="Intermediate">Intermediate</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Date</label>
+                    <input
+                      type="date"
+                      required
+                      value={editDate}
+                      onChange={(e) => setEditDate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Time</label>
+                    <input
+                      type="text"
+                      value={editEventTime}
+                      onChange={(e) => setEditEventTime(e.target.value)}
+                      placeholder="9am-1pm"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Location</label>
+                    <input
+                      type="text"
+                      value={editLocation}
+                      onChange={(e) => setEditLocation(e.target.value)}
+                      placeholder="CCUC South"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Sign-Up Opens</label>
+                    <input
+                      type="datetime-local"
+                      value={editOpensAt}
+                      onChange={(e) => setEditOpensAt(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Sign-Up Closes</label>
+                    <input
+                      type="datetime-local"
+                      value={editClosesAt}
+                      onChange={(e) => setEditClosesAt(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  {!isHostOnly && (
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Clinic Host</label>
+                      <PlayerSelector
+                        players={players}
+                        value={players.find((p) => p.phone === editHostPhone) || null}
+                        onChange={(p) => setEditHostPhone(p ? p.phone : '')}
+                        placeholder="Assign host..."
+                      />
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
-                >
-                  Save Window
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditOpensAt('');
-                    setEditClosesAt('');
-                  }}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-                >
-                  Clear
-                </button>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditOpensAt('');
+                      setEditClosesAt('');
+                    }}
+                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                  >
+                    Clear Window
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInfoEditor(false)}
+                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="rounded-lg bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                  >
+                    Save Changes
+                  </button>
+                </div>
               </form>
             )}
 
@@ -877,6 +1033,8 @@ export default function AdminSessionsTab({
                           <option value="waitlisted">Waitlisted</option>
                         </>
                       )}
+                      <option value="helper">Helper (attendance only)</option>
+                      <option value="spectator">Spectator</option>
                     </select>
                   </div>
                 </div>
@@ -1312,6 +1470,117 @@ export default function AdminSessionsTab({
               </div>
             )}
           </div>
+
+          {/* Helpers (Admin-only, hidden from public signup lists, counts toward attendance) */}
+          <div className="rounded-2xl border border-sky-500/25 bg-slate-900/80 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <HandHelping className="w-5 h-5 text-sky-400" />
+                  Helpers ({stats.helpers.length})
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Not shown on public sign-up lists, but counted toward clinic attendance.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddStatus('helper');
+                  setShowAddPlayer(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 transition"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Add Helper
+              </button>
+            </div>
+
+            {stats.helpers.length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-500">
+                No helpers added for this session.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                {stats.helpers.map((s, idx) => (
+                  <div
+                    key={s.id}
+                    className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
+                      <span className="font-medium text-white">{s.player.name}</span>
+                      <span className="text-xs text-slate-400">
+                        {formatPhone(s.player_phone)}
+                      </span>
+                      <span className="rounded-full bg-sky-500/15 border border-sky-500/35 px-2 py-0.5 text-[11px] font-medium text-sky-300">
+                        Helper
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          () => store.removeSignup(s.id),
+                          `Removed helper ${s.player.name}.`
+                        )
+                      }
+                      className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      title="Remove helper"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Spectators */}
+          {stats.spectators.length > 0 && (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Eye className="w-5 h-5 text-cyan-400" />
+                Spectators ({stats.spectators.length})
+              </h3>
+              <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                {stats.spectators.map((s, idx) => (
+                  <div
+                    key={s.id}
+                    className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
+                      <span className="font-medium text-white">{s.player.name}</span>
+                      <span className="text-xs text-slate-400">
+                        {formatPhone(s.player_phone)}
+                      </span>
+                      <span className="rounded-full bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                        {s.player.skill_level}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          () => store.removeSignup(s.id),
+                          `Removed spectator ${s.player.name}.`
+                        )
+                      }
+                      className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                      title="Remove spectator"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>
