@@ -176,7 +176,43 @@ function UnifiedApp({ route, basePath, navigate }) {
     [navigate]
   );
 
-  const isOpenGymSection = route === 'opengym' || route === 'opengym-admin';
+  const [lastSection, setLastSection] = useState(() => {
+    if (route === 'opengym' || route === 'opengym-admin') return 'opengym';
+    if (route === 'clinic' || route === 'clinic-admin' || route === 'requirements') return 'clinic';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const hint = params.get('from') || params.get('next') || '';
+      if (hint.includes('opengym')) return 'opengym';
+      const stored = window.sessionStorage.getItem('ccuc_last_section');
+      if (stored === 'opengym' || stored === 'clinic') return stored;
+    } catch {
+      // ignore
+    }
+    return 'clinic';
+  });
+
+  useEffect(() => {
+    if (route === 'opengym' || route === 'opengym-admin') {
+      setLastSection('opengym');
+      try {
+        window.sessionStorage.setItem('ccuc_last_section', 'opengym');
+      } catch {
+        // ignore
+      }
+    } else if (route === 'clinic' || route === 'clinic-admin' || route === 'requirements') {
+      setLastSection('clinic');
+      try {
+        window.sessionStorage.setItem('ccuc_last_section', 'clinic');
+      } catch {
+        // ignore
+      }
+    }
+  }, [route]);
+
+  const isOpenGymSection =
+    route === 'opengym' ||
+    route === 'opengym-admin' ||
+    ((route === 'profile' || route === 'login') && lastSection === 'opengym');
   const isClinicAdminRoute = route === 'clinic-admin';
   const isOpenGymAdminRoute = route === 'opengym-admin';
   const isAnyAdminRoute = isClinicAdminRoute || isOpenGymAdminRoute;
@@ -417,8 +453,8 @@ function UnifiedApp({ route, basePath, navigate }) {
               (playerSession ? (
                 route !== 'profile' && (
                   <a
-                    href={routeHref('profile')}
-                    onClick={onNavClick('profile')}
+                    href={routeHref('profile', isOpenGymSection ? '?from=opengym' : '')}
+                    onClick={onNavClick('profile', isOpenGymSection ? '?from=opengym' : '')}
                     title={needsFullName ? 'Please set your full name in your profile' : 'My Profile'}
                     aria-label={needsFullName ? 'My Profile (action needed)' : 'My Profile'}
                     className={`relative inline-flex items-center gap-1.5 rounded-lg p-2 sm:px-3 sm:py-1.5 text-xs font-semibold transition ${
