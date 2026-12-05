@@ -377,12 +377,13 @@ function createSupabaseStore() {
         });
       }
 
-      // Include hosted sessions for hosts who aren't also in clinic_signups
+      // Include ended hosted sessions for hosts who aren't also in clinic_signups
       for (const sess of sessions) {
         if (!sess.host_phone) continue;
         const pairKey = `${sess.id}:${sess.host_phone}`;
         const happened = hasSessionHappened(sess.session_date, sess.event_time);
-        if (happened && !attendedPairs.has(pairKey)) {
+        if (!happened) continue;
+        if (!attendedPairs.has(pairKey)) {
           attendedPairs.add(pairKey);
           attendanceByPhone[sess.host_phone] = (attendanceByPhone[sess.host_phone] || 0) + 1;
         }
