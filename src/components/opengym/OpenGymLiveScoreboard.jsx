@@ -73,6 +73,8 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
   const pendingFlushRef = useRef(false);
   const pointerStartRef = useRef({});
   const enteredFullscreenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const handleClose = useCallback(() => {
     try {
@@ -90,8 +92,8 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
         Promise.resolve(exitFs.call(document)).catch(() => {});
       }
     }
-    onClose();
-  }, [onClose]);
+    onCloseRef.current();
+  }, []);
 
   // Track orientation/viewport for landscape fallback on mobile devices that don't support orientation.lock
   useEffect(() => {
@@ -121,7 +123,7 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
         } catch {
           // ignore
         }
-        onClose();
+        onCloseRef.current();
       }
     };
 
@@ -151,7 +153,7 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
         }
       }
     };
-  }, [onClose]);
+  }, []);
 
   // Sync incoming Realtime updates when no local write is in flight
   useEffect(() => {

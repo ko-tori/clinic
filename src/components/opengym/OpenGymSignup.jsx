@@ -112,6 +112,10 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     });
   }, [activeSessionId, store]);
 
+  const handleCloseScoreboard = useCallback(() => {
+    setScoreboardOpen(false);
+  }, []);
+
   const handleUpdateLiveScore = useCallback(
     async (scoreA, scoreB) => {
       if (!activeSessionId) return;
@@ -1190,7 +1194,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
         <OpenGymLiveScoreboard
           liveGame={liveGame}
           onUpdateScore={handleUpdateLiveScore}
-          onClose={() => setScoreboardOpen(false)}
+          onClose={handleCloseScoreboard}
         />
       )}
 
