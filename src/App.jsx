@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   ArrowUpCircle,
   Activity,
+  FileText,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -31,6 +32,9 @@ const ClinicAdminPlayersTab = lazy(() =>
 );
 const ClinicAdminPromotionsTab = lazy(() =>
   import('./components/clinic/ClinicAdminPromotionsTab')
+);
+const ClinicAdminAuditLogTab = lazy(() =>
+  import('./components/clinic/ClinicAdminAuditLogTab')
 );
 const IntermediateRequirements = lazy(() =>
   import('./components/clinic/IntermediateRequirements')
@@ -720,6 +724,19 @@ function UnifiedApp({ route, basePath, navigate }) {
 
                         <button
                           type="button"
+                          onClick={() => setClinicAdminTab('audit')}
+                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            clinicAdminTab === 'audit'
+                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <FileText className="w-4 h-4" />
+                          Audit Log
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() => setClinicAdminTab('admins')}
                           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                             clinicAdminTab === 'admins'
@@ -777,6 +794,11 @@ function UnifiedApp({ route, basePath, navigate }) {
                   <AdminActivityLogTab
                     store={clinicStore}
                     pageScope="clinic"
+                    onToast={showToast}
+                  />
+                ) : clinicAdminTab === 'audit' ? (
+                  <ClinicAdminAuditLogTab
+                    store={clinicStore}
                     onToast={showToast}
                   />
                 ) : (

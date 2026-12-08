@@ -27,6 +27,30 @@ export function createStore() {
 // LIVE SUPABASE STORE
 // ============================================================================
 function createSupabaseStore() {
+  async function logAudit({
+    category,
+    action,
+    summary,
+    targetType = null,
+    targetId = null,
+    targetLabel = null,
+    metadata = {},
+  }) {
+    try {
+      await supabase.rpc('log_clinic_audit_event', {
+        p_category: category,
+        p_action: action,
+        p_summary: summary,
+        p_target_type: targetType,
+        p_target_id: targetId != null ? String(targetId) : null,
+        p_target_label: targetLabel,
+        p_metadata: metadata || {},
+      });
+    } catch {
+      // Never block primary admin actions if audit logging fails
+    }
+  }
+
   return {
     isDemo: false,
 
@@ -205,12 +229,38 @@ function createSupabaseStore() {
     },
 
     async reviewPromotionRequest(requestId, action, note = '') {
+      const { data: reqRow } = await supabase
+        .from('clinic_promotion_requests')
+        .select('player_phone, players(name)')
+        .eq('id', requestId)
+        .maybeSingle();
+
       const { data, error } = await supabase.rpc('review_promotion_request', {
         p_request_id: requestId,
         p_action: action,
         p_note: note || '',
       });
       if (error) throw error;
+
+      if (!data || data.ok !== false) {
+        const playerName = reqRow?.players?.name || reqRow?.player_phone || requestId;
+        await logAudit({
+          category: 'promotion',
+          action: action === 'approve' ? 'promotion.approve' : 'promotion.respond',
+          targetType: 'promotion_request',
+          targetId: requestId,
+          targetLabel: playerName,
+          summary:
+            action === 'approve'
+              ? `Approved Intermediate promotion for ${playerName}${note ? ` — "${note}"` : ''}`
+              : `Responded to promotion request for ${playerName}${note ? ` — "${note}"` : ''}`,
+          metadata: {
+            player_phone: reqRow?.player_phone || null,
+            action,
+            note: note || '',
+          },
+        });
+      }
       return data;
     },
 
@@ -513,10 +563,35 @@ function createSupabaseStore() {
         .select()
         .single();
       if (error) throw error;
+
+      await logAudit({
+        category: 'session',
+        action: 'session.create',
+        targetType: 'session',
+        targetId: data.id,
+        targetLabel: `${data.title} (${data.session_date})`,
+        summary: `Created ${data.level} session "${data.title}" for ${data.session_date}`,
+        metadata: {
+          level: data.level,
+          session_date: data.session_date,
+          event_time: data.event_time,
+          location: data.location,
+          is_open: data.is_open,
+          intermediate_slot_cap: data.intermediate_slot_cap,
+          pity_tickets_gain: data.pity_tickets_gain,
+          host_phone: data.host_phone,
+        },
+      });
       return data;
     },
 
     async setActiveSession(sessionId) {
+      const { data: targetSess } = await supabase
+        .from('clinic_sessions')
+        .select('id, title, session_date')
+        .eq('id', sessionId)
+        .maybeSingle();
+
       const { error: deactErr } = await supabase
         .from('clinic_sessions')
         .update({ is_active: false })
@@ -528,22 +603,82 @@ function createSupabaseStore() {
         .update({ is_active: true })
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = targetSess
+        ? `${targetSess.title} (${targetSess.session_date})`
+        : sessionId;
+      await logAudit({
+        category: 'session',
+        action: 'session.set_active',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary: `Set "${label}" as the active clinic week`,
+      });
     },
 
     async updateSession(sessionId, patch) {
+      const { data: before } = await supabase
+        .from('clinic_sessions')
+        .select('title, session_date, event_time, location, level, is_open, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone')
+        .eq('id', sessionId)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('clinic_sessions')
         .update(patch)
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = before
+        ? `${patch.title || before.title} (${patch.session_date || before.session_date})`
+        : sessionId;
+      const changedKeys = Object.keys(patch || {});
+      let summary = `Updated session "${label}" (${changedKeys.join(', ')})`;
+      if (changedKeys.length === 1 && changedKeys[0] === 'is_open') {
+        summary = `${patch.is_open ? 'Opened' : 'Closed'} sign-ups for "${label}"`;
+      } else if (changedKeys.length === 1 && changedKeys[0] === 'host_phone') {
+        summary = patch.host_phone
+          ? `Assigned host (${patch.host_phone}) to "${label}"`
+          : `Removed host from "${label}"`;
+      }
+
+      await logAudit({
+        category: 'session',
+        action: 'session.update',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary,
+        metadata: { before: before || null, patch },
+      });
     },
 
     async deleteSession(sessionId) {
+      const { data: targetSess } = await supabase
+        .from('clinic_sessions')
+        .select('title, session_date, level')
+        .eq('id', sessionId)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('clinic_sessions')
         .delete()
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = targetSess
+        ? `${targetSess.title} (${targetSess.session_date})`
+        : sessionId;
+      await logAudit({
+        category: 'session',
+        action: 'session.delete',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary: `Deleted session "${label}"`,
+        metadata: targetSess || {},
+      });
     },
 
     async addManualSignup(sessionId, { name, phone, skillLevel, status }) {
@@ -582,25 +717,110 @@ function createSupabaseStore() {
           { onConflict: 'session_id,player_phone' }
         );
       if (signupErr) throw signupErr;
+
+      const { data: sess } = await supabase
+        .from('clinic_sessions')
+        .select('title, session_date')
+        .eq('id', sessionId)
+        .maybeSingle();
+      const sessLabel = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+
+      await logAudit({
+        category: 'signup',
+        action: 'signup.add',
+        targetType: 'player',
+        targetId: cleanPhone,
+        targetLabel: cleanName,
+        summary: `Manually added ${cleanName} (${status || 'confirmed'}) to "${sessLabel}"`,
+        metadata: {
+          session_id: sessionId,
+          session_title: sess?.title || null,
+          player_phone: cleanPhone,
+          skill_level: skillLevel || 'Beginner',
+          status: status || 'confirmed',
+        },
+      });
     },
 
     async updateSignupStatus(signupId, status, waitlistOrder = null) {
+      const { data: before } = await supabase
+        .from('clinic_signups')
+        .select('id, session_id, player_phone, status, waitlist_order, players(name), clinic_sessions(title, session_date)')
+        .eq('id', signupId)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('clinic_signups')
         .update({ status, waitlist_order: waitlistOrder })
         .eq('id', signupId);
       if (error) throw error;
+
+      const playerName = before?.players?.name || before?.player_phone || signupId;
+      const sessLabel = before?.clinic_sessions
+        ? `${before.clinic_sessions.title} (${before.clinic_sessions.session_date})`
+        : before?.session_id || '';
+      await logAudit({
+        category: 'signup',
+        action: 'signup.update_status',
+        targetType: 'signup',
+        targetId: signupId,
+        targetLabel: playerName,
+        summary: `Changed ${playerName}'s status from ${before?.status || 'unknown'} to ${status}${
+          sessLabel ? ` in "${sessLabel}"` : ''
+        }`,
+        metadata: {
+          session_id: before?.session_id || null,
+          player_phone: before?.player_phone || null,
+          from_status: before?.status || null,
+          to_status: status,
+          waitlist_order: waitlistOrder,
+        },
+      });
     },
 
     async removeSignup(signupId) {
+      const { data: before } = await supabase
+        .from('clinic_signups')
+        .select('id, session_id, player_phone, status, players(name), clinic_sessions(title, session_date)')
+        .eq('id', signupId)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('clinic_signups')
         .delete()
         .eq('id', signupId);
       if (error) throw error;
+
+      const playerName = before?.players?.name || before?.player_phone || signupId;
+      const sessLabel = before?.clinic_sessions
+        ? `${before.clinic_sessions.title} (${before.clinic_sessions.session_date})`
+        : before?.session_id || '';
+      await logAudit({
+        category: 'signup',
+        action: 'signup.remove',
+        targetType: 'signup',
+        targetId: signupId,
+        targetLabel: playerName,
+        summary: `Removed ${playerName} (${before?.status || 'signup'})${
+          sessLabel ? ` from "${sessLabel}"` : ''
+        }`,
+        metadata: {
+          session_id: before?.session_id || null,
+          player_phone: before?.player_phone || null,
+          previous_status: before?.status || null,
+        },
+      });
     },
 
     async toggleLotteryGuaranteed(sessionId, { signupId, groupId, isGuaranteed }) {
+      const lookup = supabase
+        .from('clinic_signups')
+        .select('id, player_phone, players(name), clinic_sessions(title, session_date)')
+        .eq('session_id', sessionId);
+      const { data: rows } = groupId
+        ? await lookup.eq('group_id', groupId)
+        : await lookup.eq('id', signupId);
+
       const query = supabase
         .from('clinic_signups')
         .update({ is_guaranteed: Boolean(isGuaranteed) })
@@ -609,6 +829,26 @@ function createSupabaseStore() {
         ? await query.eq('group_id', groupId)
         : await query.eq('id', signupId);
       if (error) throw error;
+
+      const names = (rows || []).map((r) => r.players?.name || r.player_phone);
+      const targetLabel = names.join(', ') || signupId || groupId;
+      const sess = rows?.[0]?.clinic_sessions;
+      const sessLabel = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      await logAudit({
+        category: 'lottery',
+        action: 'lottery.toggle_guaranteed',
+        targetType: groupId ? 'group' : 'signup',
+        targetId: groupId || signupId,
+        targetLabel,
+        summary: `${isGuaranteed ? 'Marked' : 'Removed'} guaranteed lottery spot for ${targetLabel} in "${sessLabel}"`,
+        metadata: {
+          session_id: sessionId,
+          group_id: groupId || null,
+          signup_id: signupId || null,
+          is_guaranteed: Boolean(isGuaranteed),
+          players: names,
+        },
+      });
     },
 
     async runIntermediateLottery(sessionId, cap, pityGain) {
@@ -718,15 +958,34 @@ function createSupabaseStore() {
         .eq('id', sessionId);
       if (updErr) throw updErr;
 
+      const sessLabel = `${session.title} (${session.session_date})`;
+      await logAudit({
+        category: 'lottery',
+        action: 'lottery.run',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: sessLabel,
+        summary: `Ran Intermediate lottery for "${sessLabel}" — ${selected.length} selected, ${waitlisted.length} waitlisted (cap ${effectiveCap}, +${gain} pity tickets)`,
+        metadata: {
+          selected_count: selected.length,
+          waitlisted_count: waitlisted.length,
+          cap: effectiveCap,
+          pity_tickets_gain: gain,
+        },
+      });
+
       return { selectedCount: selected.length, waitlistedCount: waitlisted.length };
     },
 
     async resetIntermediateLottery(sessionId) {
-      const { data: signups, error: sigErr } = await supabase
-        .from('clinic_signups')
-        .select('id, player_phone, status, previous_extra_tickets')
-        .eq('session_id', sessionId)
-        .in('status', ['selected', 'waitlisted']);
+      const [{ data: sess }, { data: signups, error: sigErr }] = await Promise.all([
+        supabase.from('clinic_sessions').select('title, session_date').eq('id', sessionId).maybeSingle(),
+        supabase
+          .from('clinic_signups')
+          .select('id, player_phone, status, previous_extra_tickets')
+          .eq('session_id', sessionId)
+          .in('status', ['selected', 'waitlisted']),
+      ]);
       if (sigErr) throw sigErr;
 
       const now = new Date().toISOString();
@@ -761,6 +1020,17 @@ function createSupabaseStore() {
         .update({ lottery_drawn_at: null })
         .eq('id', sessionId);
       if (updErr) throw updErr;
+
+      const sessLabel = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      await logAudit({
+        category: 'lottery',
+        action: 'lottery.reset',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: sessLabel,
+        summary: `Reset Intermediate lottery for "${sessLabel}" (${(signups || []).length} sign-ups restored to pending)`,
+        metadata: { restored_count: (signups || []).length },
+      });
     },
 
     async createOrUpdatePlayer({ name, phone, skillLevel }) {
@@ -789,10 +1059,26 @@ function createSupabaseStore() {
         .from('clinic_player_profiles')
         .upsert({ player_phone: cleanPhone }, { onConflict: 'player_phone', ignoreDuplicates: true });
 
+      await logAudit({
+        category: 'player',
+        action: 'player.upsert',
+        targetType: 'player',
+        targetId: cleanPhone,
+        targetLabel: cleanName,
+        summary: `Created/updated player ${cleanName} (${skillLevel || 'Beginner'})`,
+        metadata: { phone: cleanPhone, name: cleanName, skill_level: skillLevel || 'Beginner' },
+      });
+
       return data;
     },
 
     async updatePlayer(phone, { name, skillLevel }) {
+      const { data: before } = await supabase
+        .from('players')
+        .select('name, skill_level')
+        .eq('phone', phone)
+        .maybeSingle();
+
       const patch = { updated_at: new Date().toISOString() };
       if (name !== undefined) patch.name = String(name).trim();
       if (skillLevel !== undefined) patch.skill_level = skillLevel;
@@ -802,9 +1088,36 @@ function createSupabaseStore() {
         .update(patch)
         .eq('phone', phone);
       if (error) throw error;
+
+      const displayName = patch.name || before?.name || phone;
+      const parts = [];
+      if (name !== undefined && patch.name !== before?.name) {
+        parts.push(`name "${before?.name || ''}" → "${patch.name}"`);
+      }
+      if (skillLevel !== undefined && skillLevel !== before?.skill_level) {
+        parts.push(`level ${before?.skill_level || 'Beginner'} → ${skillLevel}`);
+      }
+      await logAudit({
+        category: 'player',
+        action: 'player.update',
+        targetType: 'player',
+        targetId: phone,
+        targetLabel: displayName,
+        summary: `Updated player ${displayName}${parts.length ? `: ${parts.join(', ')}` : ''}`,
+        metadata: { before: before || null, changes: { name: patch.name, skill_level: skillLevel } },
+      });
     },
 
     async updatePlayerProfile(phone, { extraTickets, notes }) {
+      const [{ data: playerRow }, { data: before }] = await Promise.all([
+        supabase.from('players').select('name').eq('phone', phone).maybeSingle(),
+        supabase
+          .from('clinic_player_profiles')
+          .select('extra_tickets, notes')
+          .eq('player_phone', phone)
+          .maybeSingle(),
+      ]);
+
       const patch = {
         player_phone: phone,
         updated_at: new Date().toISOString(),
@@ -818,24 +1131,62 @@ function createSupabaseStore() {
         .from('clinic_player_profiles')
         .upsert(patch, { onConflict: 'player_phone' });
       if (error) throw error;
+
+      const displayName = playerRow?.name || phone;
+      const parts = [];
+      if (extraTickets !== undefined) {
+        parts.push(`extra tickets ${before?.extra_tickets ?? 0} → ${patch.extra_tickets}`);
+      }
+      if (notes !== undefined) {
+        parts.push('updated profile notes');
+      }
+      await logAudit({
+        category: 'player',
+        action: 'player.update_profile',
+        targetType: 'player',
+        targetId: phone,
+        targetLabel: displayName,
+        summary: `Updated ${displayName}'s clinic profile: ${parts.join(', ') || 'profile saved'}`,
+        metadata: {
+          before: before || null,
+          ...(extraTickets !== undefined ? { extra_tickets: patch.extra_tickets } : {}),
+          ...(notes !== undefined ? { notes } : {}),
+        },
+      });
     },
 
     async deletePlayer(phone) {
+      const { data: before } = await supabase
+        .from('players')
+        .select('name, skill_level')
+        .eq('phone', phone)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('players')
         .delete()
         .eq('phone', phone);
       if (error) throw error;
+
+      const displayName = before?.name || phone;
+      await logAudit({
+        category: 'player',
+        action: 'player.delete',
+        targetType: 'player',
+        targetId: phone,
+        targetLabel: displayName,
+        summary: `Deleted player ${displayName} (${phone})`,
+        metadata: { phone, ...(before || {}) },
+      });
     },
 
     async addPlayerProfileNote(phone, note) {
       const text = String(note || '').trim();
       if (!text) throw new Error('Please enter a note.');
-      const { data: adminRow } = await supabase
-        .from('clinic_admins')
-        .select('name, email')
-        .limit(1)
-        .maybeSingle();
+      const [{ data: adminRow }, { data: playerRow }] = await Promise.all([
+        supabase.from('clinic_admins').select('name, email').limit(1).maybeSingle(),
+        supabase.from('players').select('name').eq('phone', phone).maybeSingle(),
+      ]);
       const { error } = await supabase.from('player_profile_notes').insert({
         player_phone: phone,
         author_name: adminRow?.name || null,
@@ -843,14 +1194,45 @@ function createSupabaseStore() {
         note: text,
       });
       if (error) throw error;
+
+      const displayName = playerRow?.name || phone;
+      await logAudit({
+        category: 'player',
+        action: 'player.add_note',
+        targetType: 'player',
+        targetId: phone,
+        targetLabel: displayName,
+        summary: `Added coach note on ${displayName}: "${text.length > 120 ? `${text.slice(0, 120)}…` : text}"`,
+        metadata: { phone, note: text },
+      });
     },
 
     async deletePlayerProfileNote(noteId) {
+      const { data: before } = await supabase
+        .from('player_profile_notes')
+        .select('player_phone, note, players(name)')
+        .eq('id', noteId)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('player_profile_notes')
         .delete()
         .eq('id', noteId);
       if (error) throw error;
+
+      const displayName = before?.players?.name || before?.player_phone || noteId;
+      await logAudit({
+        category: 'player',
+        action: 'player.delete_note',
+        targetType: 'note',
+        targetId: noteId,
+        targetLabel: displayName,
+        summary: `Deleted coach note on ${displayName}`,
+        metadata: {
+          player_phone: before?.player_phone || null,
+          deleted_note: before?.note || null,
+        },
+      });
     },
 
     async listSiteAdmins(scope = 'clinic') {
@@ -869,7 +1251,36 @@ function createSupabaseStore() {
         p_player_phone: playerPhone ?? null,
       });
       if (error) throw error;
+
+      if (scope === 'clinic' && (!data || data.ok !== false)) {
+        await logAudit({
+          category: 'admin',
+          action: 'admin.update',
+          targetType: 'admin',
+          targetId: userId,
+          targetLabel: name || userId,
+          summary: `Updated clinic admin ${name || userId}${
+            playerPhone ? ` (linked phone: ${playerPhone})` : ' (unlinked phone)'
+          }`,
+          metadata: { user_id: userId, name: name ?? null, player_phone: playerPhone ?? null },
+        });
+      }
       return data;
+    },
+
+    async listAuditLogs({ days = 30 } = {}) {
+      let query = supabase
+        .from('clinic_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (days && Number(days) > 0) {
+        const sinceISO = new Date(Date.now() - Number(days) * 24 * 60 * 60 * 1000).toISOString();
+        query = query.gte('created_at', sinceISO);
+      }
+      const { data, error } = await query;
+      if (error) throw error;
+      return data || [];
     },
 
     async listActivityLogs({ scope = 'clinic', days = 7 } = {}) {
