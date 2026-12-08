@@ -994,7 +994,23 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
             {canScore && (
               <button
                 type="button"
-                onClick={() => setScoreboardOpen(true)}
+                onClick={() => {
+                  const docEl = document.documentElement;
+                  const reqFs =
+                    docEl.requestFullscreen ||
+                    docEl.webkitRequestFullscreen ||
+                    docEl.msRequestFullscreen;
+                  if (reqFs) {
+                    Promise.resolve(reqFs.call(docEl))
+                      .then(() => window.screen?.orientation?.lock?.('landscape'))
+                      .catch(() => {});
+                  } else {
+                    Promise.resolve(window.screen?.orientation?.lock?.('landscape')).catch(
+                      () => {}
+                    );
+                  }
+                  setScoreboardOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition shadow-lg shadow-cyan-500/20"
               >
                 <Maximize2 className="w-3.5 h-3.5" />

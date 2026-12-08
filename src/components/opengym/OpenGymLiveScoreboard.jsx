@@ -52,8 +52,14 @@ function getTeamTheme(teamNumber) {
   return SIDE_THEMES[idx];
 }
 
+function isPortraitMobileViewport() {
+  if (typeof window === 'undefined') return false;
+  return window.innerHeight > window.innerWidth && window.innerWidth < 1024;
+}
+
 export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose }) {
   const [swapped, setSwapped] = useState(false);
+  const [forceLandscapeRotate, setForceLandscapeRotate] = useState(isPortraitMobileViewport);
   const [scores, setScores] = useState(() => ({
     a: Number(liveGame?.score_a) || 0,
     b: Number(liveGame?.score_b) || 0,
@@ -66,6 +72,86 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
   const inFlightRef = useRef(false);
   const pendingFlushRef = useRef(false);
   const pointerStartRef = useRef({});
+  const enteredFullscreenRef = useRef(false);
+
+  const handleClose = useCallback(() => {
+    try {
+      window.screen?.orientation?.unlock?.();
+    } catch {
+      // ignore
+    }
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) {
+      const exitFs =
+        document.exitFullscreen ||
+        document.webkitExitFullscreen ||
+        document.msExitFullscreen;
+      if (exitFs) {
+        Promise.resolve(exitFs.call(document)).catch(() => {});
+      }
+    }
+    onClose();
+  }, [onClose]);
+
+  // Track orientation/viewport for landscape fallback on mobile devices that don't support orientation.lock
+  useEffect(() => {
+    const updateOrientation = () => {
+      setForceLandscapeRotate(isPortraitMobileViewport());
+    };
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, []);
+
+  // Attempt landscape orientation lock + sync fullscreen exit with closing scoreboard
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl) {
+        enteredFullscreenRef.current = true;
+        Promise.resolve(window.screen?.orientation?.lock?.('landscape')).catch(() => {});
+      } else if (enteredFullscreenRef.current) {
+        enteredFullscreenRef.current = false;
+        try {
+          window.screen?.orientation?.unlock?.();
+        } catch {
+          // ignore
+        }
+        onClose();
+      }
+    };
+
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      enteredFullscreenRef.current = true;
+      Promise.resolve(window.screen?.orientation?.lock?.('landscape')).catch(() => {});
+    }
+
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+      try {
+        window.screen?.orientation?.unlock?.();
+      } catch {
+        // ignore
+      }
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        const exitFs =
+          document.exitFullscreen ||
+          document.webkitExitFullscreen ||
+          document.msExitFullscreen;
+        if (exitFs) {
+          Promise.resolve(exitFs.call(document)).catch(() => {});
+        }
+      }
+    };
+  }, [onClose]);
 
   // Sync incoming Realtime updates when no local write is in flight
   useEffect(() => {
@@ -85,7 +171,7 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -93,7 +179,7 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onClose]);
+  }, [handleClose]);
 
   const flushScores = useCallback(async () => {
     if (inFlightRef.current) {
@@ -167,8 +253,12 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
     delete pointerStartRef.current[sideKey];
     if (!start || start.pointerId !== e.pointerId) return;
 
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
+    const rawDx = e.clientX - start.x;
+    const rawDy = e.clientY - start.y;
+
+    // Account for 90deg clockwise rotation when mobile portrait fallback is active
+    const dx = forceLandscapeRotate ? rawDy : rawDx;
+    const dy = forceLandscapeRotate ? -rawDx : rawDy;
 
     // Swipe down -> decrement by 1
     if (dy >= 40 && dy > Math.abs(dx)) {
@@ -186,9 +276,24 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
     delete pointerStartRef.current[sideKey];
   };
 
+  const containerStyle = forceLandscapeRotate
+    ? {
+        position: 'fixed',
+        top: '50%',
+        left: '50%',
+        width: '100dvh',
+        height: '100dvw',
+        transform: 'translate(-50%, -50%) rotate(90deg)',
+        transformOrigin: 'center center',
+      }
+    : undefined;
+
   return (
     <div
-      className="fixed inset-0 z-50 h-[100dvh] w-screen bg-slate-950 text-white select-none overscroll-none overflow-hidden flex flex-col"
+      style={containerStyle}
+      className={`${
+        forceLandscapeRotate ? 'z-50' : 'fixed inset-0 z-50 h-[100dvh] w-screen'
+      } bg-slate-950 text-white select-none overscroll-none overflow-hidden flex flex-col`}
       role="dialog"
       aria-modal="true"
       aria-label="Live Scoreboard"
@@ -225,7 +330,7 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
 
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-100 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-200 transition"
         >
           <X className="w-4 h-4" />
@@ -281,7 +386,7 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
               {/* Giant Score Number */}
               <div className="relative flex items-center justify-center my-auto">
                 <span
-                  className={`font-black tabular-nums leading-none tracking-tight transition-transform duration-150 text-[clamp(5.5rem,24vw,15rem)] ${
+                  className={`font-black tabular-nums leading-none tracking-tight transition-transform duration-150 text-[clamp(5.5rem,32vmin,16rem)] ${
                     theme.score
                   } ${
                     flashDelta > 0
