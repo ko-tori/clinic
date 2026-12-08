@@ -37,7 +37,7 @@ const EVENT_CONFIG = {
     cls: 'bg-amber-500/15 border-amber-500/35 text-amber-300',
   },
   promotion: {
-    label: 'Promotions',
+    label: 'Feedback',
     defaultOn: true,
     icon: ArrowUpCircle,
     cls: 'bg-violet-500/15 border-violet-500/35 text-violet-300',

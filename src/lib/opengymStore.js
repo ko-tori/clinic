@@ -29,6 +29,30 @@ function mergePlayerWithProfile(basePlayer, profile) {
 }
 
 export function createStore() {
+  async function logAudit({
+    category,
+    action,
+    summary,
+    targetType = null,
+    targetId = null,
+    targetLabel = null,
+    metadata = {},
+  }) {
+    try {
+      await supabase.rpc('log_opengym_audit_event', {
+        p_category: category,
+        p_action: action,
+        p_summary: summary,
+        p_target_type: targetType,
+        p_target_id: targetId != null ? String(targetId) : null,
+        p_target_label: targetLabel,
+        p_metadata: metadata || {},
+      });
+    } catch {
+      // Never block primary admin actions if audit logging fails
+    }
+  }
+
   // =========================================================================
   // LIVE SUPABASE MODE (integrated with public.players + opengym_player_profiles)
   // =========================================================================
@@ -227,9 +251,10 @@ export function createStore() {
       let duplicateLogs = [];
       let matches = [];
       let liveGame = null;
+      let scorers = [];
 
       if (activeSession) {
-        const [sigRes, grpRes, dupRes, matchRes, liveRes] = await Promise.all([
+        const [sigRes, grpRes, dupRes, matchRes, liveRes, scorerRes] = await Promise.all([
           supabase
             .from('opengym_signups')
             .select('*')
@@ -254,6 +279,11 @@ export function createStore() {
             .select('*')
             .eq('session_id', activeSession.id)
             .maybeSingle(),
+          supabase
+            .from('opengym_session_scorers')
+            .select('session_id, player_phone, created_at')
+            .eq('session_id', activeSession.id)
+            .order('created_at', { ascending: true }),
         ]);
 
         if (sigRes.error) throw sigRes.error;
@@ -261,6 +291,7 @@ export function createStore() {
         if (dupRes.error) throw dupRes.error;
         if (matchRes.error) throw matchRes.error;
         if (liveRes.error) throw liveRes.error;
+        if (scorerRes.error) throw scorerRes.error;
 
         const guaranteedByGroup = Object.fromEntries(
           (grpRes.data || []).map((g) => [g.id, Boolean(g.is_guaranteed)])
@@ -281,6 +312,7 @@ export function createStore() {
         duplicateLogs = dupRes.data || [];
         matches = matchRes.data || [];
         liveGame = liveRes.data || null;
+        scorers = scorerRes.data || [];
       }
 
       return {
@@ -292,17 +324,18 @@ export function createStore() {
         duplicateLogs,
         matches,
         liveGame,
+        scorers,
       };
     },
 
     async toggleSessionOpen(sessionId, isOpen) {
+      const { data: current } = await supabase
+        .from('opengym_sessions')
+        .select('title, session_date, signup_opens_at, signup_closes_at')
+        .eq('id', sessionId)
+        .single();
       const updates = { is_open: isOpen };
       if (isOpen) {
-        const { data: current } = await supabase
-          .from('opengym_sessions')
-          .select('signup_opens_at, signup_closes_at')
-          .eq('id', sessionId)
-          .single();
         const now = Date.now();
         if (current?.signup_opens_at && new Date(current.signup_opens_at).getTime() > now) {
           updates.signup_opens_at = null;
@@ -316,9 +349,25 @@ export function createStore() {
         .update(updates)
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = current ? `${current.title} (${current.session_date})` : sessionId;
+      await logAudit({
+        category: 'session',
+        action: isOpen ? 'session.open' : 'session.close',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary: `${isOpen ? 'Opened' : 'Closed'} sign-ups for "${label}"`,
+        metadata: updates,
+      });
     },
 
     async updateSessionWindow(sessionId, { signupOpensAt, signupClosesAt }) {
+      const { data: sess } = await supabase
+        .from('opengym_sessions')
+        .select('title, session_date')
+        .eq('id', sessionId)
+        .maybeSingle();
       const { error } = await supabase
         .from('opengym_sessions')
         .update({
@@ -328,6 +377,17 @@ export function createStore() {
         })
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      await logAudit({
+        category: 'session',
+        action: 'session.update_window',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary: `Updated sign-up window for "${label}"`,
+        metadata: { signup_opens_at: signupOpensAt || null, signup_closes_at: signupClosesAt || null },
+      });
     },
 
     async createNewSession({
@@ -361,22 +421,55 @@ export function createStore() {
         .select()
         .single();
       if (error) throw error;
+
+      const label = `${data.title} (${data.session_date})`;
+      await logAudit({
+        category: 'session',
+        action: 'session.create',
+        targetType: 'session',
+        targetId: data.id,
+        targetLabel: label,
+        summary: `Created Open Gym session "${label}" (capacity ${data.capacity})`,
+        metadata: {
+          session_date: data.session_date,
+          event_time: data.event_time,
+          location: data.location,
+          capacity: data.capacity,
+          is_open: data.is_open,
+        },
+      });
       return data;
     },
 
     async setActiveSession(sessionId) {
+      const { data: sess } = await supabase
+        .from('opengym_sessions')
+        .select('title, session_date')
+        .eq('id', sessionId)
+        .maybeSingle();
+
       await supabase.from('opengym_sessions').update({ is_active: false }).neq('id', sessionId);
       const { error } = await supabase
         .from('opengym_sessions')
         .update({ is_active: true })
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      await logAudit({
+        category: 'session',
+        action: 'session.set_active',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary: `Set "${label}" as the active Open Gym session`,
+      });
     },
 
     async deleteSession(sessionId) {
       const { data: target } = await supabase
         .from('opengym_sessions')
-        .select('is_active')
+        .select('is_active, title, session_date')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -385,6 +478,17 @@ export function createStore() {
         .delete()
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = target ? `${target.title} (${target.session_date})` : sessionId;
+      await logAudit({
+        category: 'session',
+        action: 'session.delete',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary: `Deleted Open Gym session "${label}"`,
+        metadata: target || {},
+      });
 
       if (target?.is_active) {
         const { data: nextSessions } = await supabase
@@ -402,11 +506,29 @@ export function createStore() {
     },
 
     async toggleGroupGuaranteed(groupId, isGuaranteed) {
+      const { data: members } = await supabase
+        .from('opengym_signups')
+        .select('player_phone, players(name)')
+        .eq('group_id', groupId)
+        .is('withdrawn_at', null);
+
       const { error } = await supabase
         .from('opengym_signup_groups')
         .update({ is_guaranteed: Boolean(isGuaranteed) })
         .eq('id', groupId);
       if (error) throw error;
+
+      const names = (members || []).map((m) => m.players?.name || m.player_phone);
+      const label = names.join(', ') || groupId;
+      await logAudit({
+        category: 'lottery',
+        action: 'lottery.toggle_guaranteed',
+        targetType: 'group',
+        targetId: groupId,
+        targetLabel: label,
+        summary: `${isGuaranteed ? 'Marked' : 'Removed'} guaranteed spot for ${label}`,
+        metadata: { group_id: groupId, is_guaranteed: Boolean(isGuaranteed), players: names },
+      });
     },
 
     async runLottery(sessionId, pityGain = DEFAULT_PITY_TICKETS_GAIN) {
@@ -550,10 +672,33 @@ export function createStore() {
         .eq('id', sessionId);
       if (finErr) throw finErr;
 
+      const sessLabel = `${session.title} (${session.session_date})`;
+      await logAudit({
+        category: 'lottery',
+        action: 'lottery.run',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: sessLabel,
+        summary: `Ran lottery for "${sessLabel}" — ${result.selectedSignups.length} selected, ${result.waitlistedSignups.length} waitlisted (+${gain} pity tickets)`,
+        metadata: {
+          selected_count: result.selectedSignups.length,
+          waitlisted_count: result.waitlistedSignups.length,
+          blacklisted_count: result.blacklistedSignups.length,
+          capacity: session.capacity,
+          pity_tickets_gain: gain,
+        },
+      });
+
       return result;
     },
 
     async resetLottery(sessionId) {
+      const { data: sess } = await supabase
+        .from('opengym_sessions')
+        .select('title, session_date')
+        .eq('id', sessionId)
+        .maybeSingle();
+
       await supabase
         .from('opengym_signups')
         .update({
@@ -569,19 +714,29 @@ export function createStore() {
         .update({ lottery_drawn_at: null })
         .eq('id', sessionId);
       if (error) throw error;
+
+      const label = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      await logAudit({
+        category: 'lottery',
+        action: 'lottery.reset',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: label,
+        summary: `Reset lottery for "${label}"`,
+      });
     },
 
     async promoteFromWaitlist(signupId, pityGain = DEFAULT_PITY_TICKETS_GAIN) {
       const { data: s, error: getErr } = await supabase
         .from('opengym_signups')
-        .select('player_phone, session_id')
+        .select('player_phone, session_id, players(name)')
         .eq('id', signupId)
         .single();
       if (getErr) throw getErr;
 
       const { data: sess } = await supabase
         .from('opengym_sessions')
-        .select('pity_tickets_gain')
+        .select('pity_tickets_gain, title, session_date')
         .eq('id', s.session_id)
         .maybeSingle();
 
@@ -610,12 +765,25 @@ export function createStore() {
           },
           { onConflict: 'player_phone' }
         );
+
+      const playerName = s.players?.name || s.player_phone;
+      await logAudit({
+        category: 'signup',
+        action: 'signup.promote',
+        targetType: 'player',
+        targetId: s.player_phone,
+        targetLabel: playerName,
+        summary: `Promoted ${playerName} from waitlist to selected${
+          sess ? ` in "${sess.title}"` : ''
+        }`,
+        metadata: { signup_id: signupId, session_id: s.session_id, next_extra_tickets: nextExtra },
+      });
     },
 
     async moveToWaitlist(signupId) {
       const { data: s, error: getErr } = await supabase
         .from('opengym_signups')
-        .select('session_id')
+        .select('session_id, player_phone, players(name)')
         .eq('id', signupId)
         .single();
       if (getErr) throw getErr;
@@ -639,17 +807,39 @@ export function createStore() {
         })
         .eq('id', signupId);
       if (error) throw error;
+
+      const playerName = s.players?.name || s.player_phone;
+      await logAudit({
+        category: 'signup',
+        action: 'signup.move_to_waitlist',
+        targetType: 'player',
+        targetId: s.player_phone,
+        targetLabel: playerName,
+        summary: `Moved ${playerName} to waitlist (#${nextOrder})`,
+        metadata: { signup_id: signupId, session_id: s.session_id, waitlist_order: nextOrder },
+      });
     },
 
     async removeSignup(signupId) {
       const { data: target } = await supabase
         .from('opengym_signups')
-        .select('session_id, status')
+        .select('session_id, status, player_phone, players(name)')
         .eq('id', signupId)
         .maybeSingle();
 
       const { error } = await supabase.from('opengym_signups').delete().eq('id', signupId);
       if (error) throw error;
+
+      const playerName = target?.players?.name || target?.player_phone || signupId;
+      await logAudit({
+        category: 'signup',
+        action: 'signup.remove',
+        targetType: 'signup',
+        targetId: signupId,
+        targetLabel: playerName,
+        summary: `Removed ${playerName} (${target?.status || 'signup'}) from Open Gym`,
+        metadata: { session_id: target?.session_id || null, player_phone: target?.player_phone || null },
+      });
 
       if (target?.status === 'waitlisted' && target?.session_id) {
         const { data: remaining } = await supabase
@@ -675,6 +865,12 @@ export function createStore() {
     },
 
     async dropSelectedPlayer(signupId, addWarning = true) {
+      const { data: target } = await supabase
+        .from('opengym_signups')
+        .select('player_phone, session_id, players(name)')
+        .eq('id', signupId)
+        .maybeSingle();
+
       const { data, error } = await supabase.rpc('admin_drop_opengym_player', {
         p_signup_id: signupId,
         p_add_warning: Boolean(addWarning),
@@ -683,10 +879,27 @@ export function createStore() {
       if (data && data.ok === false) {
         throw new Error(data.error || 'Could not drop player.');
       }
+
+      const playerName = target?.players?.name || target?.player_phone || signupId;
+      await logAudit({
+        category: 'signup',
+        action: 'signup.drop',
+        targetType: 'player',
+        targetId: target?.player_phone || signupId,
+        targetLabel: playerName,
+        summary: `Dropped ${playerName} (${addWarning ? 'with +1 warning' : 'without warning'})`,
+        metadata: { signup_id: signupId, add_warning: Boolean(addWarning), result: data || null },
+      });
       return data;
     },
 
     async undoDropPlayer(signupId) {
+      const { data: target } = await supabase
+        .from('opengym_signups')
+        .select('player_phone, session_id, players(name)')
+        .eq('id', signupId)
+        .maybeSingle();
+
       const { data, error } = await supabase.rpc('admin_undo_drop_opengym_player', {
         p_signup_id: signupId,
       });
@@ -694,10 +907,27 @@ export function createStore() {
       if (data && data.ok === false) {
         throw new Error(data.error || 'Could not undo drop.');
       }
+
+      const playerName = target?.players?.name || target?.player_phone || signupId;
+      await logAudit({
+        category: 'signup',
+        action: 'signup.undo_drop',
+        targetType: 'player',
+        targetId: target?.player_phone || signupId,
+        targetLabel: playerName,
+        summary: `Undid drop for ${playerName}`,
+        metadata: { signup_id: signupId },
+      });
       return data;
     },
 
     async markSelectedPlayerLate(signupId) {
+      const { data: target } = await supabase
+        .from('opengym_signups')
+        .select('player_phone, session_id, players(name)')
+        .eq('id', signupId)
+        .maybeSingle();
+
       const { data, error } = await supabase.rpc('admin_mark_opengym_player_late', {
         p_signup_id: signupId,
       });
@@ -705,10 +935,27 @@ export function createStore() {
       if (data && data.ok === false) {
         throw new Error(data.error || 'Could not mark player as late.');
       }
+
+      const playerName = target?.players?.name || target?.player_phone || signupId;
+      await logAudit({
+        category: 'signup',
+        action: 'signup.mark_late',
+        targetType: 'player',
+        targetId: target?.player_phone || signupId,
+        targetLabel: playerName,
+        summary: `Marked ${playerName} as late (+1 warning)`,
+        metadata: { signup_id: signupId, result: data || null },
+      });
       return data;
     },
 
     async undoMarkPlayerLate(signupId) {
+      const { data: target } = await supabase
+        .from('opengym_signups')
+        .select('player_phone, session_id, players(name)')
+        .eq('id', signupId)
+        .maybeSingle();
+
       const { data, error } = await supabase.rpc('admin_undo_mark_opengym_player_late', {
         p_signup_id: signupId,
       });
@@ -716,6 +963,17 @@ export function createStore() {
       if (data && data.ok === false) {
         throw new Error(data.error || 'Could not undo late mark.');
       }
+
+      const playerName = target?.players?.name || target?.player_phone || signupId;
+      await logAudit({
+        category: 'signup',
+        action: 'signup.undo_late',
+        targetType: 'player',
+        targetId: target?.player_phone || signupId,
+        targetLabel: playerName,
+        summary: `Undid late mark for ${playerName}`,
+        metadata: { signup_id: signupId },
+      });
       return data;
     },
 
@@ -797,6 +1055,16 @@ export function createStore() {
         });
         if (insErr) throw insErr;
       }
+
+      await logAudit({
+        category: 'signup',
+        action: 'signup.add',
+        targetType: 'player',
+        targetId: normPhone,
+        targetLabel: cleanName,
+        summary: `Manually added ${cleanName} (${status}) to Open Gym`,
+        metadata: { session_id: sessionId, phone: normPhone, status },
+      });
     },
 
     async blacklistPlayer(playerPhone) {
@@ -827,9 +1095,26 @@ export function createStore() {
         details: 'Manually blacklisted for 4 weeks by admin',
         metadata: { blacklisted_until: until, manual: true },
       });
+
+      const playerName = pl?.name || playerPhone;
+      await logAudit({
+        category: 'player',
+        action: 'player.blacklist',
+        targetType: 'player',
+        targetId: playerPhone,
+        targetLabel: playerName,
+        summary: `Blacklisted ${playerName} for 4 weeks (until ${until.slice(0, 10)})`,
+        metadata: { player_phone: playerPhone, blacklisted_until: until },
+      });
     },
 
     async unblacklistPlayer(playerPhone) {
+      const { data: pl } = await supabase
+        .from('players')
+        .select('name')
+        .eq('phone', playerPhone)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('opengym_player_profiles')
         .upsert(
@@ -841,9 +1126,25 @@ export function createStore() {
           { onConflict: 'player_phone' }
         );
       if (error) throw error;
+
+      const playerName = pl?.name || playerPhone;
+      await logAudit({
+        category: 'player',
+        action: 'player.unblacklist',
+        targetType: 'player',
+        targetId: playerPhone,
+        targetLabel: playerName,
+        summary: `Removed blacklist for ${playerName}`,
+      });
     },
 
     async updatePlayerNotes(playerPhone, notes) {
+      const { data: pl } = await supabase
+        .from('players')
+        .select('name')
+        .eq('phone', playerPhone)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('opengym_player_profiles')
         .upsert(
@@ -855,66 +1156,160 @@ export function createStore() {
           { onConflict: 'player_phone' }
         );
       if (error) throw error;
+
+      const playerName = pl?.name || playerPhone;
+      await logAudit({
+        category: 'player',
+        action: 'player.update_notes',
+        targetType: 'player',
+        targetId: playerPhone,
+        targetLabel: playerName,
+        summary: `Updated notes for ${playerName}`,
+        metadata: { notes },
+      });
     },
 
     async updatePlayerRating(playerPhone, rating) {
+      const [{ data: pl }, { data: before }] = await Promise.all([
+        supabase.from('players').select('name').eq('phone', playerPhone).maybeSingle(),
+        supabase.from('opengym_player_profiles').select('rating').eq('player_phone', playerPhone).maybeSingle(),
+      ]);
+
+      const nextRating = Number(rating) || DEFAULT_RATING;
       const { error } = await supabase
         .from('opengym_player_profiles')
         .upsert(
           {
             player_phone: playerPhone,
-            rating: Number(rating) || DEFAULT_RATING,
+            rating: nextRating,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'player_phone' }
         );
       if (error) throw error;
+
+      const playerName = pl?.name || playerPhone;
+      await logAudit({
+        category: 'player',
+        action: 'player.update_rating',
+        targetType: 'player',
+        targetId: playerPhone,
+        targetLabel: playerName,
+        summary: `Updated ${playerName}'s rating: ${before?.rating ?? DEFAULT_RATING} → ${nextRating}`,
+        metadata: { before_rating: before?.rating ?? DEFAULT_RATING, rating: nextRating },
+      });
     },
 
     async updatePlayerExtraTickets(playerPhone, extraTickets) {
+      const [{ data: pl }, { data: before }] = await Promise.all([
+        supabase.from('players').select('name').eq('phone', playerPhone).maybeSingle(),
+        supabase.from('opengym_player_profiles').select('extra_tickets').eq('player_phone', playerPhone).maybeSingle(),
+      ]);
+
+      const nextTickets = Math.max(0, Math.round(Number(extraTickets) || 0));
       const { error } = await supabase
         .from('opengym_player_profiles')
         .upsert(
           {
             player_phone: playerPhone,
-            extra_tickets: Math.max(0, Math.round(Number(extraTickets) || 0)),
+            extra_tickets: nextTickets,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'player_phone' }
         );
       if (error) throw error;
+
+      const playerName = pl?.name || playerPhone;
+      await logAudit({
+        category: 'player',
+        action: 'player.update_tickets',
+        targetType: 'player',
+        targetId: playerPhone,
+        targetLabel: playerName,
+        summary: `Updated ${playerName}'s extra tickets: ${before?.extra_tickets ?? 0} → ${nextTickets}`,
+        metadata: { before_extra_tickets: before?.extra_tickets ?? 0, extra_tickets: nextTickets },
+      });
     },
 
     async updatePlayerWarnings(playerPhone, warnings) {
+      const [{ data: pl }, { data: before }] = await Promise.all([
+        supabase.from('players').select('name').eq('phone', playerPhone).maybeSingle(),
+        supabase.from('opengym_player_profiles').select('late_withdrawal_warnings').eq('player_phone', playerPhone).maybeSingle(),
+      ]);
+
+      const nextWarnings = Math.max(0, Math.round(Number(warnings) || 0));
       const { error } = await supabase
         .from('opengym_player_profiles')
         .upsert(
           {
             player_phone: playerPhone,
-            late_withdrawal_warnings: Math.max(0, Math.round(Number(warnings) || 0)),
+            late_withdrawal_warnings: nextWarnings,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'player_phone' }
         );
       if (error) throw error;
+
+      const playerName = pl?.name || playerPhone;
+      await logAudit({
+        category: 'player',
+        action: 'player.update_warnings',
+        targetType: 'player',
+        targetId: playerPhone,
+        targetLabel: playerName,
+        summary: `Updated ${playerName}'s warnings: ${before?.late_withdrawal_warnings ?? 0} → ${nextWarnings}`,
+        metadata: { before_warnings: before?.late_withdrawal_warnings ?? 0, warnings: nextWarnings },
+      });
     },
 
     async deletePlayer(playerPhone) {
+      const { data: pl } = await supabase
+        .from('players')
+        .select('name')
+        .eq('phone', playerPhone)
+        .maybeSingle();
+
       const { error } = await supabase
         .from('players')
         .delete()
         .eq('phone', playerPhone);
       if (error) throw error;
+
+      const playerName = pl?.name || playerPhone;
+      await logAudit({
+        category: 'player',
+        action: 'player.delete',
+        targetType: 'player',
+        targetId: playerPhone,
+        targetLabel: playerName,
+        summary: `Deleted player ${playerName} (${playerPhone})`,
+      });
     },
 
     async updateTeamAssignments(assignments) {
-      const ops = Object.entries(assignments).map(([signupId, teamNumber]) =>
+      const entries = Object.entries(assignments);
+      const ops = entries.map(([signupId, teamNumber]) =>
         supabase
           .from('opengym_signups')
           .update({ team_number: teamNumber ? Number(teamNumber) : null })
           .eq('id', signupId)
       );
       await Promise.all(ops);
+
+      const allCleared = entries.length > 0 && entries.every(([, t]) => !t);
+      const summary =
+        entries.length === 1
+          ? `Assigned player signup to ${entries[0][1] ? `Team ${entries[0][1]}` : 'Unassigned'}`
+          : allCleared
+            ? `Cleared team assignments for ${entries.length} players`
+            : `Updated team assignments for ${entries.length} players`;
+      await logAudit({
+        category: 'team',
+        action: allCleared ? 'team.clear' : entries.length > 2 ? 'team.autobalance' : 'team.assign',
+        targetType: 'team',
+        summary,
+        metadata: { count: entries.length, assignments },
+      });
     },
 
     async recordMatch({ sessionId, teamA, teamB, scoreA, scoreB, teamAPlayers, teamBPlayers }) {
@@ -983,6 +1378,24 @@ export function createStore() {
       }
 
       await Promise.all(profileUpdates);
+
+      await logAudit({
+        category: 'match',
+        action: 'match.record',
+        targetType: 'match',
+        targetId: match.id,
+        targetLabel: `Team ${teamA} vs Team ${teamB}`,
+        summary: `Recorded match: Team ${teamA} (${scoreA}) – (${scoreB}) Team ${teamB} (Δ ${calc.deltaA >= 0 ? '+' : ''}${calc.deltaA} / ${calc.deltaB >= 0 ? '+' : ''}${calc.deltaB})`,
+        metadata: {
+          session_id: sessionId,
+          team_a: Number(teamA),
+          team_b: Number(teamB),
+          score_a: Number(scoreA),
+          score_b: Number(scoreB),
+          rating_delta_a: calc.deltaA,
+          rating_delta_b: calc.deltaB,
+        },
+      });
       return match;
     },
 
@@ -1036,6 +1449,22 @@ export function createStore() {
         .delete()
         .eq('id', matchId);
       if (delErr) throw delErr;
+
+      await logAudit({
+        category: 'match',
+        action: 'match.delete',
+        targetType: 'match',
+        targetId: matchId,
+        targetLabel: `Team ${match.team_a} vs Team ${match.team_b}`,
+        summary: `Deleted match Team ${match.team_a} (${match.score_a}) – (${match.score_b}) Team ${match.team_b} and reverted ratings`,
+        metadata: {
+          session_id: match.session_id,
+          team_a: match.team_a,
+          team_b: match.team_b,
+          score_a: match.score_a,
+          score_b: match.score_b,
+        },
+      });
     },
 
     async listSiteAdmins(scope = 'opengym') {
@@ -1054,6 +1483,20 @@ export function createStore() {
         p_player_phone: playerPhone ?? null,
       });
       if (error) throw error;
+
+      if (scope === 'opengym' && (!data || data.ok !== false)) {
+        await logAudit({
+          category: 'admin',
+          action: 'admin.update',
+          targetType: 'admin',
+          targetId: userId,
+          targetLabel: name || userId,
+          summary: `Updated Open Gym admin ${name || userId}${
+            playerPhone ? ` (linked phone: ${playerPhone})` : ' (unlinked phone)'
+          }`,
+          metadata: { user_id: userId, name: name ?? null, player_phone: playerPhone ?? null },
+        });
+      }
       return data;
     },
 
@@ -1066,6 +1509,21 @@ export function createStore() {
         .gte('created_at', sinceISO)
         .order('created_at', { ascending: false })
         .limit(500);
+      if (error) throw error;
+      return data || [];
+    },
+
+    async listAuditLogs({ days = 30 } = {}) {
+      let query = supabase
+        .from('opengym_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (days && Number(days) > 0) {
+        const sinceISO = new Date(Date.now() - Number(days) * 24 * 60 * 60 * 1000).toISOString();
+        query = query.gte('created_at', sinceISO);
+      }
+      const { data, error } = await query;
       if (error) throw error;
       return data || [];
     },
@@ -1094,6 +1552,16 @@ export function createStore() {
         .select()
         .single();
       if (error) throw error;
+
+      await logAudit({
+        category: 'live_game',
+        action: 'live_game.set',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: `Team ${tA} vs Team ${tB}`,
+        summary: `Set live matchup: Team ${tA} vs Team ${tB} (0–0, first to ${target})`,
+        metadata: { session_id: sessionId, team_a: tA, team_b: tB, winning_score: target },
+      });
       return data;
     },
 
@@ -1104,6 +1572,15 @@ export function createStore() {
         .delete()
         .eq('session_id', sessionId);
       if (error) throw error;
+
+      await logAudit({
+        category: 'live_game',
+        action: 'live_game.clear',
+        targetType: 'session',
+        targetId: sessionId,
+        summary: 'Ended live game display',
+        metadata: { session_id: sessionId },
+      });
     },
 
     async updateLiveScore(sessionId, scoreA, scoreB) {
@@ -1146,38 +1623,75 @@ export function createStore() {
       };
     },
 
-    async listScorers() {
+    async listScorers(sessionId) {
+      if (!sessionId) return [];
       const { data, error } = await supabase
-        .from('opengym_scorers')
-        .select('player_phone, created_at')
+        .from('opengym_session_scorers')
+        .select('session_id, player_phone, created_at')
+        .eq('session_id', sessionId)
         .order('created_at', { ascending: true });
       if (error) throw error;
       return data || [];
     },
 
-    async addScorer(playerPhone) {
+    async addScorer(sessionId, playerPhone) {
+      if (!sessionId) throw new Error('No active Open Gym session.');
       const normPhone = normalizePhone(playerPhone);
       if (normPhone.length < 10) {
         throw new Error('Select a valid player to add as a scorer.');
       }
-      const { data: sessData } = await supabase.auth.getSession();
+      const [{ data: sessData }, { data: pl }, { data: ogSess }] = await Promise.all([
+        supabase.auth.getSession(),
+        supabase.from('players').select('name').eq('phone', normPhone).maybeSingle(),
+        supabase.from('opengym_sessions').select('title, session_date').eq('id', sessionId).maybeSingle(),
+      ]);
       const addedBy = sessData?.session?.user?.id || null;
       const { error } = await supabase
-        .from('opengym_scorers')
+        .from('opengym_session_scorers')
         .upsert(
-          { player_phone: normPhone, added_by: addedBy },
-          { onConflict: 'player_phone', ignoreDuplicates: true }
+          { session_id: sessionId, player_phone: normPhone, added_by: addedBy },
+          { onConflict: 'session_id,player_phone', ignoreDuplicates: true }
         );
       if (error) throw error;
+
+      const playerName = pl?.name || normPhone;
+      const sessLabel = ogSess ? `${ogSess.title} (${ogSess.session_date})` : sessionId;
+      await logAudit({
+        category: 'scorer',
+        action: 'scorer.add',
+        targetType: 'player',
+        targetId: normPhone,
+        targetLabel: playerName,
+        summary: `Added ${playerName} as scorer for "${sessLabel}"`,
+        metadata: { session_id: sessionId, player_phone: normPhone },
+      });
     },
 
-    async removeScorer(playerPhone) {
+    async removeScorer(sessionId, playerPhone) {
+      if (!sessionId) throw new Error('No active Open Gym session.');
       const normPhone = normalizePhone(playerPhone);
+      const [{ data: pl }, { data: ogSess }] = await Promise.all([
+        supabase.from('players').select('name').eq('phone', normPhone).maybeSingle(),
+        supabase.from('opengym_sessions').select('title, session_date').eq('id', sessionId).maybeSingle(),
+      ]);
       const { error } = await supabase
-        .from('opengym_scorers')
+        .from('opengym_session_scorers')
         .delete()
+        .eq('session_id', sessionId)
         .eq('player_phone', normPhone);
       if (error) throw error;
+
+      const playerName = pl?.name || normPhone;
+      const sessLabel = ogSess ? `${ogSess.title} (${ogSess.session_date})` : sessionId;
+      await logAudit({
+        category: 'scorer',
+        action: 'scorer.remove',
+        targetType: 'player',
+        targetId: normPhone,
+        targetLabel: playerName,
+        summary: `Removed ${playerName} as scorer for "${sessLabel}"`,
+        metadata: { session_id: sessionId, player_phone: normPhone },
+      });
     },
   };
 }

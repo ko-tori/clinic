@@ -12,8 +12,12 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
+  Scale,
+  Trophy,
+  Radio,
+  ClipboardList,
 } from 'lucide-react';
-import { formatDateTime, formatPhone } from '../../lib/clinicAlgorithms';
+import { formatDateTime, formatPhone } from '../lib/clinicAlgorithms';
 
 const CATEGORY_CONFIG = {
   session: {
@@ -31,13 +35,33 @@ const CATEGORY_CONFIG = {
     icon: Shuffle,
     cls: 'bg-amber-500/15 border-amber-500/35 text-amber-300',
   },
+  team: {
+    label: 'Teams',
+    icon: Scale,
+    cls: 'bg-indigo-500/15 border-indigo-500/35 text-indigo-300',
+  },
+  match: {
+    label: 'Matches',
+    icon: Trophy,
+    cls: 'bg-yellow-500/15 border-yellow-500/35 text-yellow-300',
+  },
+  live_game: {
+    label: 'Live Game',
+    icon: Radio,
+    cls: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200',
+  },
+  scorer: {
+    label: 'Scorers',
+    icon: ClipboardList,
+    cls: 'bg-teal-500/15 border-teal-500/35 text-teal-300',
+  },
   player: {
     label: 'Players',
     icon: Users,
     cls: 'bg-sky-500/15 border-sky-500/35 text-sky-300',
   },
   promotion: {
-    label: 'Promotions',
+    label: 'Feedback',
     icon: ArrowUpCircle,
     cls: 'bg-violet-500/15 border-violet-500/35 text-violet-300',
   },
@@ -48,7 +72,20 @@ const CATEGORY_CONFIG = {
   },
 };
 
-const ALL_CATEGORIES = Object.keys(CATEGORY_CONFIG);
+const SCOPE_CATEGORIES = {
+  clinic: ['session', 'signup', 'lottery', 'player', 'promotion', 'admin'],
+  opengym: [
+    'session',
+    'signup',
+    'lottery',
+    'team',
+    'match',
+    'live_game',
+    'scorer',
+    'player',
+    'admin',
+  ],
+};
 
 const DAY_OPTIONS = [
   { value: 1, label: '1d' },
@@ -58,15 +95,21 @@ const DAY_OPTIONS = [
   { value: 0, label: 'All' },
 ];
 
-export default function ClinicAdminAuditLogTab({ store, onToast }) {
+export default function AdminAuditLogTab({ store, pageScope = 'clinic', onToast }) {
+  const allowedCategories = SCOPE_CATEGORIES[pageScope] || SCOPE_CATEGORIES.clinic;
+
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [days, setDays] = useState(30);
   const [enabledCategories, setEnabledCategories] = useState(
-    () => new Set(ALL_CATEGORIES)
+    () => new Set(allowedCategories)
   );
   const [expandedIds, setExpandedIds] = useState(() => new Set());
+
+  useEffect(() => {
+    setEnabledCategories(new Set(SCOPE_CATEGORIES[pageScope] || SCOPE_CATEGORIES.clinic));
+  }, [pageScope]);
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
@@ -103,19 +146,19 @@ export default function ClinicAdminAuditLogTab({ store, onToast }) {
   };
 
   const resetFilters = () => {
-    setEnabledCategories(new Set(ALL_CATEGORIES));
+    setEnabledCategories(new Set(allowedCategories));
     setDays(30);
     setQuery('');
   };
 
   const categoryCounts = useMemo(() => {
     const counts = {};
-    for (const c of ALL_CATEGORIES) counts[c] = 0;
+    for (const c of allowedCategories) counts[c] = 0;
     for (const row of logs) {
       if (counts[row.category] !== undefined) counts[row.category] += 1;
     }
     return counts;
-  }, [logs]);
+  }, [logs, allowedCategories]);
 
   const filteredLogs = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -134,6 +177,8 @@ export default function ClinicAdminAuditLogTab({ store, onToast }) {
     });
   }, [logs, enabledCategories, query]);
 
+  const scopeLabel = pageScope === 'opengym' ? 'Open Gym' : 'Clinic';
+
   return (
     <div className="space-y-4">
       {/* Header + Filters */}
@@ -142,10 +187,11 @@ export default function ClinicAdminAuditLogTab({ store, onToast }) {
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <FileText className="w-5 h-5 text-cyan-400" />
-              Clinic Admin Audit Log ({filteredLogs.length})
+              {scopeLabel} Admin Audit Log ({filteredLogs.length})
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Immutable record of all actions performed by Clinic Admins and Hosts
+              Immutable record of all actions performed by {scopeLabel} Admins
+              {pageScope === 'clinic' ? ' and Hosts' : ''}
               {days > 0 ? ` in the last ${days} ${days === 1 ? 'day' : 'days'}` : ''}.
             </p>
           </div>
@@ -205,8 +251,9 @@ export default function ClinicAdminAuditLogTab({ store, onToast }) {
 
         {/* Category Filter Pills */}
         <div className="flex flex-wrap items-center gap-2">
-          {ALL_CATEGORIES.map((cat) => {
+          {allowedCategories.map((cat) => {
             const cfg = CATEGORY_CONFIG[cat];
+            if (!cfg) return null;
             const active = enabledCategories.has(cat);
             const Icon = cfg.icon;
             return (

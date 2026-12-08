@@ -11,15 +11,20 @@ import {
   GripVertical,
   Radio,
   X,
+  ClipboardList,
+  UserPlus,
+  Phone,
 } from 'lucide-react';
 import {
   DEFAULT_NUM_TEAMS,
   DEFAULT_RATING,
   autoBalanceTeams,
   calculateMatchRatingUpdate,
+  formatPhone,
   generateRoundRobinMatchups,
   getLiveGameWinner,
 } from '../../lib/opengymAlgorithms';
+import PlayerSelector from '../PlayerSelector';
 
 const TEAM_COLORS = [
   'border-cyan-500/40 bg-cyan-500/10 text-cyan-300',
@@ -55,9 +60,13 @@ function PositionBadge({ position }) {
 }
 
 export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
-  const { activeSession, signups, matches } = data;
+  const { activeSession, signups, matches, players = [], scorers = [] } = data;
   const [numTeams, setNumTeams] = useState(DEFAULT_NUM_TEAMS);
   const [busy, setBusy] = useState(false);
+
+  // Per-session scorer management state
+  const [selectedNewScorer, setSelectedNewScorer] = useState(null);
+  const [scorerBusy, setScorerBusy] = useState(false);
 
   // Matchup score recorder state
   const [teamA, setTeamA] = useState(1);
@@ -337,6 +346,37 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
       onToast(err.message || 'Failed to clear live game.', 'error');
     } finally {
       setSettingLive(false);
+    }
+  };
+
+  const handleAddScorer = async () => {
+    if (!activeSession?.id || !selectedNewScorer?.phone) return;
+    setScorerBusy(true);
+    try {
+      await store.addScorer(activeSession.id, selectedNewScorer.phone);
+      onToast(
+        `Added ${selectedNewScorer.name || formatPhone(selectedNewScorer.phone)} as a scorer for this Open Gym.`
+      );
+      setSelectedNewScorer(null);
+      await onRefresh();
+    } catch (err) {
+      onToast(err.message || 'Failed to add scorer.', 'error');
+    } finally {
+      setScorerBusy(false);
+    }
+  };
+
+  const handleRemoveScorer = async (phone, displayName) => {
+    if (!activeSession?.id) return;
+    setScorerBusy(true);
+    try {
+      await store.removeScorer(activeSession.id, phone);
+      onToast(`Removed ${displayName || formatPhone(phone)} from scorers for this Open Gym.`);
+      await onRefresh();
+    } catch (err) {
+      onToast(err.message || 'Failed to remove scorer.', 'error');
+    } finally {
+      setScorerBusy(false);
     }
   };
 
@@ -924,8 +964,80 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
           </button>
         </form>
 
-        {/* Session Standings + Match History */}
+        {/* Session Standings + Match History + Session Scorers */}
         <div className="lg:col-span-2 space-y-4">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <ClipboardList className="w-4 h-4 text-emerald-400" />
+                Session Scorers ({scorers.length})
+              </h3>
+              <span className="text-[11px] text-slate-500">This Open Gym only</span>
+            </div>
+            <p className="text-xs text-slate-400">
+              Scorers can open the live scoreboard on the sign-up page for{' '}
+              <strong className="text-slate-200">{activeSession?.title || 'this session'}</strong>.
+              They cannot view ratings, change teams, or set the active matchup.
+            </p>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <PlayerSelector
+                  players={players}
+                  value={selectedNewScorer}
+                  onChange={setSelectedNewScorer}
+                  excludePhones={scorers.map((s) => s.player_phone)}
+                  showSkillLevel={false}
+                  placeholder="Search player to add as scorer..."
+                  emptyMessage="No matching player found."
+                />
+              </div>
+              <button
+                type="button"
+                disabled={scorerBusy || !selectedNewScorer}
+                onClick={handleAddScorer}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Add
+              </button>
+            </div>
+            {scorers.length === 0 ? (
+              <p className="text-xs text-slate-500 py-2 text-center">
+                No scorers added for this session. Admins always have scoring access.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-800/80 border-t border-slate-800/80">
+                {scorers.map((sc) => {
+                  const player = players.find((p) => p.phone === sc.player_phone);
+                  const displayName = player?.name || formatPhone(sc.player_phone);
+                  return (
+                    <div
+                      key={sc.player_phone}
+                      className="py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-white truncate">{displayName}</span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                          <Phone className="w-3 h-3" />
+                          {formatPhone(sc.player_phone)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={scorerBusy}
+                        onClick={() => handleRemoveScorer(sc.player_phone, displayName)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-40 transition shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Remove
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
             <h3 className="text-sm font-semibold text-white">Session Standings</h3>
             <div className="overflow-x-auto">

@@ -1316,7 +1316,7 @@ function createSupabaseStore() {
           player_phone: r.player_phone,
           player_name: playerName,
           details:
-            'Requested promotion to Intermediate' +
+            'Submitted Intermediate feedback' +
             (r.player_note ? ` — "${r.player_note}"` : ''),
           created_at: r.created_at,
         });
@@ -1329,10 +1329,10 @@ function createSupabaseStore() {
             player_name: playerName,
             details:
               r.status === 'approved'
-                ? `Promoted to Intermediate${r.reviewed_by_name ? ` by ${r.reviewed_by_name}` : ''}${
-                    r.admin_response ? ` — "${r.admin_response}"` : ''
-                  }`
-                : `Promotion request responded${r.reviewed_by_name ? ` by ${r.reviewed_by_name}` : ''}${
+                ? `Feedback approved — promoted to Intermediate${
+                    r.reviewed_by_name ? ` by ${r.reviewed_by_name}` : ''
+                  }${r.admin_response ? ` — "${r.admin_response}"` : ''}`
+                : `Feedback responded${r.reviewed_by_name ? ` by ${r.reviewed_by_name}` : ''}${
                     r.admin_response ? `: "${r.admin_response}"` : ''
                   }`,
             created_at: r.reviewed_at,

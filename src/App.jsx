@@ -33,8 +33,8 @@ const ClinicAdminPlayersTab = lazy(() =>
 const ClinicAdminPromotionsTab = lazy(() =>
   import('./components/clinic/ClinicAdminPromotionsTab')
 );
-const ClinicAdminAuditLogTab = lazy(() =>
-  import('./components/clinic/ClinicAdminAuditLogTab')
+const AdminAuditLogTab = lazy(() =>
+  import('./components/AdminAuditLogTab')
 );
 const IntermediateRequirements = lazy(() =>
   import('./components/clinic/IntermediateRequirements')
@@ -797,8 +797,9 @@ function UnifiedApp({ route, basePath, navigate }) {
                     onToast={showToast}
                   />
                 ) : clinicAdminTab === 'audit' ? (
-                  <ClinicAdminAuditLogTab
+                  <AdminAuditLogTab
                     store={clinicStore}
+                    pageScope="clinic"
                     onToast={showToast}
                   />
                 ) : (
@@ -880,6 +881,19 @@ function UnifiedApp({ route, basePath, navigate }) {
 
                   <button
                     type="button"
+                    onClick={() => setOpenGymAdminTab('audit')}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                      openGymAdminTab === 'audit'
+                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <FileText className="w-4 h-4" />
+                    Audit Log
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setOpenGymAdminTab('admins')}
                     className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                       openGymAdminTab === 'admins'
@@ -888,7 +902,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                     }`}
                   >
                     <ShieldCheck className="w-4 h-4" />
-                    Admins &amp; Scorers
+                    Admins
                   </button>
                 </div>
 
@@ -929,6 +943,12 @@ function UnifiedApp({ route, basePath, navigate }) {
                 />
               ) : openGymAdminTab === 'activity' ? (
                 <AdminActivityLogTab
+                  store={openGymStore}
+                  pageScope="opengym"
+                  onToast={showToast}
+                />
+              ) : openGymAdminTab === 'audit' ? (
+                <AdminAuditLogTab
                   store={openGymStore}
                   pageScope="opengym"
                   onToast={showToast}
