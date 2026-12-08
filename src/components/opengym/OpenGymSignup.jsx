@@ -348,15 +348,6 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     await executeWithdraw(withdrawGroup);
   };
 
-  if (loading && !state) {
-    return (
-      <div className="flex items-center justify-center py-24 text-slate-400">
-        <RefreshCw className="w-5 h-5 animate-spin mr-2" />
-        Loading open gym status...
-      </div>
-    );
-  }
-
   const session = state?.session;
   const selectedPlayers = state?.selected_players || [];
   const waitlistedPlayers = state?.waitlisted_players || [];
@@ -399,6 +390,15 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
 
     return { teams: orderedTeams, unassigned };
   }, [hasAssignedTeams, selectedPlayers, liveGame]);
+
+  if (loading && !state) {
+    return (
+      <div className="flex items-center justify-center py-24 text-slate-400">
+        <RefreshCw className="w-5 h-5 animate-spin mr-2" />
+        Loading open gym status...
+      </div>
+    );
+  }
 
   const liveWinnerTeam = getLiveGameWinner(liveGame);
   const isScheduledFuture =
