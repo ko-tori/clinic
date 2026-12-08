@@ -866,7 +866,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                     }`}
                   >
                     <ShieldCheck className="w-4 h-4" />
-                    Admins
+                    Admins &amp; Scorers
                   </button>
                 </div>
 

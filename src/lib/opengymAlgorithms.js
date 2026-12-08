@@ -539,3 +539,17 @@ export function generateRoundRobinMatchups(numTeams = 4) {
   }
   return matchups;
 }
+
+/**
+ * Returns the winning team number if either team has reached `winning_score`
+ * and leads by at least 2 points; otherwise returns null.
+ */
+export function getLiveGameWinner(liveGame) {
+  if (!liveGame) return null;
+  const target = Math.max(1, Number(liveGame.winning_score) || DEFAULT_TARGET_SCORE);
+  const sA = Number(liveGame.score_a) || 0;
+  const sB = Number(liveGame.score_b) || 0;
+  if (sA >= target && sA - sB >= 2) return Number(liveGame.team_a);
+  if (sB >= target && sB - sA >= 2) return Number(liveGame.team_b);
+  return null;
+}

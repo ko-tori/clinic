@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Users,
   CheckCircle2,
@@ -14,18 +14,48 @@ import {
   UserPlus,
   UserMinus,
   LogIn,
+  Maximize2,
+  Trophy,
 } from 'lucide-react';
 import {
   areTeamsVisible,
   formatDateTime,
   formatPhone,
   formatSessionDate,
+  getLiveGameWinner,
   getSessionStartTime,
   normalizePhone,
 } from '../../lib/opengymAlgorithms';
 import PlayerSelector from '../PlayerSelector';
 import PlayerChip from '../PlayerChip';
 import LateWithdrawalModal from '../LateWithdrawalModal';
+import OpenGymLiveScoreboard from './OpenGymLiveScoreboard';
+
+const TEAM_BADGE_STYLES = [
+  'border-cyan-500/40 bg-cyan-500/15 text-cyan-200',
+  'border-emerald-500/40 bg-emerald-500/15 text-emerald-200',
+  'border-amber-500/40 bg-amber-500/15 text-amber-200',
+  'border-violet-500/40 bg-violet-500/15 text-violet-200',
+  'border-rose-500/40 bg-rose-500/15 text-rose-200',
+  'border-blue-500/40 bg-blue-500/15 text-blue-200',
+];
+
+const TEAM_SCORE_TEXT = [
+  'text-cyan-300',
+  'text-emerald-300',
+  'text-amber-300',
+  'text-violet-300',
+  'text-rose-300',
+  'text-blue-300',
+];
+
+function getTeamBadgeStyle(teamNumber) {
+  return TEAM_BADGE_STYLES[Math.max(0, (Number(teamNumber) || 1) - 1) % TEAM_BADGE_STYLES.length];
+}
+
+function getTeamScoreText(teamNumber) {
+  return TEAM_SCORE_TEXT[Math.max(0, (Number(teamNumber) || 1) - 1) % TEAM_SCORE_TEXT.length];
+}
 
 export default function PublicSignup({ store, clinicStore, playerSession, onNavigate }) {
   const [state, setState] = useState(null);
@@ -49,6 +79,8 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const [withdrawResult, setWithdrawResult] = useState(null);
   const [lateWithdrawConfirm, setLateWithdrawConfirm] = useState(null); // { withdrawGroup: boolean } | null
   const [now, setNow] = useState(() => new Date());
+  const [liveGame, setLiveGame] = useState(null);
+  const [scoreboardOpen, setScoreboardOpen] = useState(false);
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -56,6 +88,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     try {
       const data = await store.getPublicState();
       setState(data);
+      setLiveGame(data?.live_game || null);
     } catch (err) {
       setError(err.message || 'Failed to load open gym status.');
     } finally {
@@ -65,7 +98,30 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
 
   useEffect(() => {
     loadState();
-  }, [loadState]);
+  }, [loadState, playerSession]);
+
+  // Subscribe to realtime live game score updates for the active session
+  const activeSessionId = state?.session?.id;
+  useEffect(() => {
+    if (!activeSessionId || !store.subscribeToLiveGame) return undefined;
+    return store.subscribeToLiveGame(activeSessionId, (nextLiveGame) => {
+      setLiveGame(nextLiveGame);
+      if (!nextLiveGame) {
+        setScoreboardOpen(false);
+      }
+    });
+  }, [activeSessionId, store]);
+
+  const handleUpdateLiveScore = useCallback(
+    async (scoreA, scoreB) => {
+      if (!activeSessionId) return;
+      const updated = await store.updateLiveScore(activeSessionId, scoreA, scoreB);
+      if (updated) {
+        setLiveGame(updated);
+      }
+    },
+    [activeSessionId, store]
+  );
 
   // Automatically draw & reveal lottery results if the page is left open across signup_closes_at
   const activeSessionClosesAt = state?.session?.signup_closes_at;
@@ -305,10 +361,46 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const selectedPlayers = state?.selected_players || [];
   const waitlistedPlayers = state?.waitlisted_players || [];
   const signupCount = state?.signup_count || 0;
+  const canScore = Boolean(state?.can_score);
   const mySignup = playerSession ? state?.my_signup || null : null;
   const myGroupMembers = mySignup?.group_members || [];
   const sessionStartTime = getSessionStartTime(session);
   const teamsVisible = areTeamsVisible(session, now);
+  const hasAssignedTeams =
+    teamsVisible && selectedPlayers.some((p) => p.team_number != null);
+
+  const groupedRoster = useMemo(() => {
+    if (!hasAssignedTeams) return null;
+    const byTeam = new Map();
+    const unassigned = [];
+    for (const p of selectedPlayers) {
+      if (p.team_number != null) {
+        const t = Number(p.team_number);
+        if (!byTeam.has(t)) byTeam.set(t, []);
+        byTeam.get(t).push(p);
+      } else {
+        unassigned.push(p);
+      }
+    }
+
+    const activeTeams = liveGame
+      ? [Number(liveGame.team_a), Number(liveGame.team_b)].filter((t) => byTeam.has(t))
+      : [];
+    const activeSet = new Set(activeTeams);
+    const otherTeams = Array.from(byTeam.keys())
+      .filter((t) => !activeSet.has(t))
+      .sort((a, b) => a - b);
+
+    const orderedTeams = [...activeTeams, ...otherTeams].map((teamNumber) => ({
+      teamNumber,
+      players: byTeam.get(teamNumber),
+      isPlaying: activeSet.has(teamNumber),
+    }));
+
+    return { teams: orderedTeams, unassigned };
+  }, [hasAssignedTeams, selectedPlayers, liveGame]);
+
+  const liveWinnerTeam = getLiveGameWinner(liveGame);
   const isScheduledFuture =
     Boolean(session) &&
     !session.is_open &&
@@ -879,6 +971,86 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
         </div>
       )}
 
+      {/* Live Game Display (shown above Selected Roster when an admin sets a live matchup) */}
+      {liveGame && (
+        <div className="rounded-2xl border border-emerald-500/35 bg-slate-900/90 p-5 sm:p-6 space-y-4 shadow-xl shadow-emerald-950/20">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                Live Game
+              </span>
+              <span className="text-xs text-slate-400">
+                First to {liveGame.winning_score} · Win by 2
+              </span>
+              {liveWinnerTeam && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/50 px-2.5 py-0.5 text-xs font-bold text-amber-200">
+                  <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                  Team {liveWinnerTeam} Wins!
+                </span>
+              )}
+            </div>
+
+            {canScore && (
+              <button
+                type="button"
+                onClick={() => setScoreboardOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition shadow-lg shadow-cyan-500/20"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                Open Scoreboard
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-5 rounded-xl border border-slate-800 bg-slate-950/75 p-4 sm:p-5">
+            <div className="flex flex-col items-center text-center gap-1.5">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs sm:text-sm font-bold ${getTeamBadgeStyle(
+                  liveGame.team_a
+                )}`}
+              >
+                {liveWinnerTeam === Number(liveGame.team_a) && (
+                  <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                )}
+                Team {liveGame.team_a}
+              </span>
+              <span
+                className={`text-4xl sm:text-6xl font-black tabular-nums leading-none ${getTeamScoreText(
+                  liveGame.team_a
+                )}`}
+              >
+                {liveGame.score_a}
+              </span>
+            </div>
+
+            <span className="text-xs sm:text-sm font-bold uppercase tracking-widest text-slate-500">
+              vs
+            </span>
+
+            <div className="flex flex-col items-center text-center gap-1.5">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs sm:text-sm font-bold ${getTeamBadgeStyle(
+                  liveGame.team_b
+                )}`}
+              >
+                {liveWinnerTeam === Number(liveGame.team_b) && (
+                  <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                )}
+                Team {liveGame.team_b}
+              </span>
+              <span
+                className={`text-4xl sm:text-6xl font-black tabular-nums leading-none ${getTeamScoreText(
+                  liveGame.team_b
+                )}`}
+              >
+                {liveGame.score_b}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Selected Roster (publicly visible after lottery is drawn; names only) */}
       {selectedPlayers.length > 0 && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">
@@ -890,30 +1062,87 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
             <span className="text-xs text-slate-400">
               {!teamsVisible
                 ? `Teams revealed ${sessionStartTime ? formatDateTime(sessionStartTime) : 'at start time'}`
-                : selectedPlayers.some((p) => p.team_number)
+                : hasAssignedTeams
                   ? 'Teams assigned'
                   : 'Teams pending'}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {selectedPlayers.map((p, idx) => (
-              <div
-                key={idx}
-                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
-              >
-                <span className="text-slate-100 font-medium">
-                  <span className="text-slate-500 mr-2 text-xs">{idx + 1}.</span>
-                  {p.name}
-                </span>
-                {teamsVisible && p.team_number && (
-                  <span className="rounded-md bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-xs font-semibold text-cyan-300">
-                    Team {p.team_number}
-                  </span>
-                )}
+          {groupedRoster ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {groupedRoster.teams.map(({ teamNumber, players, isPlaying }) => (
+                  <div
+                    key={teamNumber}
+                    className={`rounded-xl border p-3.5 space-y-2.5 transition ${
+                      isPlaying
+                        ? 'border-emerald-500/45 bg-emerald-950/20 shadow-md shadow-emerald-950/20'
+                        : 'border-slate-800 bg-slate-950/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getTeamBadgeStyle(
+                          teamNumber
+                        )}`}
+                      >
+                        Team {teamNumber} ({players.length})
+                      </span>
+                      {isPlaying && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          Playing Now
+                        </span>
+                      )}
+                    </div>
+                    <ul className="divide-y divide-slate-800/70">
+                      {players.map((p, idx) => (
+                        <li
+                          key={`${p.name}-${idx}`}
+                          className="py-1.5 text-sm text-slate-100 font-medium flex items-center gap-2"
+                        >
+                          <span className="text-slate-500 text-xs w-4 text-right shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <span className="truncate">{p.name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+
+              {groupedRoster.unassigned.length > 0 && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3.5 space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Unassigned ({groupedRoster.unassigned.length})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {groupedRoster.unassigned.map((p, idx) => (
+                      <div key={`${p.name}-${idx}`} className="text-sm text-slate-300">
+                        <span className="text-slate-500 mr-1.5 text-xs">{idx + 1}.</span>
+                        {p.name}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {selectedPlayers.map((p, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
+                >
+                  <span className="text-slate-100 font-medium">
+                    <span className="text-slate-500 mr-2 text-xs">{idx + 1}.</span>
+                    {p.name}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -939,6 +1168,14 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
             ))}
           </div>
         </div>
+      )}
+
+      {scoreboardOpen && liveGame && canScore && (
+        <OpenGymLiveScoreboard
+          liveGame={liveGame}
+          onUpdateScore={handleUpdateLiveScore}
+          onClose={() => setScoreboardOpen(false)}
+        />
       )}
 
       <LateWithdrawalModal

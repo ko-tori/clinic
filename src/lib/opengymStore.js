@@ -226,9 +226,10 @@ export function createStore() {
       let droppedSignups = [];
       let duplicateLogs = [];
       let matches = [];
+      let liveGame = null;
 
       if (activeSession) {
-        const [sigRes, grpRes, dupRes, matchRes] = await Promise.all([
+        const [sigRes, grpRes, dupRes, matchRes, liveRes] = await Promise.all([
           supabase
             .from('opengym_signups')
             .select('*')
@@ -248,12 +249,18 @@ export function createStore() {
             .select('*')
             .eq('session_id', activeSession.id)
             .order('played_at', { ascending: false }),
+          supabase
+            .from('opengym_live_games')
+            .select('*')
+            .eq('session_id', activeSession.id)
+            .maybeSingle(),
         ]);
 
         if (sigRes.error) throw sigRes.error;
         if (grpRes.error) throw grpRes.error;
         if (dupRes.error) throw dupRes.error;
         if (matchRes.error) throw matchRes.error;
+        if (liveRes.error) throw liveRes.error;
 
         const guaranteedByGroup = Object.fromEntries(
           (grpRes.data || []).map((g) => [g.id, Boolean(g.is_guaranteed)])
@@ -273,6 +280,7 @@ export function createStore() {
           );
         duplicateLogs = dupRes.data || [];
         matches = matchRes.data || [];
+        liveGame = liveRes.data || null;
       }
 
       return {
@@ -283,6 +291,7 @@ export function createStore() {
         droppedSignups,
         duplicateLogs,
         matches,
+        liveGame,
       };
     },
 
@@ -1059,6 +1068,116 @@ export function createStore() {
         .limit(500);
       if (error) throw error;
       return data || [];
+    },
+
+    async setLiveGame(sessionId, { teamA, teamB, winningScore = 21 }) {
+      const tA = Number(teamA);
+      const tB = Number(teamB);
+      const target = Math.max(1, Math.min(99, Math.round(Number(winningScore) || 21)));
+      if (!sessionId || !tA || !tB || tA === tB) {
+        throw new Error('Select two different teams to start a live game.');
+      }
+      const { data, error } = await supabase
+        .from('opengym_live_games')
+        .upsert(
+          {
+            session_id: sessionId,
+            team_a: tA,
+            team_b: tB,
+            score_a: 0,
+            score_b: 0,
+            winning_score: target,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'session_id' }
+        )
+        .select()
+        .single();
+      if (error) throw error;
+      return data;
+    },
+
+    async clearLiveGame(sessionId) {
+      if (!sessionId) return;
+      const { error } = await supabase
+        .from('opengym_live_games')
+        .delete()
+        .eq('session_id', sessionId);
+      if (error) throw error;
+    },
+
+    async updateLiveScore(sessionId, scoreA, scoreB) {
+      const { data, error } = await supabase.rpc('update_opengym_live_score', {
+        p_session_id: sessionId,
+        p_score_a: Math.max(0, Math.round(Number(scoreA) || 0)),
+        p_score_b: Math.max(0, Math.round(Number(scoreB) || 0)),
+      });
+      if (error) throw error;
+      if (data && data.ok === false) {
+        throw new Error(data.error || 'Could not update live score.');
+      }
+      return data?.live_game || null;
+    },
+
+    subscribeToLiveGame(sessionId, onUpdate) {
+      if (!supabase || !sessionId) return () => {};
+      const channel = supabase
+        .channel(`opengym-live-game-${sessionId}-${Math.random().toString(36).slice(2, 8)}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'opengym_live_games',
+            filter: `session_id=eq.${sessionId}`,
+          },
+          (payload) => {
+            if (payload.eventType === 'DELETE') {
+              onUpdate(null);
+            } else if (payload.new) {
+              onUpdate(payload.new);
+            }
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(channel);
+      };
+    },
+
+    async listScorers() {
+      const { data, error } = await supabase
+        .from('opengym_scorers')
+        .select('player_phone, created_at')
+        .order('created_at', { ascending: true });
+      if (error) throw error;
+      return data || [];
+    },
+
+    async addScorer(playerPhone) {
+      const normPhone = normalizePhone(playerPhone);
+      if (normPhone.length < 10) {
+        throw new Error('Select a valid player to add as a scorer.');
+      }
+      const { data: sessData } = await supabase.auth.getSession();
+      const addedBy = sessData?.session?.user?.id || null;
+      const { error } = await supabase
+        .from('opengym_scorers')
+        .upsert(
+          { player_phone: normPhone, added_by: addedBy },
+          { onConflict: 'player_phone', ignoreDuplicates: true }
+        );
+      if (error) throw error;
+    },
+
+    async removeScorer(playerPhone) {
+      const normPhone = normalizePhone(playerPhone);
+      const { error } = await supabase
+        .from('opengym_scorers')
+        .delete()
+        .eq('player_phone', normPhone);
+      if (error) throw error;
     },
   };
 }
