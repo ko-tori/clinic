@@ -240,9 +240,16 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
   }
 
   const session = state?.session;
+  const resultsVisible = Boolean(
+    session?.lottery_drawn_at && session?.lottery_results_visible
+  );
   const confirmedPlayers = state?.confirmed_players || [];
-  const selectedIntermediate = state?.selected_intermediate_players || [];
-  const waitlistedIntermediate = state?.waitlisted_intermediate_players || [];
+  const selectedIntermediate = resultsVisible
+    ? state?.selected_intermediate_players || []
+    : [];
+  const waitlistedIntermediate = resultsVisible
+    ? state?.waitlisted_intermediate_players || []
+    : [];
   const spectatorPlayers = state?.spectator_players || [];
   const pendingIntermediateCount = state?.pending_intermediate_count || 0;
   const isSessionHost = Boolean(state?.is_host);
@@ -317,7 +324,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                     <Users className="w-4 h-4 text-slate-500" />
                     {isBeginnerSession
                       ? `${confirmedPlayers.length} confirmed · ${
-                          session.lottery_drawn_at
+                          resultsVisible
                             ? `${selectedIntermediate.length}/${session.intermediate_slot_cap} intermediate selected`
                             : `${pendingIntermediateCount} intermediate in lottery (${session.intermediate_slot_cap} max)`
                         }`
@@ -365,7 +372,7 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
                   <Clock className="w-3.5 h-3.5" />
                   Opens Soon
                 </span>
-              ) : session.lottery_drawn_at ? (
+              ) : resultsVisible ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 px-3 py-1 text-xs font-semibold text-cyan-300">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Lottery Drawn
@@ -795,9 +802,9 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
             Sign-Ups Are Currently Closed
           </h2>
           <p className="text-sm text-slate-400 max-w-md mx-auto">
-            {session?.lottery_drawn_at
+            {resultsVisible
               ? 'The Intermediate lottery has been drawn for this clinic. Check the roster below!'
-              : 'Sign-ups are closed for this session. Check back when the next week opens.'}
+              : 'Sign-ups are closed for this session. Check back once lottery results are posted or when the next week opens.'}
           </p>
         </div>
       )}

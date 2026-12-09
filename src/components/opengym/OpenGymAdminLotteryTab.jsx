@@ -17,6 +17,8 @@ import {
   Star,
   Copy,
   UserMinus,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   DEFAULT_PITY_TICKETS_GAIN,
@@ -359,6 +361,19 @@ export default function AdminLotteryTab({
                   Form Closed
                 </span>
               )}
+              {activeSession?.lottery_drawn_at && (
+                activeSession.lottery_results_visible ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-xs font-semibold text-cyan-300">
+                    <Eye className="w-3 h-3" />
+                    Results Public
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                    <EyeOff className="w-3 h-3" />
+                    Results Hidden
+                  </span>
+                )
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -571,7 +586,7 @@ export default function AdminLotteryTab({
                     onClick={() =>
                       runAction(
                         () => store.runLottery(activeSession.id, Number(pityGain)),
-                        `Lottery drawn! Selected up to ${activeSession.capacity} players (winners -1 extra ticket, waitlisted +${Number(pityGain)} extra tickets).`
+                        `Lottery drawn! Selected up to ${activeSession.capacity} players (winners -1 extra ticket, waitlisted +${Number(pityGain)} extra tickets). Results are hidden on the sign-up page until you click "Show Lottery Results".`
                       )
                     }
                     className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
@@ -581,26 +596,60 @@ export default function AdminLotteryTab({
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        'Reset lottery results for this session back to pending? (Players can be re-drawn.)'
-                      )
-                    ) {
-                      runAction(
-                        () => store.resetLottery(activeSession.id),
-                        'Lottery reset to pending.'
-                      );
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 transition"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  Reset Lottery
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeSession.lottery_results_visible ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          () => store.setLotteryResultsVisible(activeSession.id, false),
+                          'Lottery results hidden on the sign-up page.'
+                        )
+                      }
+                      className="inline-flex items-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/15 px-4 py-2 text-sm font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+                    >
+                      <EyeOff className="w-4 h-4" />
+                      Hide Lottery Results
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          () => store.setLotteryResultsVisible(activeSession.id, true),
+                          'Lottery results are now visible on the sign-up page!'
+                        )
+                      }
+                      className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition"
+                    >
+                      <Eye className="w-4 h-4" />
+                      Show Lottery Results
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Reset lottery results for this session back to pending? (Players can be re-drawn.)'
+                        )
+                      ) {
+                        runAction(
+                          () => store.resetLottery(activeSession.id),
+                          'Lottery reset to pending.'
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 transition"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Reset Lottery
+                  </button>
+                </div>
               )}
             </div>
           )}

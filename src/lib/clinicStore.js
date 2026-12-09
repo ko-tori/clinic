@@ -951,6 +951,7 @@ function createSupabaseStore() {
         .from('clinic_sessions')
         .update({
           lottery_drawn_at: now,
+          lottery_results_visible: false,
           is_open: false,
           intermediate_slot_cap: effectiveCap,
           pity_tickets_gain: gain,
@@ -1017,7 +1018,7 @@ function createSupabaseStore() {
 
       const { error: updErr } = await supabase
         .from('clinic_sessions')
-        .update({ lottery_drawn_at: null })
+        .update({ lottery_drawn_at: null, lottery_results_visible: false })
         .eq('id', sessionId);
       if (updErr) throw updErr;
 
@@ -1030,6 +1031,32 @@ function createSupabaseStore() {
         targetLabel: sessLabel,
         summary: `Reset Intermediate lottery for "${sessLabel}" (${(signups || []).length} sign-ups restored to pending)`,
         metadata: { restored_count: (signups || []).length },
+      });
+    },
+
+    async setLotteryResultsVisible(sessionId, visible) {
+      const nextVisible = Boolean(visible);
+      const { data: sess } = await supabase
+        .from('clinic_sessions')
+        .select('title, session_date')
+        .eq('id', sessionId)
+        .maybeSingle();
+
+      const { error } = await supabase
+        .from('clinic_sessions')
+        .update({ lottery_results_visible: nextVisible })
+        .eq('id', sessionId);
+      if (error) throw error;
+
+      const sessLabel = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      await logAudit({
+        category: 'lottery',
+        action: nextVisible ? 'lottery.show_results' : 'lottery.hide_results',
+        targetType: 'session',
+        targetId: sessionId,
+        targetLabel: sessLabel,
+        summary: `${nextVisible ? 'Published' : 'Hid'} Intermediate lottery results on sign-up page for "${sessLabel}"`,
+        metadata: { lottery_results_visible: nextVisible },
       });
     },
 

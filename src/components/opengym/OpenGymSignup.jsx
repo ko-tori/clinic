@@ -353,8 +353,11 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   };
 
   const session = state?.session;
-  const selectedPlayers = state?.selected_players || [];
-  const waitlistedPlayers = state?.waitlisted_players || [];
+  const resultsVisible = Boolean(
+    session?.lottery_drawn_at && session?.lottery_results_visible
+  );
+  const selectedPlayers = resultsVisible ? state?.selected_players || [] : [];
+  const waitlistedPlayers = resultsVisible ? state?.waitlisted_players || [] : [];
   const signupCount = state?.signup_count || 0;
   const canScore = Boolean(state?.can_score);
   const mySignup = playerSession ? state?.my_signup || null : null;
@@ -471,7 +474,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
                   <Clock className="w-3.5 h-3.5" />
                   Opens Soon
                 </span>
-              ) : session.lottery_drawn_at ? (
+              ) : resultsVisible ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 px-3 py-1 text-xs font-semibold text-cyan-300">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Roster Selected
@@ -643,9 +646,9 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
               <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
               <div>
                 <h2 className="text-lg font-semibold text-white">
-                  {mySignup.status === 'selected'
+                  {resultsVisible && mySignup.status === 'selected'
                     ? "You're selected for Open Gym!"
-                    : mySignup.status === 'waitlisted'
+                    : resultsVisible && mySignup.status === 'waitlisted'
                       ? `You're on the waitlist (#${mySignup.waitlist_order || '?'})`
                       : "You're signed up for Open Gym!"}
                 </h2>
@@ -968,9 +971,9 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
             Sign-Ups Are Currently Closed
           </h2>
           <p className="text-sm text-slate-400 max-w-md mx-auto">
-            {session?.lottery_drawn_at
+            {resultsVisible
               ? 'The lottery has been drawn for this session. Check the selected roster below!'
-              : 'Sign-ups have closed for this session. Check back once the lottery is drawn or when next week opens.'}
+              : 'Sign-ups have closed for this session. Check back once the lottery results are posted or when next week opens.'}
           </p>
         </div>
       )}
