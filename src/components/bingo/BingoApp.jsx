@@ -3,9 +3,10 @@ import {
   Trophy, ShieldCheck, Info, X, CheckCircle2,
   RefreshCw, UserPlus, Download, Sparkles, Lock,
   Award, Phone, User, Plus, Search, Flame, AlertCircle,
-  Activity, RotateCcw, Clock, Users, Filter
+  Activity, RotateCcw, Clock, Users, Filter, ArrowLeft
 } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
+import { formatSessionDate } from '../../lib/clinicAlgorithms';
 
 const WINNING_LINES = [
   [0, 1, 2, 3, 4], [5, 6, 7, 8, 9], [10, 11, 12, 13, 14], [15, 16, 17, 18, 19], [20, 21, 22, 23, 24],
@@ -106,7 +107,13 @@ function generateBoard(actionsPool, skillLevel) {
   return board;
 }
 
-export default function App() {
+export default function App({
+  isClinicRunning = false,
+  clinicSession = null,
+  onNavigate,
+  routeHref,
+} = {}) {
+  const isReadOnly = !isClinicRunning;
   const [view, setView] = useState('player'); // 'player' | 'admin'
   const [adminTab, setAdminTab] = useState('roster'); // 'roster' | 'feed'
   const [adminUnlocked, setAdminUnlocked] = useState(false);
@@ -476,7 +483,7 @@ export default function App() {
 
   // Deal initial card OR claim completed Bingo/Coverall for a new card
   const handleDealOrClaimCard = async () => {
-    if (!currentPlayer) return;
+    if (isReadOnly || !currentPlayer) return;
 
     const hasCard = Array.isArray(currentPlayer.active_card) && currentPlayer.active_card.length === 25;
     const { bingoCount, isCoverall } = hasCard
@@ -532,7 +539,7 @@ export default function App() {
 
   // Toggle Square on Player's Card (triggered ONLY from inside details popup)
   const handleToggleSquare = async (index) => {
-    if (!currentPlayer || !currentPlayer.active_card) return;
+    if (isReadOnly || !currentPlayer || !currentPlayer.active_card) return;
     if (index === 12) return; // Free space cannot be toggled
 
     const targetSquare = currentPlayer.active_card[index];
@@ -907,6 +914,21 @@ export default function App() {
       <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
+            {onNavigate && (
+              <a
+                href={routeHref ? routeHref('clinic') : '../'}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onNavigate('clinic');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+                title="Back to Clinic"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Clinic</span>
+              </a>
+            )}
             <div className="w-9 h-9 rounded-xl bg-slate-700 text-slate-950 flex items-center justify-center font-black shadow-lg shadow-slate-700/20">
               &#x1F3D0;
             </div>
@@ -940,6 +962,21 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {isReadOnly && (
+        <div className="max-w-6xl mx-auto px-4 pt-4">
+          <div className="bg-amber-500/10 border border-amber-500/35 text-amber-100 px-4 py-3 rounded-xl text-xs sm:text-sm flex items-start gap-2.5">
+            <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              <strong className="text-amber-200">Read-Only Mode — Clinic is not currently running.</strong>{' '}
+              You can view your card and inspect squares, while marking squares and claiming new cards unlock during live clinic hours
+              {clinicSession
+                ? ` (${formatSessionDate(clinicSession.session_date)}${clinicSession.event_time ? ` · ${clinicSession.event_time}` : ''}).`
+                : '.'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {dbError && (
         <div className="max-w-6xl mx-auto px-4 pt-4">
@@ -1019,7 +1056,12 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-2.5">
-                  {canRequestNewCard ? (
+                  {isReadOnly ? (
+                    <div className="bg-amber-500/10 border border-amber-500/35 text-amber-200 text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 select-none">
+                      <Lock className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Read-Only (Clinic Not Running)</span>
+                    </div>
+                  ) : canRequestNewCard ? (
                     <button
                       onClick={handleDealOrClaimCard}
                       className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm px-4 py-2 rounded-xl flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
@@ -1102,16 +1144,19 @@ export default function App() {
                   </p>
                   <button
                     onClick={handleDealOrClaimCard}
-                    className="bg-mauve-300 hover:bg-mauve-200 text-slate-950 font-bold px-6 py-3 rounded-xl inline-flex items-center gap-2 shadow-lg shadow-mauve-300/20 cursor-pointer"
+                    disabled={isReadOnly}
+                    className="bg-mauve-300 hover:bg-mauve-200 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold px-6 py-3 rounded-xl inline-flex items-center gap-2 shadow-lg shadow-mauve-300/20 cursor-pointer"
                   >
                     <RefreshCw className="w-4 h-4" />
-                    Deal My 5×5 Card
+                    {isReadOnly ? 'Card Dealing Locked (Clinic Not Running)' : 'Deal My 5×5 Card'}
                   </button>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <p className="text-xs text-slate-400 text-right pr-1">
-                    Click any square to view details & mark/unmark
+                    {isReadOnly
+                      ? 'Click any square to view details (read-only)'
+                      : 'Click any square to view details & mark/unmark'}
                   </p>
                   <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5">
                     {currentPlayer.active_card.map((sq, idx) => {
@@ -1832,6 +1877,19 @@ export default function App() {
                 <button
                   onClick={() => setSelectedSquare(null)}
                   className="w-full bg-mauve-300 hover:bg-mauve-200 text-slate-950 font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            ) : isReadOnly ? (
+              <div className="space-y-3 pt-2">
+                <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 p-3 rounded-xl text-xs text-center flex items-center justify-center gap-2">
+                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Read-only mode: marking squares unlocks when clinic is running.</span>
+                </div>
+                <button
+                  onClick={() => setSelectedSquare(null)}
+                  className="w-full bg-slate-800 hover:bg-slate-700 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer"
                 >
                   Close
                 </button>

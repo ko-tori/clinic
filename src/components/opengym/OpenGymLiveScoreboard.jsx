@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeftRight, X, Trophy, ChevronDown } from 'lucide-react';
+import { ArrowLeftRight, X, Trophy, ChevronDown, CheckCircle2 } from 'lucide-react';
 import { getLiveGameWinner } from '../../lib/opengymAlgorithms';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 const SIDE_THEMES = [
   {
@@ -57,7 +58,12 @@ function isPortraitMobileViewport() {
   return window.innerHeight > window.innerWidth && window.innerWidth < 1024;
 }
 
-export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose }) {
+export default function OpenGymLiveScoreboard({
+  liveGame,
+  onUpdateScore,
+  onRecordMatch,
+  onClose,
+}) {
   const [swapped, setSwapped] = useState(false);
   const [forceLandscapeRotate, setForceLandscapeRotate] = useState(isPortraitMobileViewport);
   const [scores, setScores] = useState(() => ({
@@ -66,6 +72,7 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
   }));
   const [flashSide, setFlashSide] = useState(null); // { key: 'a' | 'b', delta: 1 | -1, ts: number }
   const [syncError, setSyncError] = useState('');
+  const [recording, setRecording] = useState(false);
 
   // Keep refs for sequential, race-free score syncing
   const scoresRef = useRef(scores);
@@ -225,6 +232,37 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
     return () => clearTimeout(timer);
   }, [flashSide]);
 
+  const handleRecordClick = useCallback(async () => {
+    if (!onRecordMatch || !liveGame || recording) return;
+    const { a, b } = scoresRef.current;
+    if (a === b) {
+      setSyncError('Cannot record a tied match.');
+      return;
+    }
+    if (
+      !(await confirmDialog({
+        title: 'Record Match?',
+        message: `Record match Team ${liveGame.team_a} (${a}) – (${b}) Team ${liveGame.team_b} and update player ratings?`,
+        confirmLabel: 'Record Match',
+        tone: 'emerald',
+        landscapeOnMobile: true,
+      }))
+    ) {
+      return;
+    }
+    setRecording(true);
+    setSyncError('');
+    try {
+      await onUpdateScore(a, b);
+      await onRecordMatch(a, b);
+      handleClose();
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to record match.');
+    } finally {
+      setRecording(false);
+    }
+  }, [onRecordMatch, liveGame, recording, onUpdateScore, handleClose]);
+
   if (!liveGame) return null;
 
   const winningScore = Number(liveGame.winning_score) || 21;
@@ -330,14 +368,33 @@ export default function OpenGymLiveScoreboard({ liveGame, onUpdateScore, onClose
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={handleClose}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-100 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-200 transition"
-        >
-          <X className="w-4 h-4" />
-          <span>Close</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {onRecordMatch && (
+            <button
+              type="button"
+              disabled={recording || scores.a === scores.b}
+              onClick={handleRecordClick}
+              title={
+                scores.a === scores.b
+                  ? 'Scores cannot be tied to record a match'
+                  : `Record Team ${liveGame.team_a} (${scores.a}) – (${scores.b}) Team ${liveGame.team_b}`
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-md shadow-emerald-500/20"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{recording ? 'Recording...' : 'Record Match'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleClose}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-100 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-200 transition"
+          >
+            <X className="w-4 h-4" />
+            <span>Close</span>
+          </button>
+        </div>
       </div>
 
       {/* Two Interactive Score Halves */}

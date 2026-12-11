@@ -41,10 +41,11 @@ function toLocalISODate(date) {
 }
 
 /**
- * Parses the end time from an event_time range string (e.g. "9am-1pm", "7:00-10:15pm", "19:00-22:15")
- * for a given YYYY-MM-DD local date. Returns null if it cannot be parsed.
+ * Parses the start and end times from an event_time range string
+ * (e.g. "9am-1pm", "7:00-10:15pm", "19:00-22:15") for a given YYYY-MM-DD local date.
+ * Returns { startTime, endTime } or null if it cannot be parsed.
  */
-function getSessionEndTime(sessionDateStr, eventTimeStr) {
+export function getSessionTimeRange(sessionDateStr, eventTimeStr) {
   const base = parseISODateLocal(String(sessionDateStr || '').slice(0, 10));
   if (!base || !eventTimeStr) return null;
 
@@ -54,29 +55,98 @@ function getSessionEndTime(sessionDateStr, eventTimeStr) {
   );
   if (!match) return null;
 
+  let startHour = Number(match[1]);
+  const startMinute = match[2] ? Number(match[2]) : 0;
+  let startMeridiem = match[3] ? match[3].toLowerCase() : null;
+
   let endHour = Number(match[4]);
   const endMinute = match[5] ? Number(match[5]) : 0;
   const endMeridiem = match[6] ? match[6].toLowerCase() : null;
-  if (Number.isNaN(endHour) || Number.isNaN(endMinute) || endMinute > 59) return null;
 
-  let dayOffset = 0;
+  if (
+    Number.isNaN(startHour) ||
+    Number.isNaN(startMinute) ||
+    startMinute > 59 ||
+    Number.isNaN(endHour) ||
+    Number.isNaN(endMinute) ||
+    endMinute > 59
+  ) {
+    return null;
+  }
+
+  // Infer start meridiem when omitted (e.g. "7:00-10:15pm" -> 7:00pm-10:15pm, "11:00-1:00pm" -> 11:00am-1:00pm)
+  if (!startMeridiem && endMeridiem) {
+    if (endMeridiem === 'pm') {
+      startMeridiem = startHour <= endHour || startHour === 12 ? 'pm' : 'am';
+    } else {
+      startMeridiem = startHour <= endHour ? 'am' : 'pm';
+    }
+  }
+
+  if (startMeridiem === 'pm' && startHour < 12) {
+    startHour += 12;
+  } else if (startMeridiem === 'am' && startHour === 12) {
+    startHour = 0;
+  }
+
+  let endDayOffset = 0;
   if (endMeridiem === 'pm' && endHour < 12) {
     endHour += 12;
   } else if (endMeridiem === 'am' && endHour === 12) {
     endHour = 0;
-    dayOffset = 1;
+    endDayOffset = 1;
   }
-  if (endHour < 0 || endHour > 23) return null;
 
-  return new Date(
+  if (startHour < 0 || startHour > 23 || endHour < 0 || endHour > 23) return null;
+
+  const startTime = new Date(
     base.getFullYear(),
     base.getMonth(),
-    base.getDate() + dayOffset,
+    base.getDate(),
+    startHour,
+    startMinute,
+    0,
+    0
+  );
+  const endTime = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + endDayOffset,
     endHour,
     endMinute,
     0,
     0
   );
+
+  if (endTime.getTime() <= startTime.getTime()) {
+    endTime.setDate(endTime.getDate() + 1);
+  }
+
+  return { startTime, endTime };
+}
+
+/**
+ * Parses the end time from an event_time range string (e.g. "9am-1pm", "7:00-10:15pm", "19:00-22:15")
+ * for a given YYYY-MM-DD local date. Returns null if it cannot be parsed.
+ */
+function getSessionEndTime(sessionDateStr, eventTimeStr) {
+  const range = getSessionTimeRange(sessionDateStr, eventTimeStr);
+  return range ? range.endTime : null;
+}
+
+/**
+ * Returns true if the given clinic session is currently running right now
+ * based on its session_date and event_time window.
+ */
+export function isClinicSessionRunning(session, now = new Date()) {
+  if (!session || !session.session_date) return false;
+  const dateOnly = String(session.session_date).slice(0, 10);
+  const range = getSessionTimeRange(dateOnly, session.event_time);
+  if (range) {
+    const t = now.getTime();
+    return t >= range.startTime.getTime() && t < range.endTime.getTime();
+  }
+  return dateOnly === toLocalISODate(now);
 }
 
 /**

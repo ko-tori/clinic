@@ -18,18 +18,17 @@ import {
   Trophy,
 } from 'lucide-react';
 import {
-  areTeamsVisible,
   formatDateTime,
   formatPhone,
   formatSessionDate,
   getLiveGameWinner,
-  getSessionStartTime,
   normalizePhone,
 } from '../../lib/opengymAlgorithms';
 import PlayerSelector from '../PlayerSelector';
 import PlayerChip from '../PlayerChip';
 import LateWithdrawalModal from '../LateWithdrawalModal';
 import OpenGymLiveScoreboard from './OpenGymLiveScoreboard';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 const TEAM_BADGE_STYLES = [
   'border-cyan-500/40 bg-cyan-500/15 text-cyan-200',
@@ -78,7 +77,6 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawResult, setWithdrawResult] = useState(null);
   const [lateWithdrawConfirm, setLateWithdrawConfirm] = useState(null); // { withdrawGroup: boolean } | null
-  const [now, setNow] = useState(() => new Date());
   const [liveGame, setLiveGame] = useState(null);
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
 
@@ -142,23 +140,6 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     }, delay + 500);
     return () => clearTimeout(timer);
   }, [activeSessionIsOpen, activeSessionDrawnAt, activeSessionClosesAt, loadState]);
-
-  // Automatically reveal teams if the page is left open across the session start time
-  const activeSessionDate = state?.session?.session_date;
-  const activeSessionTime = state?.session?.event_time;
-  useEffect(() => {
-    const current = new Date();
-    setNow(current);
-    const startTime = getSessionStartTime({
-      session_date: activeSessionDate,
-      event_time: activeSessionTime,
-    });
-    if (!startTime) return;
-    const delay = startTime.getTime() - current.getTime();
-    if (delay <= 0 || delay > 24 * 60 * 60 * 1000) return;
-    const timer = setTimeout(() => setNow(new Date()), delay + 250);
-    return () => clearTimeout(timer);
-  }, [activeSessionDate, activeSessionTime]);
 
   // Load logged-in player's profile + registered players list for groupmate selector
   useEffect(() => {
@@ -345,7 +326,12 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
     }
     if (
       withdrawGroup &&
-      !window.confirm('Withdraw your entire group from this Open Gym session?')
+      !(await confirmDialog({
+        title: 'Withdraw Entire Group?',
+        message: 'Withdraw your entire group from this Open Gym session?',
+        confirmLabel: 'Withdraw Group',
+        tone: 'danger',
+      }))
     ) {
       return;
     }
@@ -353,8 +339,10 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   };
 
   const session = state?.session;
+  const publicVisibility = session?.public_visibility || 'hidden';
   const resultsVisible = Boolean(
-    session?.lottery_drawn_at && session?.lottery_results_visible
+    session?.lottery_drawn_at &&
+      (publicVisibility === 'roster' || publicVisibility === 'teams')
   );
   const selectedPlayers = resultsVisible ? state?.selected_players || [] : [];
   const waitlistedPlayers = resultsVisible ? state?.waitlisted_players || [] : [];
@@ -362,8 +350,9 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const canScore = Boolean(state?.can_score);
   const mySignup = playerSession ? state?.my_signup || null : null;
   const myGroupMembers = mySignup?.group_members || [];
-  const sessionStartTime = getSessionStartTime(session);
-  const teamsVisible = areTeamsVisible(session, now);
+  const teamsVisible = Boolean(
+    session?.lottery_drawn_at && publicVisibility === 'teams'
+  );
   const hasAssignedTeams =
     teamsVisible && selectedPlayers.some((p) => p.team_number != null);
 
@@ -978,8 +967,8 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
         </div>
       )}
 
-      {/* Live Game Display (shown above Selected Roster when an admin sets a live matchup) */}
-      {liveGame && (
+      {/* Live Game Display (shown above Selected Roster when in scoring phase and an admin sets a live matchup) */}
+      {teamsVisible && liveGame && (
         <div className="rounded-2xl border border-emerald-500/35 bg-slate-900/90 p-5 sm:p-6 space-y-4 shadow-xl shadow-emerald-950/20">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -1083,11 +1072,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
               Selected Roster ({selectedPlayers.length})
             </h2>
             <span className="text-xs text-slate-400">
-              {!teamsVisible
-                ? `Teams revealed ${sessionStartTime ? formatDateTime(sessionStartTime) : 'at start time'}`
-                : hasAssignedTeams
-                  ? 'Teams assigned'
-                  : 'Teams pending'}
+              {hasAssignedTeams ? 'Teams assigned' : 'Teams pending'}
             </span>
           </div>
 
@@ -1193,7 +1178,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
         </div>
       )}
 
-      {scoreboardOpen && liveGame && canScore && (
+      {scoreboardOpen && teamsVisible && liveGame && canScore && (
         <OpenGymLiveScoreboard
           liveGame={liveGame}
           onUpdateScore={handleUpdateLiveScore}

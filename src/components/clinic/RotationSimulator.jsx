@@ -1,0 +1,1686 @@
+import React, { useState, useMemo, useCallback } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Compass,
+  Eye,
+  HelpCircle,
+  Lock,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Target,
+  Trophy,
+  XCircle,
+} from 'lucide-react';
+import { formatSessionDate } from '../../lib/clinicAlgorithms';
+
+const ROLES = [
+  { id: 'S', label: 'Setter', short: 'S', color: '#22d3ee', bg: 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200' },
+  { id: 'OH1', label: 'Outside 1', short: 'OH1', color: '#34d399', bg: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' },
+  { id: 'OH2', label: 'Outside 2', short: 'OH2', color: '#10b981', bg: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' },
+  { id: 'MB1', label: 'Middle 1', short: 'MB1', color: '#a78bfa', bg: 'bg-violet-500/20 border-violet-400/50 text-violet-200' },
+  { id: 'MB2', label: 'Middle 2', short: 'MB2', color: '#c084fc', bg: 'bg-purple-500/20 border-purple-400/50 text-purple-200' },
+  { id: 'OPP', label: 'Opposite', short: 'OPP', color: '#fbbf24', bg: 'bg-amber-500/20 border-amber-400/50 text-amber-200' },
+];
+
+const ROLE_BY_ID = Object.fromEntries(ROLES.map((r) => [r.id, r]));
+
+// Zone assignments for each 5-1 rotation (zone 1=RB, 2=RF, 3=MF, 4=LF, 5=LB, 6=MB)
+const ROTATIONS = {
+  1: {
+    name: 'Rotation 1',
+    short: 'R1',
+    setterZone: 1,
+    summary: 'Setter serves / starts in Zone 1 (Right Back). OH1 pulls back to pass right; OPP hits from Left Pin. In this rotation, OH1 (2) will often communicate "stay" or "switch" to OPP (4) to determine whether they will stay or switch after the ball is first returned to the opposing side.',
+    zones: { 1: 'S', 2: 'OH1', 3: 'MB1', 4: 'OPP', 5: 'OH2', 6: 'MB2' },
+    preServe: {
+      1: { x: 83, y: 108, tip: 'Serve from behind the endline on the right side, then step straight up into Right Back base.' },
+      2: { x: 58, y: 28, tip: 'Stagger slightly behind OPP (4) on the outside track; if switching, go behind OPP past MB1 then curve to Left Front base. Note: sometimes OH takes the inside switch to punish teams that often overpass or setter dump.' },
+      3: { x: 50, y: 7, tip: 'Stand at the net in the middle — already in Middle Front base.' },
+      4: { x: 40, y: 17, tip: 'Take the inside track closer to MB1 (3) so you and OH1 (2) do not collide; if switching, cut past MB1 to Right Front base. Note: sometimes OH takes the inside switch to punish teams that often overpass or setter dump.' },
+      5: { x: 31, y: 90, tip: 'Start deep at base depth near the vertical line between Left Back and Middle Back, then shift right to Middle Back base.' },
+      6: { x: 38, y: 50, tip: 'Start up at base depth near the vertical line between Left Back and Middle Back, then shift left to Left Back base.' },
+    },
+    serveReceive: {
+      1: { x: 94, y: 68, tip: 'Tuck on the right edge behind OH1 (2) and right of Libero (6), then release to target on serve contact.' },
+      2: { x: 80, y: 60, tip: 'Pull back to pass right side aligned with back-row receivers while staying in front of Setter (1). Usually stays on the right pin and does not switch to base with OPP unless communicated.' },
+      3: { x: 36, y: 20, tip: 'Start between OPP (4) and OH1 (2) then transition to hit middle.' },
+      4: { x: 7, y: 20, tip: 'Start all the way to the left of MB1 (3) and in front of OH2 (5); hits from Left Pin in R1. Usually does not switch to base with OH1 unless communicated.' },
+      5: { x: 22, y: 60, tip: 'Pass Left Back, staying behind OPP (4) and left of Libero (6).' },
+      6: { x: 50, y: 60, tip: 'Libero anchors Middle Back pass between OH2 (5) and Setter (1).' },
+    },
+  },
+  2: {
+    name: 'Rotation 2',
+    short: 'R2',
+    setterZone: 6,
+    summary: 'Setter pushes up from Zone 6 (Middle Back) behind OPP (3). OH2, Libero, and OH1 form the 3-person pass.',
+    zones: { 6: 'S', 1: 'OH1', 2: 'MB1', 3: 'OPP', 4: 'OH2', 5: 'MB2' },
+    preServe: {
+      1: { x: 82, y: 108, tip: 'Serve from behind the endline on the right side, then move into Middle Back base.' },
+      2: { x: 57, y: 7, tip: 'Stand near the middle at the net slightly to the right (Zone 2 side), then slide left to Middle Front base.' },
+      3: { x: 47, y: 20, tip: 'Start close behind MB1 (2) on the left, then go horizontally past MB1 and curve toward the net into Right Front base.' },
+      4: { x: 18, y: 7, tip: 'Already home at Left Front base — stay left of OPP (3) and ready to block.' },
+      5: { x: 17, y: 50, tip: 'Already home at Left Back base — stay left of Setter (6) and behind OH2 (4).' },
+      6: { x: 80, y: 50, tip: 'Start up at base depth on the right side, right of Libero (5), ready in Right Back base.' },
+    },
+    serveReceive: {
+      6: { x: 66, y: 18, tip: 'Push up right behind OPP (3) in Zone 7, staying right of Libero (5) and left of OH1 (1).' },
+      1: { x: 78, y: 60, tip: 'Pass Right Back aligned with Libero (5), staying right of Setter (6) and behind MB1 (2).' },
+      2: { x: 93, y: 33, tip: 'Start all the way to the right around the 10 ft line, right of OPP (3) and in front of OH1 (1), then run left to transition to middle.' },
+      3: { x: 80, y: 7, tip: 'Start at the net on the right side (in front of Setter (6) and left of MB1 (2)), then transition to hit right side.' },
+      4: { x: 22, y: 54, tip: 'Pull back and left to pass Left, staying left of OPP (3) and in front of Libero (5).' },
+      5: { x: 50, y: 60, tip: 'Libero passes in the center behind OH2 (4) and left of Setter (6).' },
+    },
+  },
+  3: {
+    name: 'Rotation 3',
+    short: 'R3',
+    setterZone: 5,
+    summary: 'Setter (5) pushes up behind MB2 (4) while OH2 (3) pulls back left to pass — S and OH2 swap diagonally as Setter releases to target and OH2 receives with OH1 and Libero.',
+    zones: { 5: 'S', 6: 'OH1', 1: 'MB1', 2: 'OPP', 3: 'OH2', 4: 'MB2' },
+    preServe: {
+      1: { x: 17, y: 108, tip: 'Serve from behind the endline on the left side, then go straight up into Left Back base.' },
+      2: { x: 82, y: 7, tip: 'Already home at Right Front base — stay right of OH2 (3) and ready to block.' },
+      3: { x: 53, y: 20, tip: 'Start close behind MB2 (4) on the right, then go horizontally past MB2 and curve toward the net into Left Front base.' },
+      4: { x: 43, y: 7, tip: 'Stand near the middle at the net slightly to the left (Zone 4 side), then slide right to Middle Front base.' },
+      5: { x: 42, y: 50, tip: 'Start up at base depth close to center (left of OH1 (6)), then sprint across to Right Back base.' },
+      6: { x: 50, y: 90, tip: 'Start deep in Middle Back base while Setter (5) runs across to Right Back.' },
+    },
+    serveReceive: {
+      5: { x: 42, y: 20, tip: 'Push up near center just behind MB2 (4) and left of OH1 (6), then release to target on contact.' },
+      6: { x: 52, y: 60, tip: 'Pass Middle Back between Setter (5) and Libero (1), behind OH2 (3).' },
+      1: { x: 80, y: 60, tip: 'Libero passes Right Back aligned with OH1 (6), staying right of OH1 (6) and behind OPP (2).' },
+      2: { x: 86, y: 18, tip: 'Stay right of OH2 (3) and in front of Libero (1) ready to hit Right Pin.' },
+      3: { x: 20, y: 54, tip: 'Pull back and left just inside MB2 (4), staying left of OPP (2) and in front of OH1 (6).' },
+      4: { x: 10, y: 12, tip: 'Tuck in the front-left corner in front of Setter (5) and left of OH2 (3), then transition to middle.' },
+    },
+  },
+  4: {
+    name: 'Rotation 4',
+    short: 'R4',
+    setterZone: 4,
+    summary: 'S and MB2 stack on the front left; OH2 pulls back to pass left while back row (OH1, Libero, OPP) shifts right. This is the standard setup, often called "stack". There are many alternatives such as having OPP (1) serve-receive while the front row players swap in the center.',
+    zones: { 4: 'S', 5: 'OH1', 6: 'MB1', 1: 'OPP', 2: 'OH2', 3: 'MB2' },
+    preServe: {
+      1: { x: 83, y: 108, tip: 'Serve from behind the endline on the right side, then step straight up into Right Back base.' },
+      2: { x: 58, y: 28, tip: 'Stagger slightly behind Setter (4) on the outside track, going behind S past MB2 then curving to Left Front base. Note: sometimes OH takes the inside switch to punish teams that often overpass or setter dump.' },
+      3: { x: 50, y: 7, tip: 'Stand at the net in the middle — already in Middle Front base.' },
+      4: { x: 40, y: 17, tip: 'Take the inside track closer to MB2 (3) so you and OH2 (2) do not collide, cutting past MB2 to Right Front base. Note: sometimes OH takes the inside switch to punish teams that often overpass or setter dump.' },
+      5: { x: 31, y: 90, tip: 'Start deep at base depth near the vertical line between Left Back and Middle Back, then shift right to Middle Back base.' },
+      6: { x: 38, y: 50, tip: 'Start up at base depth near the vertical line between Left Back and Middle Back, then shift left to Left Back base.' },
+    },
+    serveReceive: {
+      4: { x: 9, y: 10, tip: 'Stack on the front left at the net left of MB2 (3) and in front of OH1 (5), then release to target.' },
+      5: { x: 52, y: 60, tip: 'Shift right to pass Middle Back aligned with Libero (6), staying behind Setter (4).' },
+      6: { x: 78, y: 60, tip: 'Libero shifts right to pass Right Back between OH1 (5) and OPP (1), behind MB2 (3).' },
+      1: { x: 90, y: 93, tip: 'Tuck on the back line deep right behind OH2 (2) and right of Libero (6); available for back-row D attack.' },
+      2: { x: 22, y: 60, tip: 'Pull back and left just right of MB2 (3) and in front of OPP (1), ready to hit Left Pin.' },
+      3: { x: 16, y: 16, tip: 'Stack on the front left between Setter (4) and OH2 (2), then transition to middle.' },
+    },
+  },
+  5: {
+    name: 'Rotation 5',
+    short: 'R5',
+    setterZone: 3,
+    summary: 'Setter is Front Middle (Zone 3) near target. OH1, Libero, and OH2 pass; OPP drops to the back line in Zone 6.',
+    zones: { 3: 'S', 4: 'OH1', 5: 'MB1', 6: 'OPP', 1: 'OH2', 2: 'MB2' },
+    preServe: {
+      1: { x: 82, y: 108, tip: 'Serve from behind the endline on the right side, then move into Middle Back base.' },
+      2: { x: 57, y: 7, tip: 'Stand near the middle at the net slightly to the right (Zone 2 side), then slide left to Middle Front base.' },
+      3: { x: 47, y: 20, tip: 'Start close behind MB2 (2) on the left, then go horizontally past MB2 and curve toward the net into Right Front base.' },
+      4: { x: 18, y: 7, tip: 'Already home at Left Front base — stay left of Setter (3) and ready to block.' },
+      5: { x: 17, y: 50, tip: 'Already home at Left Back base — stay left of OPP (6) and behind OH1 (4).' },
+      6: { x: 80, y: 50, tip: 'Start up at base depth on the right side, right of Libero (5), ready in Right Back base.' },
+    },
+    serveReceive: {
+      3: { x: 62, y: 7, tip: 'Start at the net near setting target between OH1 (4) and MB2 (2), in front of OPP (6).' },
+      4: { x: 22, y: 54, tip: 'Pull back and left to pass Left, staying left of Setter (3) and in front of Libero (5).' },
+      5: { x: 50, y: 60, tip: 'Libero passes Middle Back aligned with OH2 (1), behind OH1 (4) and left of OPP (6).' },
+      6: { x: 62, y: 93, tip: 'Drop to the back line out of passers’ way behind Setter (3), between Libero (5) and OH2 (1).' },
+      1: { x: 78, y: 60, tip: 'Pass Right Back aligned with Libero (5), staying right of OPP (6) and behind MB2 (2).' },
+      2: { x: 82, y: 18, tip: 'Stay right of Setter (3) and in front of OH2 (1), then transition middle (optionally right side if communicated with setter).' },
+    },
+  },
+  6: {
+    name: 'Rotation 6',
+    short: 'R6',
+    setterZone: 2,
+    summary: 'Setter is already at Right Front (Zone 2). OH1 pulls back left to pass with OH2 and Libero; OPP drops to the back line.',
+    zones: { 2: 'S', 3: 'OH1', 4: 'MB1', 5: 'OPP', 6: 'OH2', 1: 'MB2' },
+    preServe: {
+      1: { x: 17, y: 108, tip: 'Serve from behind the endline on the left side, then go straight up into Left Back base.' },
+      2: { x: 82, y: 7, tip: 'Already home at Right Front base — stay right of OH1 (3) and ready to block.' },
+      3: { x: 53, y: 20, tip: 'Start close behind MB1 (4) on the right, then go horizontally past MB1 and curve toward the net into Left Front base.' },
+      4: { x: 43, y: 7, tip: 'Stand near the middle at the net slightly to the left (Zone 4 side), then slide right to Middle Front base.' },
+      5: { x: 42, y: 50, tip: 'Start up at base depth close to center (left of OH2 (6)), then sprint across to Right Back base.' },
+      6: { x: 50, y: 90, tip: 'Start deep in Middle Back base while OPP (5) runs across to Right Back.' },
+    },
+    serveReceive: {
+      2: { x: 76, y: 7, tip: 'Already home at the net in Right Front! Stay right of OH1 (3) and in front of Libero (1).' },
+      3: { x: 22, y: 54, tip: 'Pull back and left to pass Left, staying between MB1 (4) and Setter (2), in front of OH2 (6).' },
+      4: { x: 12, y: 16, tip: 'Tuck front-left to stay left of OH1 (3) and in front of OPP (5), then transition to middle.' },
+      5: { x: 14, y: 93, tip: 'Drop to the back line deep left behind MB1 (4) and left of OH2 (6).' },
+      6: { x: 52, y: 60, tip: 'Pass Middle Back aligned with Libero (1), between OPP (5) and Libero (1), behind OH1 (3).' },
+      1: { x: 78, y: 60, tip: 'Libero passes Right Back aligned with OH2 (6), behind Setter (2) and right of OH2 (6).' },
+    },
+  },
+};
+
+const PHASES = [
+  { id: 'preServe', group: 'Serve', label: 'Pre-Serve', description: 'Starting spots before our team serves (overlap rules apply; Zone 1 serves).' },
+  { id: 'serveReceive', group: 'Serve', label: 'Serve Receive', description: 'Starting spots before serve contact (overlap rules apply).' },
+  { id: 'attackTransition', group: 'Offense', label: 'Attack Transition', description: 'Setter at target; hitters pull off to approach spots ready to attack.' },
+  { id: 'outsideAttack', group: 'Offense', label: 'Outside Attack', description: 'Front-row OH attacks Left Pin while teammates form inner and outer coverage.' },
+  { id: 'rightSideAttack', group: 'Offense', label: 'Right Side Attack', description: 'OPP attacks Right Pin (or back-row D in R4–R6) while teammates cover.' },
+  { id: 'middlePipeAttack', group: 'Offense', label: 'Middle / Pipe Attack', description: 'Middle quick and back-row Pipe options with wings and back row covering.' },
+  { id: 'baseDefense', group: 'Defense', label: 'Base Defense', description: 'Home defensive spots once the ball crosses the net.' },
+  { id: 'outsideDefense', group: 'Defense', label: 'Outside Defense', description: 'Double block on our Right Pin against the opponent’s Outside; perimeter digs.' },
+  { id: 'rightSideDefense', group: 'Defense', label: 'Right Side Defense', description: 'Double block on our Left Pin against the opponent’s Right Side; perimeter digs.' },
+  { id: 'middleDefense', group: 'Defense', label: 'Middle Defense', description: 'Middle fronts the opponent’s quick while pins pinch and back row guards seams.' },
+];
+
+const PHASE_GROUPS = ['Serve', 'Offense', 'Defense'];
+
+function isOverlapPhase(phaseId) {
+  return phaseId === 'serveReceive' || phaseId === 'preServe';
+}
+
+function isDefensePhase(phaseId) {
+  return (
+    phaseId === 'baseDefense' ||
+    phaseId === 'outsideDefense' ||
+    phaseId === 'rightSideDefense' ||
+    phaseId === 'middleDefense'
+  );
+}
+
+// Overlap neighbor rules for serve receive
+const OVERLAP_PAIRS = [
+  { left: 4, right: 3 },
+  { left: 3, right: 2 },
+  { left: 5, right: 6 },
+  { left: 6, right: 1 },
+  { front: 4, back: 5 },
+  { front: 3, back: 6 },
+  { front: 2, back: 1 },
+];
+
+function isBackRowZone(zone) {
+  return zone === 1 || zone === 5 || zone === 6;
+}
+
+function getDisplayTag(roleId, zone) {
+  if ((roleId === 'MB1' || roleId === 'MB2') && isBackRowZone(zone)) {
+    return 'L';
+  }
+  return roleId;
+}
+
+function scaleCourtPath(pathCommands) {
+  return pathCommands
+    .map((cmd) => {
+      if (cmd[0] === 'Z') return 'Z';
+      const [op, ...nums] = cmd;
+      const scaled = nums.map((n) => Math.round((30 + (n / 100) * 300) * 10) / 10);
+      return `${op} ${scaled.join(' ')}`;
+    })
+    .join(' ');
+}
+
+function getBaseDefensePos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'S') {
+    return front
+      ? { x: 82, y: 7, tip: 'Front-row Setter blocks at the net in Right Front (Zone 2).' }
+      : {
+          x: 83,
+          y: 50,
+          tip: 'Back-row Setter defends Right Back (Zone 1), about 5 ft off the sideline and 5 ft behind the 10 ft line.',
+          coveragePath: [
+            ['M', 50, 24],
+            ['Q', 75, 21, 100, 22],
+            ['L', 100, 78],
+            ['Q', 75, 74, 50, 72],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'OPP') {
+    return front
+      ? { x: 82, y: 7, tip: 'Front-row Opposite blocks at the net in Right Front (Zone 2).' }
+      : {
+          x: 83,
+          y: 50,
+          tip: 'Back-row Opposite defends Right Back (Zone 1), about 5 ft off the sideline and 5 ft behind the 10 ft line.',
+          coveragePath: [
+            ['M', 50, 24],
+            ['Q', 75, 21, 100, 22],
+            ['L', 100, 78],
+            ['Q', 75, 74, 50, 72],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'OH1' || roleId === 'OH2') {
+    return front
+      ? { x: 18, y: 7, tip: 'Front-row Outside blocks at the net in Left Front (Zone 4).' }
+      : {
+          x: 50,
+          y: 90,
+          tip: 'Back-row Outside defends on the baseline in Middle Back (Zone 6), covering both deep corners and chasing tools out of bounds.',
+          coveragePath: [
+            ['M', 0, 78],
+            ['Q', 25, 74, 50, 72],
+            ['Q', 75, 74, 100, 78],
+            ['L', 100, 100],
+            ['L', 0, 100],
+            ['Z'],
+          ],
+        };
+  }
+  // MB1 / MB2 (or Libero in back row)
+  return front
+    ? { x: 50, y: 7, tip: 'Front-row Middle blocks at the net in Middle Front (Zone 3).' }
+    : {
+        x: 17,
+        y: 50,
+        tip: 'Libero defends Left Back (Zone 5), about 5 ft off the sideline and 5 ft behind the 10 ft line.',
+        coveragePath: [
+          ['M', 0, 22],
+          ['Q', 25, 21, 50, 24],
+          ['L', 50, 72],
+          ['Q', 25, 74, 0, 78],
+          ['Z'],
+        ],
+      };
+}
+
+function getAttackTransitionPos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'S') {
+    return { x: 64, y: 7, tip: 'Setter releases to setting target at the net (between Zones 2 and 3) ready to distribute.' };
+  }
+  if (roleId === 'OPP') {
+    return front
+      ? { x: 100, y: 44, tip: 'Front-row Opposite pulls to the right sideline behind the 10 ft line to approach Right Pin.' }
+      : { x: 100, y: 74, tip: 'Back-row Opposite pulls deep to the right sideline for a back-row (D) approach.' };
+  }
+  if (roleId === 'OH1' || roleId === 'OH2') {
+    return front
+      ? { x: -7, y: 34, tip: 'Front-row Outside pulls fully outside the left sideline near the 10 ft line to approach Left Pin.' }
+      : { x: 38, y: 83, tip: 'Back-row Outside sets up deep (~15 ft behind the 10 ft line) slightly left of Middle for a Pipe approach.' };
+  }
+  return front
+    ? { x: 46, y: 40, tip: 'Front-row Middle pulls back behind the 10 ft line ready to approach a quick.' }
+    : { x: 17, y: 50, tip: 'Libero holds Left Back base, ready to cover or step in to out-of-system set.' };
+}
+
+function getOutsideAttackPos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'OH1' || roleId === 'OH2') {
+    return front
+      ? { x: 5, y: 7, tip: 'Front-row Outside attacks the Left Pin (Zone 4).' }
+      : { x: 44, y: 70, tip: 'Back-row Outside forms outer coverage in deep middle-left for deflected blocks.' };
+  }
+  if (roleId === 'MB1' || roleId === 'MB2') {
+    return front
+      ? { x: 34, y: 16, tip: 'Front-row Middle drops low near the net for tight inner coverage just inside the Outside hitter.' }
+      : { x: 16, y: 26, tip: 'Libero drops low in front of the 10 ft line behind the Outside hitter along the left line for tight inner coverage.' };
+  }
+  if (roleId === 'S') {
+    return { x: 62, y: 20, tip: 'Setter drops off the net to cover tips and sharp blocks in the right-front inner ring.' };
+  }
+  return front
+    ? { x: 74, y: 46, tip: 'Front-row Opposite pulls off to deep right-center outer coverage.' }
+    : { x: 76, y: 62, tip: 'Back-row Opposite holds deep right-back outer coverage for high deflections.' };
+}
+
+function getRightSideAttackPos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'OPP') {
+    return front
+      ? { x: 95, y: 7, tip: 'Front-row Opposite attacks the Right Pin (Zone 2) at the net.' }
+      : { x: 92, y: 38, tip: 'Back-row Opposite executes a back-row (D) attack from behind the 10 ft line on the right side.' };
+  }
+  if (roleId === 'MB1' || roleId === 'MB2') {
+    return front
+      ? { x: 51, y: 16, tip: 'Front-row Middle stays close to the net slightly left for tight inner coverage.' }
+      : { x: 50, y: 42, tip: 'Libero holds slightly behind the 10 ft line in the center of the court for coverage.' };
+  }
+  if (roleId === 'S') {
+    return front
+      ? { x: 66, y: 14, tip: 'Front-row Setter holds Zone 7 slightly off the net to cover tight blocks on the back-row Right Side attack.' }
+      : { x: 80, y: 29, tip: 'Back-row Setter drops behind the Opposite on the right side for inner coverage.' };
+  }
+  return front
+    ? { x: 24, y: 17, tip: 'Front-row Outside stays about 5 ft off the net on the left side for coverage and transition.' }
+    : { x: 64, y: 76, tip: 'Back-row Outside holds deep right-center outer coverage behind the Right Side attack.' };
+}
+
+function getMiddlePipeAttackPos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'MB1' || roleId === 'MB2') {
+    return front
+      ? { x: 55, y: 7, tip: 'Front-row Middle attacks a quick right next to the Setter at the net.' }
+      : { x: 26, y: 33, tip: 'Libero steps up to the 10 ft line on the left side to cover the middle/pipe attack.' };
+  }
+  if (roleId === 'OH1' || roleId === 'OH2') {
+    return front
+      ? { x: 16, y: 15, tip: 'Front-row Outside stays close to the net on the left side to cover and hold the block.' }
+      : { x: 50, y: 39, tip: 'Back-row Outside attacks the Pipe from behind the 10 ft line in the middle.' };
+  }
+  if (roleId === 'S') {
+    return { x: 68, y: 7, tip: 'Setter stays at the net at setting target after setting the middle/pipe.' };
+  }
+  return front
+    ? { x: 78, y: 32, tip: 'Front-row Opposite drops off the net to cover the right inner ring.' }
+    : { x: 74, y: 66, tip: 'Back-row Opposite covers right-back behind the middle/pipe attack.' };
+}
+
+function getBlockShadowForPhase(phaseId) {
+  if (phaseId === 'outsideDefense') {
+    // Left ray touches the left edge of MB (66, 7) and angles to cross-court corner (0, 100); right ray straight back from OPP
+    return {
+      points: [[71, 0], [93, 0], [93, 100], [0, 100]],
+      labelPos: { x: 70, y: 42 },
+    };
+  }
+  if (phaseId === 'rightSideDefense') {
+    // Mirror: right ray touches right edge of MB (34, 7) to cross-court corner (100, 100); left ray straight back from OH
+    return {
+      points: [[7, 0], [29, 0], [100, 100], [7, 100]],
+      labelPos: { x: 30, y: 42 },
+    };
+  }
+  if (phaseId === 'middleDefense') {
+    return {
+      points: [[42, 0], [58, 0], [66, 100], [34, 100]],
+      labelPos: { x: 50, y: 42 },
+    };
+  }
+  return null;
+}
+
+function getOutsideDefensePos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'S') {
+    return front
+      ? { x: 86, y: 7, tip: 'Front-row Setter sets the Right Pin block against the opponent’s Outside hitter.' }
+      : {
+          x: 94,
+          y: 64,
+          tip: 'Back-row Setter plays close to the right sideline a bit deeper to dig line shots and read tips up to 5 ft off the net.',
+          coveragePath: [
+            ['M', 65, 16],
+            ['L', 100, 16],
+            ['L', 100, 86],
+            ['Q', 82, 77, 65, 68],
+            ['L', 65, 16],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'OPP') {
+    return front
+      ? { x: 86, y: 7, tip: 'Front-row Opposite sets the Right Pin block against the opponent’s Outside hitter.' }
+      : {
+          x: 94,
+          y: 64,
+          tip: 'Back-row Opposite plays close to the right sideline a bit deeper to dig line shots and read tips up to 5 ft off the net.',
+          coveragePath: [
+            ['M', 65, 16],
+            ['L', 100, 16],
+            ['L', 100, 86],
+            ['Q', 82, 77, 65, 68],
+            ['L', 65, 16],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'MB1' || roleId === 'MB2') {
+    return front
+      ? { x: 72, y: 7, tip: 'Front-row Middle closes the double block inside the Right Pin blocker.' }
+      : {
+          x: 18,
+          y: 52,
+          tip: 'Libero stays up near Left Back base to dig hard cross-court swings and cover the left-front pocket and open center.',
+          coveragePath: [
+            ['M', 0, 33],
+            ['Q', 36, 30, 65, 16],
+            ['L', 65, 68],
+            ['Q', 34, 74, 0, 78],
+            ['Z'],
+          ],
+        };
+  }
+  return front
+    ? {
+        x: 22,
+        y: 20,
+        tip: 'Off-blocker Outside pulls off slightly up in front of the 10 ft line to cover sharp cross, front-left, and tips.',
+        coveragePath: [
+          ['M', 0, 0],
+          ['L', 65, 0],
+          ['L', 65, 16],
+          ['Q', 36, 30, 0, 33],
+          ['Z'],
+        ],
+      }
+    : {
+        x: 42,
+        y: 90,
+        tip: 'Back-row Outside holds the baseline leaning toward cross-court while covering both deep corners and chasing tools out of bounds.',
+        coveragePath: [
+          ['M', 0, 78],
+          ['Q', 34, 74, 65, 68],
+          ['Q', 82, 77, 100, 86],
+          ['L', 100, 100],
+          ['L', 0, 100],
+          ['Z'],
+        ],
+      };
+}
+
+function getRightSideDefensePos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'OH1' || roleId === 'OH2') {
+    return front
+      ? { x: 14, y: 7, tip: 'Front-row Outside sets the Left Pin block against the opponent’s Right Side hitter.' }
+      : {
+          x: 58,
+          y: 90,
+          tip: 'Back-row Outside holds the baseline leaning toward cross-court while covering both deep corners and chasing tools out of bounds.',
+          coveragePath: [
+            ['M', 0, 84],
+            ['Q', 22, 76, 44, 68],
+            ['Q', 72, 74, 100, 78],
+            ['L', 100, 100],
+            ['L', 0, 100],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'MB1' || roleId === 'MB2') {
+    return front
+      ? { x: 28, y: 7, tip: 'Front-row Middle closes the double block inside the Left Pin blocker.' }
+      : {
+          x: 6,
+          y: 64,
+          tip: 'Libero plays near the left sideline and covers line, tips behind the block, and a large portion of the center court.',
+          coveragePath: [
+            ['M', 0, 16],
+            ['L', 35, 16],
+            ['L', 44, 24],
+            ['L', 44, 68],
+            ['Q', 22, 76, 0, 84],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'S') {
+    return front
+      ? {
+          x: 78,
+          y: 20,
+          tip: 'Off-blocker Setter pulls off slightly up in front of the 10 ft line to cover sharp cross, front-right, and tips.',
+          coveragePath: [
+            ['M', 35, 0],
+            ['L', 100, 0],
+            ['L', 100, 33],
+            ['Q', 72, 30, 44, 24],
+            ['L', 35, 16],
+            ['Z'],
+          ],
+        }
+      : {
+          x: 82,
+          y: 52,
+          tip: 'Back-row Setter defends right cross-court swings while Libero covers most of the left and center.',
+          coveragePath: [
+            ['M', 44, 24],
+            ['Q', 72, 30, 100, 33],
+            ['L', 100, 78],
+            ['Q', 72, 74, 44, 68],
+            ['L', 44, 24],
+            ['Z'],
+          ],
+        };
+  }
+  return front
+    ? {
+        x: 78,
+        y: 20,
+        tip: 'Off-blocker Opposite pulls off slightly up in front of the 10 ft line to cover sharp cross, front-right, and tips.',
+        coveragePath: [
+          ['M', 35, 0],
+          ['L', 100, 0],
+          ['L', 100, 33],
+          ['Q', 72, 30, 44, 24],
+          ['L', 35, 16],
+          ['Z'],
+        ],
+      }
+    : {
+        x: 82,
+        y: 52,
+        tip: 'Back-row Opposite defends right cross-court swings while Libero covers most of the left and center.',
+        coveragePath: [
+          ['M', 44, 24],
+          ['Q', 72, 30, 100, 33],
+          ['L', 100, 78],
+          ['Q', 72, 74, 44, 68],
+          ['L', 44, 24],
+          ['Z'],
+        ],
+      };
+}
+
+function getMiddleDefensePos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (roleId === 'MB1' || roleId === 'MB2') {
+    return front
+      ? { x: 50, y: 7, tip: 'Front-row Middle fronts and blocks the opponent’s quick middle attack.' }
+      : {
+          x: 20,
+          y: 62,
+          tip: 'Libero defends the left-back seam against fast middle swings.',
+          coveragePath: [
+            ['M', 0, 24],
+            ['Q', 25, 24, 50, 28],
+            ['L', 50, 72],
+            ['Q', 25, 74, 0, 78],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'OH1' || roleId === 'OH2') {
+    return front
+      ? { x: 24, y: 12, tip: 'Front-row Outside pinches slightly inside to read/assist on the middle while staying ready for pins.' }
+      : {
+          x: 50,
+          y: 90,
+          tip: 'Back-row Outside defends on the baseline behind the middle block, covering both deep corners and chasing tools out of bounds.',
+          coveragePath: [
+            ['M', 0, 78],
+            ['Q', 25, 74, 50, 72],
+            ['Q', 75, 74, 100, 78],
+            ['L', 100, 100],
+            ['L', 0, 100],
+            ['Z'],
+          ],
+        };
+  }
+  if (roleId === 'S') {
+    return front
+      ? { x: 76, y: 12, tip: 'Front-row Setter pinches slightly inside to read/assist on the middle while staying ready for pins.' }
+      : {
+          x: 80,
+          y: 62,
+          tip: 'Back-row Setter defends the right-back seam against fast middle swings.',
+          coveragePath: [
+            ['M', 50, 28],
+            ['Q', 75, 24, 100, 24],
+            ['L', 100, 78],
+            ['Q', 75, 74, 50, 72],
+            ['Z'],
+          ],
+        };
+  }
+  return front
+    ? { x: 76, y: 12, tip: 'Front-row Opposite pinches slightly inside to read/assist on the middle while staying ready for pins.' }
+    : {
+        x: 80,
+        y: 62,
+        tip: 'Back-row Opposite defends the right-back seam against fast middle swings.',
+        coveragePath: [
+          ['M', 50, 28],
+          ['Q', 75, 24, 100, 24],
+          ['L', 100, 78],
+          ['Q', 75, 74, 50, 72],
+          ['Z'],
+        ],
+      };
+}
+
+function getPositionsForPhase(rotationNum, phaseId) {
+  const rot = ROTATIONS[rotationNum];
+  const result = {};
+  for (const [zStr, roleId] of Object.entries(rot.zones)) {
+    const zone = Number(zStr);
+    let pos;
+    if (phaseId === 'preServe') {
+      pos = rot.preServe[zone];
+    } else if (phaseId === 'serveReceive') {
+      pos = rot.serveReceive[zone];
+    } else if (phaseId === 'attackTransition') {
+      pos = getAttackTransitionPos(roleId, zone);
+    } else if (phaseId === 'outsideAttack') {
+      pos = getOutsideAttackPos(roleId, zone);
+    } else if (phaseId === 'rightSideAttack') {
+      pos = getRightSideAttackPos(roleId, zone);
+    } else if (phaseId === 'middlePipeAttack') {
+      pos = getMiddlePipeAttackPos(roleId, zone);
+    } else if (phaseId === 'outsideDefense') {
+      pos = getOutsideDefensePos(roleId, zone);
+    } else if (phaseId === 'rightSideDefense') {
+      pos = getRightSideDefensePos(roleId, zone);
+    } else if (phaseId === 'middleDefense') {
+      pos = getMiddleDefensePos(roleId, zone);
+    } else {
+      pos = getBaseDefensePos(roleId, zone);
+    }
+    result[zone] = { ...pos, roleId, zone, tag: getDisplayTag(roleId, zone) };
+  }
+  return result;
+}
+
+function getOverlapPairsForPhase(phaseId) {
+  if (phaseId === 'preServe') {
+    // Zone 1 is the server behind the endline and is exempt from overlap rules
+    return OVERLAP_PAIRS.filter(
+      (p) => p.left !== 1 && p.right !== 1 && p.front !== 1 && p.back !== 1
+    );
+  }
+  return OVERLAP_PAIRS;
+}
+
+function checkOverlapsForZone(positions, targetZone, candidatePos, phaseId = 'serveReceive') {
+  const faults = [];
+  const getPos = (z) => (z === targetZone ? candidatePos : positions[z]);
+  for (const pair of getOverlapPairsForPhase(phaseId)) {
+    if (pair.left && pair.right && (pair.left === targetZone || pair.right === targetZone)) {
+      const l = getPos(pair.left);
+      const r = getPos(pair.right);
+      if (l.x >= r.x) {
+        faults.push(
+          pair.left === targetZone
+            ? `Must stay LEFT of ${r.tag} (Zone ${pair.right})`
+            : `Must stay RIGHT of ${l.tag} (Zone ${pair.left})`
+        );
+      }
+    }
+    if (pair.front && pair.back && (pair.front === targetZone || pair.back === targetZone)) {
+      const f = getPos(pair.front);
+      const b = getPos(pair.back);
+      if (f.y >= b.y) {
+        faults.push(
+          pair.front === targetZone
+            ? `Must stay IN FRONT of ${b.tag} (Zone ${pair.back})`
+            : `Must stay BEHIND ${f.tag} (Zone ${pair.front})`
+        );
+      }
+    }
+  }
+  return faults;
+}
+
+function pickRandomQuizQuestion(focusRole) {
+  const rotationNum = Math.floor(Math.random() * 6) + 1;
+  const phaseChoices = ['serveReceive', 'serveReceive', 'baseDefense'];
+  const phaseId = phaseChoices[Math.floor(Math.random() * phaseChoices.length)];
+  const rot = ROTATIONS[rotationNum];
+  const entries = Object.entries(rot.zones);
+  let targetEntry;
+  if (focusRole && focusRole !== 'ALL') {
+    targetEntry = entries.find(([, rId]) => rId === focusRole) || entries[0];
+  } else {
+    targetEntry = entries[Math.floor(Math.random() * entries.length)];
+  }
+  return {
+    rotationNum,
+    phaseId,
+    targetZone: Number(targetEntry[0]),
+    targetRoleId: targetEntry[1],
+  };
+}
+
+export default function RotationSimulator({
+  isClinicRunning = false,
+  clinicSession = null,
+  onNavigate,
+  routeHref,
+}) {
+  const readOnly = !isClinicRunning;
+  const [mode, setMode] = useState('explore'); // 'explore' | 'quiz'
+  const [rotationNum, setRotationNum] = useState(1);
+  const [phaseId, setPhaseId] = useState('serveReceive');
+  const [selectedRole, setSelectedRole] = useState('S');
+  const [showOverlapLines, setShowOverlapLines] = useState(true);
+  const [showCoverageAreas, setShowCoverageAreas] = useState(true);
+
+  // Quiz state (only interactive when !readOnly)
+  const [quizFocusRole, setQuizFocusRole] = useState('ALL');
+  const [quizQuestion, setQuizQuestion] = useState(() => pickRandomQuizQuestion('ALL'));
+  const [placedPoint, setPlacedPoint] = useState(null);
+  const [quizFeedback, setQuizFeedback] = useState(null);
+  const [quizStats, setQuizStats] = useState({ correct: 0, total: 0, streak: 0, bestStreak: 0 });
+
+  const effectiveMode = readOnly ? 'explore' : mode;
+  const activeRotation = effectiveMode === 'quiz' ? quizQuestion.rotationNum : rotationNum;
+  const activePhase = effectiveMode === 'quiz' ? quizQuestion.phaseId : phaseId;
+
+  const positions = useMemo(
+    () => getPositionsForPhase(activeRotation, activePhase),
+    [activeRotation, activePhase]
+  );
+
+  const selectedZone = useMemo(() => {
+    if (effectiveMode === 'quiz') return quizQuestion.targetZone;
+    if (!selectedRole) return null;
+    const found = Object.values(positions).find((p) => p.roleId === selectedRole);
+    return found ? found.zone : null;
+  }, [effectiveMode, quizQuestion.targetZone, positions, selectedRole]);
+
+  const activePlayerInfo = selectedZone != null ? positions[selectedZone] : null;
+  const rotationMeta = ROTATIONS[activeRotation];
+  const phaseMeta = PHASES.find((p) => p.id === activePhase) || PHASES[0];
+
+  const handleNavClinic = (e) => {
+    if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate('clinic');
+  };
+
+  const handleStartNewQuestion = useCallback(
+    (nextFocus = quizFocusRole) => {
+      setQuizQuestion(pickRandomQuizQuestion(nextFocus));
+      setPlacedPoint(null);
+      setQuizFeedback(null);
+    },
+    [quizFocusRole]
+  );
+
+  const handleCourtClick = (e) => {
+    if (effectiveMode === 'explore') {
+      if (selectedRole) setSelectedRole(null);
+      return;
+    }
+    if (readOnly || effectiveMode !== 'quiz' || quizFeedback) return;
+    const svg = e.currentTarget;
+    const rect = svg.getBoundingClientRect();
+    // Map click inside the court rectangle (viewBox -12 0 384 390, court is x:30..330, y:30..330)
+    const svgX = -12 + ((e.clientX - rect.left) / rect.width) * 384;
+    const svgY = ((e.clientY - rect.top) / rect.height) * 390;
+    const courtX = Math.max(4, Math.min(96, ((svgX - 30) / 300) * 100));
+    const courtY = Math.max(6, Math.min(94, ((svgY - 30) / 300) * 100));
+    setPlacedPoint({ x: Math.round(courtX), y: Math.round(courtY) });
+  };
+
+  const handleSubmitPlacement = () => {
+    if (readOnly || !placedPoint || quizFeedback) return;
+    const target = positions[quizQuestion.targetZone];
+    const dist = Math.hypot(placedPoint.x - target.x, placedPoint.y - target.y);
+    const overlapFaults = isOverlapPhase(quizQuestion.phaseId)
+      ? checkOverlapsForZone(positions, quizQuestion.targetZone, placedPoint, quizQuestion.phaseId)
+      : [];
+
+    const isCorrect = overlapFaults.length === 0 && dist <= 22;
+    setQuizFeedback({
+      isCorrect,
+      dist: Math.round(dist),
+      overlapFaults,
+      target,
+    });
+    setQuizStats((prev) => {
+      const nextStreak = isCorrect ? prev.streak + 1 : 0;
+      return {
+        correct: prev.correct + (isCorrect ? 1 : 0),
+        total: prev.total + 1,
+        streak: nextStreak,
+        bestStreak: Math.max(prev.bestStreak, nextStreak),
+      };
+    });
+  };
+
+  // Neighbor overlap lines & allowed zone boundaries for selected player in Explore Serve / Receive
+  const overlapLines = useMemo(() => {
+    if (!isOverlapPhase(activePhase) || !showOverlapLines || effectiveMode === 'quiz' || selectedZone == null) {
+      return [];
+    }
+    const lines = [];
+    for (const pair of getOverlapPairsForPhase(activePhase)) {
+      if (pair.left === selectedZone || pair.right === selectedZone) {
+        lines.push({ a: positions[pair.left], b: positions[pair.right], kind: 'lr' });
+      }
+      if (pair.front === selectedZone || pair.back === selectedZone) {
+        lines.push({ a: positions[pair.front], b: positions[pair.back], kind: 'fb' });
+      }
+    }
+    return lines;
+  }, [activePhase, showOverlapLines, effectiveMode, selectedZone, positions]);
+
+  const overlapBounds = useMemo(() => {
+    if (!isOverlapPhase(activePhase) || !showOverlapLines || effectiveMode === 'quiz' || selectedZone == null) {
+      return null;
+    }
+    if (activePhase === 'preServe' && selectedZone === 1) return null;
+    let minX = 0;
+    let maxX = 100;
+    let minY = 0;
+    let maxY = 100;
+    const vLines = [];
+    const hLines = [];
+    for (const pair of getOverlapPairsForPhase(activePhase)) {
+      if (pair.right === selectedZone && positions[pair.left]) {
+        minX = Math.max(minX, positions[pair.left].x);
+        vLines.push(positions[pair.left].x);
+      }
+      if (pair.left === selectedZone && positions[pair.right]) {
+        maxX = Math.min(maxX, positions[pair.right].x);
+        vLines.push(positions[pair.right].x);
+      }
+      if (pair.back === selectedZone && positions[pair.front]) {
+        minY = Math.max(minY, positions[pair.front].y);
+        hLines.push(positions[pair.front].y);
+      }
+      if (pair.front === selectedZone && positions[pair.back]) {
+        maxY = Math.min(maxY, positions[pair.back].y);
+        hLines.push(positions[pair.back].y);
+      }
+    }
+    return { minX, maxX, minY, maxY, vLines, hLines };
+  }, [activePhase, showOverlapLines, effectiveMode, selectedZone, positions]);
+
+  // Path arrows from Pre-Serve starting spots to Base Defense for all moving players
+  const preServePaths = useMemo(() => {
+    if (activePhase !== 'preServe' || effectiveMode !== 'explore') return [];
+    const list = [];
+    for (const p of Object.values(positions)) {
+      const dest = getBaseDefensePos(p.roleId, p.zone);
+      const dist = Math.hypot(dest.x - p.x, dest.y - p.y);
+      if (dist < 4) continue;
+
+      const sx = 30 + (p.x / 100) * 300;
+      const sy = 30 + (p.y / 100) * 300;
+      const ex = 30 + (dest.x / 100) * 300;
+      const ey = 30 + (dest.y / 100) * 300;
+      const role = ROLE_BY_ID[p.roleId] || ROLES[0];
+
+      const isFrontRowPinSwitch =
+        !isBackRowZone(p.zone) &&
+        p.roleId !== 'MB1' &&
+        p.roleId !== 'MB2' &&
+        Math.abs(dest.x - p.x) > 15 &&
+        p.y > dest.y + 5;
+
+      let d;
+      if (isFrontRowPinSwitch) {
+        // Wide cubic curve: travel horizontally past MB/inside blocker, then sweep radially into base
+        const dir = ex >= sx ? 1 : -1;
+        const startX = sx + dir * 18;
+        const endX = ex - dir * 15;
+        const endY = ey + 20;
+        const radialLen = Math.max(8, Math.min(30, (sy - endY) / 0.8));
+        const c2x = endX - dir * (radialLen * 0.6);
+        const c2y = endY + radialLen * 0.8;
+        const c1x = c2x;
+        const c1y = sy;
+        d = `M ${startX} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${endX} ${endY}`;
+      } else {
+        const dx = ex - sx;
+        const dy = ey - sy;
+        const len = Math.hypot(dx, dy) || 1;
+        const startTrim = len > 42 ? 18 : 0;
+        const endTrim = len > 40 ? 24 : Math.min(10, len * 0.4);
+        const fx = sx + (dx / len) * startTrim;
+        const fy = sy + (dy / len) * startTrim;
+        const tx = ex - (dx / len) * endTrim;
+        const ty = ey - (dy / len) * endTrim;
+        d = `M ${fx} ${fy} L ${tx} ${ty}`;
+      }
+
+      list.push({
+        zone: p.zone,
+        d,
+        ex,
+        ey,
+        color: role.color,
+        tag: p.tag,
+        isSelected: p.zone === selectedZone,
+      });
+    }
+    // Render selected player's arrow last (on top of other arrows)
+    return list.sort((a, b) => (a.isSelected ? 1 : b.isSelected ? -1 : 0));
+  }, [activePhase, effectiveMode, positions, selectedZone]);
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-6">
+      {/* Header Card */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6 shadow-xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-300">
+              <Compass className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-white leading-tight">
+                5-1 Rotation Simulator
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-400">
+                Visualize all 6 rotations, overlap rules, and base defense spots.
+              </p>
+            </div>
+          </div>
+
+          <a
+            href={routeHref ? routeHref('clinic') : '../'}
+            onClick={handleNavClinic}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Clinic
+          </a>
+        </div>
+
+        {/* Read-Only / Live Status Banner */}
+        {readOnly ? (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-100 flex items-start gap-2.5">
+            <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold text-amber-200">Read-Only Mode — Clinic is not currently running.</span>{' '}
+              You can browse all 6 rotations and overlap diagrams for reference, while interactive quiz challenges unlock during live clinic hours
+              {clinicSession
+                ? ` (${formatSessionDate(clinicSession.session_date)}${clinicSession.event_time ? ` · ${clinicSession.event_time}` : ''}).`
+                : '.'}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-200">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              Clinic Live — Interactive Quiz Mode Unlocked
+            </div>
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 p-1">
+              <button
+                type="button"
+                onClick={() => setMode('explore')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  effectiveMode === 'explore'
+                    ? 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-200'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Explore
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('quiz');
+                  handleStartNewQuestion();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  effectiveMode === 'quiz'
+                    ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Target className="w-3.5 h-3.5" />
+                Quiz Mode
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Main Content Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Interactive SVG Half-Court */}
+        <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-xs font-bold text-cyan-300">
+                  {rotationMeta.name}
+                </span>
+                <span className="rounded-lg bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-200">
+                  {phaseMeta.label}
+                </span>
+              </div>
+            </div>
+
+            {effectiveMode === 'explore' && isOverlapPhase(activePhase) && (
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showOverlapLines}
+                  onChange={(e) => setShowOverlapLines(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-800 text-cyan-400 focus:ring-cyan-500"
+                />
+                Show Overlap Links
+              </label>
+            )}
+
+            {effectiveMode === 'explore' && isDefensePhase(activePhase) && (
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showCoverageAreas}
+                  onChange={(e) => setShowCoverageAreas(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-800 text-cyan-400 focus:ring-cyan-500"
+                />
+                Show Coverage Areas
+              </label>
+            )}
+          </div>
+
+          {/* Half-Court SVG */}
+          <div className="relative w-full max-w-[460px] mx-auto">
+            <svg
+              viewBox="-12 0 384 390"
+              onClick={handleCourtClick}
+              className={`w-full h-auto rounded-2xl border border-slate-800 bg-slate-950 select-none ${
+                effectiveMode === 'quiz' && !quizFeedback && !readOnly ? 'cursor-crosshair' : ''
+              }`}
+              role="img"
+              aria-label={`Volleyball half-court diagram for ${rotationMeta.name} ${phaseMeta.label}`}
+            >
+              <defs>
+                <clipPath id="courtSurfaceClip">
+                  <rect x="30" y="30" width="300" height="300" rx="4" />
+                </clipPath>
+                {preServePaths.map((arrow) => (
+                  <marker
+                    key={`marker-${arrow.zone}`}
+                    id={`preServeArrowHead-${arrow.zone}`}
+                    viewBox="0 0 10 10"
+                    refX="1.5"
+                    refY="5"
+                    markerUnits="userSpaceOnUse"
+                    markerWidth={arrow.isSelected ? 12 : 10}
+                    markerHeight={arrow.isSelected ? 12 : 10}
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill={arrow.color} />
+                  </marker>
+                ))}
+              </defs>
+
+              {/* Out-of-bounds apron */}
+              <rect x="-12" y="0" width="384" height="390" fill="#0f172a" />
+
+              {/* Playable court surface fill */}
+              <rect x="30" y="30" width="300" height="300" rx="4" fill="#1e293b" />
+
+              {/* Subtle Zone Numbers */}
+              {[
+                { z: '4', x: 75, y: 78 },
+                { z: '3', x: 180, y: 78 },
+                { z: '2', x: 285, y: 78 },
+                { z: '5', x: 75, y: 240 },
+                { z: '6', x: 180, y: 240 },
+                { z: '1', x: 285, y: 240 },
+              ].map((zm) => (
+                <text
+                  key={zm.z}
+                  x={zm.x}
+                  y={zm.y}
+                  textAnchor="middle"
+                  fill="#475569"
+                  fontSize="24"
+                  fontWeight="800"
+                  opacity="0.35"
+                >
+                  {zm.z}
+                </text>
+              ))}
+
+              {/* Defensive coverage areas & block shadow */}
+              {effectiveMode === 'explore' && isDefensePhase(activePhase) && showCoverageAreas && (
+                <g pointerEvents="none">
+                  {(() => {
+                    const shadow = getBlockShadowForPhase(activePhase);
+                    if (!shadow) return null;
+                    const pts = shadow.points
+                      .map(([px, py]) => `${30 + (px / 100) * 300},${30 + (py / 100) * 300}`)
+                      .join(' ');
+                    return (
+                      <g clipPath="url(#courtSurfaceClip)">
+                        <polygon
+                          points={pts}
+                          fill="#94a3b8"
+                          fillOpacity="0.16"
+                          stroke="#cbd5e1"
+                          strokeOpacity="0.38"
+                          strokeWidth="1.25"
+                          strokeDasharray="3 3"
+                        />
+                        <text
+                          x={30 + (shadow.labelPos.x / 100) * 300}
+                          y={30 + (shadow.labelPos.y / 100) * 300}
+                          textAnchor="middle"
+                          fill="#cbd5e1"
+                          fontSize="8"
+                          fontWeight="700"
+                          letterSpacing="1"
+                          opacity="0.55"
+                        >
+                          BLOCK
+                        </text>
+                      </g>
+                    );
+                  })()}
+
+                  {Object.values(positions)
+                    .filter((p) => p.coveragePath)
+                    .sort((a, b) => (a.zone === selectedZone ? 1 : b.zone === selectedZone ? -1 : 0))
+                    .map((p) => {
+                      const role = ROLE_BY_ID[p.roleId] || ROLES[0];
+                      const isSelected = p.zone === selectedZone;
+                      return (
+                        <path
+                          key={`cov-${p.zone}`}
+                          d={scaleCourtPath(p.coveragePath)}
+                          fill={role.color}
+                          fillOpacity={isSelected ? 0.28 : 0.12}
+                          stroke={role.color}
+                          strokeOpacity={isSelected ? 0.9 : 0.4}
+                          strokeWidth={isSelected ? 2 : 1.25}
+                          strokeLinejoin="round"
+                        />
+                      );
+                    })}
+                </g>
+              )}
+
+              {/* Allowed Standing Zone region coloring */}
+              {overlapBounds && (
+                <rect
+                  x={30 + (overlapBounds.minX / 100) * 300}
+                  y={30 + (overlapBounds.minY / 100) * 300}
+                  width={Math.max(0, ((overlapBounds.maxX - overlapBounds.minX) / 100) * 300)}
+                  height={Math.max(0, ((overlapBounds.maxY - overlapBounds.minY) / 100) * 300)}
+                  fill="#22d3ee"
+                  fillOpacity="0.08"
+                />
+              )}
+
+              {/* Court border, 10-foot / 3m Attack line, and Net */}
+              <rect x="30" y="30" width="300" height="300" rx="4" fill="none" stroke="#cbd5e1" strokeWidth="2.5" />
+              <line x1="30" y1="130" x2="330" y2="130" stroke="#94a3b8" strokeWidth="2" />
+              <line x1="20" y1="30" x2="340" y2="30" stroke="#38bdf8" strokeWidth="5" strokeLinecap="round" />
+              <text x="180" y="20" textAnchor="middle" fill="#38bdf8" fontSize="11" fontWeight="800" letterSpacing="2">
+                NET
+              </text>
+
+              {/* Faint Boundary Guidelines */}
+              {overlapBounds && (
+                <g>
+                  {overlapBounds.vLines.map((vx, i) => (
+                    <line
+                      key={`v-${i}`}
+                      x1={30 + (vx / 100) * 300}
+                      y1={30}
+                      x2={30 + (vx / 100) * 300}
+                      y2={330}
+                      stroke="#f59e0b"
+                      strokeWidth="1.5"
+                      strokeDasharray="3 3"
+                      opacity="0.38"
+                    />
+                  ))}
+                  {overlapBounds.hLines.map((hy, i) => (
+                    <line
+                      key={`h-${i}`}
+                      x1={30}
+                      y1={30 + (hy / 100) * 300}
+                      x2={330}
+                      y2={30 + (hy / 100) * 300}
+                      stroke="#38bdf8"
+                      strokeWidth="1.5"
+                      strokeDasharray="3 3"
+                      opacity="0.38"
+                    />
+                  ))}
+                </g>
+              )}
+
+              {/* Overlap Relationship Lines */}
+              {overlapLines.map((line, i) => (
+                <line
+                  key={i}
+                  x1={30 + (line.a.x / 100) * 300}
+                  y1={30 + (line.a.y / 100) * 300}
+                  x2={30 + (line.b.x / 100) * 300}
+                  y2={30 + (line.b.y / 100) * 300}
+                  stroke={line.kind === 'lr' ? '#f59e0b' : '#38bdf8'}
+                  strokeWidth="2"
+                  strokeDasharray="4 4"
+                  opacity="0.75"
+                />
+              ))}
+
+              {/* Target Correct Radius in Quiz Feedback */}
+              {effectiveMode === 'quiz' && quizFeedback && (
+                <circle
+                  cx={30 + (quizFeedback.target.x / 100) * 300}
+                  cy={30 + (quizFeedback.target.y / 100) * 300}
+                  r={66}
+                  fill="#10b981"
+                  fillOpacity="0.12"
+                  stroke="#10b981"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 4"
+                />
+              )}
+
+              {/* Pre-Serve destination ghost rings & transition path arrows (rendered below players) */}
+              {preServePaths.length > 0 && (
+                <g pointerEvents="none">
+                  {preServePaths.map((arrow) => {
+                    const noneSelected = selectedZone == null;
+                    const arrowOpacity = noneSelected ? 0.72 : arrow.isSelected ? 0.95 : 0.35;
+                    const arrowWidth = noneSelected ? 2.5 : arrow.isSelected ? 3 : 2;
+                    return (
+                      <g key={`arrow-${arrow.zone}`} opacity={arrowOpacity}>
+                        {arrow.isSelected && (
+                          <circle
+                            cx={arrow.ex}
+                            cy={arrow.ey}
+                            r="15"
+                            fill={arrow.color}
+                            fillOpacity="0.12"
+                            stroke={arrow.color}
+                            strokeWidth="1.5"
+                            strokeDasharray="3 3"
+                            opacity="0.85"
+                          />
+                        )}
+                        <path
+                          d={arrow.d}
+                          fill="none"
+                          stroke={arrow.color}
+                          strokeWidth={arrowWidth}
+                          strokeLinecap="round"
+                          markerEnd={`url(#preServeArrowHead-${arrow.zone})`}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
+              {/* Players */}
+              {Object.values(positions).map((p) => {
+                const isTargetQuizHidden =
+                  effectiveMode === 'quiz' && p.zone === quizQuestion.targetZone && !quizFeedback;
+                if (isTargetQuizHidden) return null;
+
+                const cx = 30 + (p.x / 100) * 300;
+                const cy = 30 + (p.y / 100) * 300;
+                const role = ROLE_BY_ID[p.roleId] || ROLES[0];
+                const isSelected = p.zone === selectedZone;
+
+                return (
+                  <g
+                    key={p.zone}
+                    onClick={(ev) => {
+                      if (effectiveMode === 'explore') {
+                        ev.stopPropagation();
+                        setSelectedRole((prev) => (prev === p.roleId ? null : p.roleId));
+                      }
+                    }}
+                    className={effectiveMode === 'explore' ? 'cursor-pointer' : ''}
+                  >
+                    {isSelected && (
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r="24"
+                        fill="none"
+                        stroke={role.color}
+                        strokeWidth="2.5"
+                        opacity="0.75"
+                      />
+                    )}
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r="18"
+                      fill={isSelected ? role.color : '#0f172a'}
+                      stroke={role.color}
+                      strokeWidth="2.5"
+                    />
+                    <text
+                      x={cx}
+                      y={cy + 4}
+                      textAnchor="middle"
+                      fill={isSelected ? '#020617' : '#f8fafc'}
+                      fontSize="11"
+                      fontWeight="800"
+                    >
+                      {p.tag}
+                    </text>
+                    <text
+                      x={cx}
+                      y={cy + 29}
+                      textAnchor="middle"
+                      fill="#94a3b8"
+                      fontSize="8.5"
+                      fontWeight="700"
+                    >
+                      Z{p.zone}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* User Placed Pin in Quiz Mode */}
+              {effectiveMode === 'quiz' && placedPoint && (
+                <g>
+                  <circle
+                    cx={30 + (placedPoint.x / 100) * 300}
+                    cy={30 + (placedPoint.y / 100) * 300}
+                    r="18"
+                    fill={
+                      quizFeedback
+                        ? quizFeedback.isCorrect
+                          ? '#10b981'
+                          : '#f43f5e'
+                        : '#38bdf8'
+                    }
+                    fillOpacity="0.9"
+                    stroke="#ffffff"
+                    strokeWidth="2.5"
+                  />
+                  <text
+                    x={30 + (placedPoint.x / 100) * 300}
+                    y={30 + (placedPoint.y / 100) * 300 + 4}
+                    textAnchor="middle"
+                    fill="#020617"
+                    fontSize="11"
+                    fontWeight="800"
+                  >
+                    {positions[quizQuestion.targetZone]?.tag}
+                  </text>
+                </g>
+              )}
+            </svg>
+          </div>
+
+          <p className="text-xs text-slate-400 text-center">
+            {effectiveMode === 'explore'
+              ? 'Tap any player on the court to inspect their zone and overlap rules.'
+              : quizFeedback
+                ? 'Green ring shows the ideal target zone.'
+                : 'Tap on the court to place your player, then check your spot.'}
+          </p>
+        </div>
+
+        {/* Right: Controls & Coaching Notes */}
+        <div className="lg:col-span-5 space-y-4">
+          {effectiveMode === 'explore' ? (
+            <>
+              {/* Rotation Picker */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Select Rotation
+                  </h2>
+                  <span className="text-xs text-cyan-300 font-semibold">
+                    Setter in Zone {rotationMeta.setterZone}
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {[1, 2, 3, 4, 5, 6].map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => setRotationNum(num)}
+                      className={`rounded-xl py-2 text-xs font-bold border transition cursor-pointer ${
+                        rotationNum === num
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                      }`}
+                    >
+                      R{num}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">{rotationMeta.summary}</p>
+              </div>
+
+              {/* Phase Picker */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Game Phase
+                </h2>
+                <div className="space-y-2.5">
+                  {PHASE_GROUPS.map((groupName) => (
+                    <div key={groupName} className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        {groupName}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {PHASES.filter((ph) => ph.group === groupName).map((ph) => (
+                          <button
+                            key={ph.id}
+                            type="button"
+                            onClick={() => setPhaseId(ph.id)}
+                            className={`rounded-xl px-2 py-1.5 text-xs font-semibold border transition cursor-pointer ${
+                              phaseId === ph.id
+                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {ph.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400">{phaseMeta.description}</p>
+              </div>
+
+              {/* Position Focus & Tip */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Highlight Position
+                  </h2>
+                  {selectedRole && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRole(null)}
+                      className="text-[11px] font-semibold text-slate-400 hover:text-white transition cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ROLES.map((r) => {
+                    const isSelected = selectedRole === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setSelectedRole((prev) => (prev === r.id ? null : r.id))}
+                        className={`rounded-xl px-2.5 py-2 text-xs font-semibold border transition cursor-pointer ${
+                          isSelected
+                            ? r.bg
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {r.short} · {r.label.split(' ')[0]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activePlayerInfo ? (
+                  <div className="rounded-xl border border-slate-700/80 bg-slate-950/90 p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">
+                        {ROLE_BY_ID[activePlayerInfo.roleId]?.label}
+                        {activePlayerInfo.tag === 'L' ? ' (Libero in Back Row)' : ''}
+                      </span>
+                      <span className="text-[11px] font-mono text-cyan-300">
+                        Zone {activePlayerInfo.zone} ({isBackRowZone(activePlayerInfo.zone) ? 'Back' : 'Front'})
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{activePlayerInfo.tip}</p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    Select a player on the court or a position above to highlight their role and coaching tip.
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            /* Interactive Quiz Panel (only when clinic is running) */
+            <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Rotation Challenge
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-slate-200 font-semibold">
+                    <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                    {quizStats.correct}/{quizStats.total}
+                  </span>
+                  <span className="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2 py-1 text-emerald-300 font-semibold">
+                    Streak: {quizStats.streak}
+                  </span>
+                </div>
+              </div>
+
+              {/* Filter by Position */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Practice Position
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuizFocusRole('ALL');
+                      handleStartNewQuestion('ALL');
+                    }}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
+                      quizFocusRole === 'ALL'
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    All
+                  </button>
+                  {ROLES.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        setQuizFocusRole(r.id);
+                        handleStartNewQuestion(r.id);
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
+                        quizFocusRole === r.id
+                          ? r.bg
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {r.short}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Prompt */}
+              <div className="rounded-xl border border-slate-700 bg-slate-950 p-4 space-y-1">
+                <div className="text-xs text-slate-400">
+                  {rotationMeta.name} · {phaseMeta.label}
+                </div>
+                <div className="text-base font-bold text-white">
+                  Where does{' '}
+                  <span className="text-cyan-300">
+                    {ROLE_BY_ID[quizQuestion.targetRoleId]?.label} (
+                    {positions[quizQuestion.targetZone]?.tag})
+                  </span>{' '}
+                  stand?
+                </div>
+                <div className="text-xs text-slate-400">
+                  Starting Zone: Zone {quizQuestion.targetZone} (
+                  {isBackRowZone(quizQuestion.targetZone) ? 'Back Row' : 'Front Row'})
+                </div>
+              </div>
+
+              {/* Feedback */}
+              {quizFeedback ? (
+                <div
+                  className={`rounded-xl border p-4 space-y-2 ${
+                    quizFeedback.isCorrect
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+                      : 'border-rose-500/40 bg-rose-500/10 text-rose-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold text-sm">
+                    {quizFeedback.isCorrect ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        Spot on!
+                      </>
+                    ) : (
+                      <>
+                        <XCircle className="w-4 h-4 text-rose-400" />
+                        {quizFeedback.overlapFaults.length > 0 ? 'Overlap Fault!' : 'Slightly off position'}
+                      </>
+                    )}
+                  </div>
+                  {quizFeedback.overlapFaults.length > 0 && (
+                    <ul className="list-disc pl-5 text-xs space-y-1 text-rose-200">
+                      {quizFeedback.overlapFaults.map((f, i) => (
+                        <li key={i}>{f}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="text-xs text-slate-200 leading-relaxed">{quizFeedback.target.tip}</p>
+                  <button
+                    type="button"
+                    onClick={() => handleStartNewQuestion()}
+                    className="mt-2 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 text-xs transition cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Next Question
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!placedPoint}
+                    onClick={handleSubmitPlacement}
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold py-2.5 text-xs transition cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Check My Spot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlacedPoint(null)}
+                    disabled={!placedPoint}
+                    className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+                    title="Clear pin"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-start gap-2 text-[11px] text-slate-400 pt-1">
+                <HelpCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-500" />
+                <span>
+                  In Serve Receive, your spot is checked for both accuracy and legal overlap against adjacent teammates.
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

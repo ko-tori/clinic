@@ -541,6 +541,178 @@ export function generateRoundRobinMatchups(numTeams = 4) {
 }
 
 /**
+ * Dynamic 8-game Open Gym format for 4 teams:
+ *  R1: T1 vs T2 (21)
+ *  R2: T3 vs T4 (21)
+ *  R3: Winner(R1) vs Winner(R2) (21)
+ *  R4: Loser(R1) vs Loser(R2) (21)
+ *  R5: T1 vs whoever T1 hasn't played yet (21)
+ *  R6: T2 vs whoever T2 hasn't played yet (21)
+ *  R7: T1 vs T2 (25)
+ *  R8: T3 vs T4 (25)
+ * Falls back to standard round-robin when numTeams !== 4.
+ */
+export function generateDynamicOpenGymMatchups(numTeams = 4, matches = []) {
+  const chronological = [...(matches || [])].sort((a, b) =>
+    String(a.played_at || '').localeCompare(String(b.played_at || ''))
+  );
+
+  const isPair = (m, a, b) =>
+    (Number(m.team_a) === a && Number(m.team_b) === b) ||
+    (Number(m.team_a) === b && Number(m.team_b) === a);
+
+  const getOutcome = (m) => {
+    if (!m) return { winner: null, loser: null };
+    const sA = Number(m.score_a);
+    const sB = Number(m.score_b);
+    if (sA > sB) return { winner: Number(m.team_a), loser: Number(m.team_b) };
+    if (sB > sA) return { winner: Number(m.team_b), loser: Number(m.team_a) };
+    return { winner: null, loser: null };
+  };
+
+  if (numTeams !== 4) {
+    return generateRoundRobinMatchups(numTeams).map((m, idx) => ({
+      id: `rr-${idx + 1}`,
+      round: m.round,
+      teamA: m.teamA,
+      teamB: m.teamB,
+      label: `R${m.round}: T${m.teamA} vs T${m.teamB}`,
+      defaultWinningScore: 21,
+      ready: true,
+      played: chronological.some((rec) => isPair(rec, m.teamA, m.teamB)),
+    }));
+  }
+
+  const pair12Matches = chronological.filter((m) => isPair(m, 1, 2));
+  const pair34Matches = chronological.filter((m) => isPair(m, 3, 4));
+  const r1Match = pair12Matches[0] || null;
+  const r2Match = pair34Matches[0] || null;
+
+  const { winner: r1Winner, loser: r1Loser } = getOutcome(r1Match);
+  const { winner: r2Winner, loser: r2Loser } = getOutcome(r2Match);
+
+  // Track actual recorded opponents for T1 and T2
+  const opponentsOf = (team) => {
+    const set = new Set();
+    for (const m of chronological) {
+      if (Number(m.team_a) === team) set.add(Number(m.team_b));
+      else if (Number(m.team_b) === team) set.add(Number(m.team_a));
+    }
+    return set;
+  };
+
+  const t1Played = opponentsOf(1);
+  const t2Played = opponentsOf(2);
+
+  // R5: T1 vs whoever T1 has not played yet from {3, 4}
+  let r5Opp = null;
+  if (t1Played.has(3) && !t1Played.has(4)) {
+    r5Opp = 4;
+  } else if (t1Played.has(4) && !t1Played.has(3)) {
+    r5Opp = 3;
+  } else if (r1Winner && r2Winner && r2Loser) {
+    r5Opp = r1Winner === 1 ? r2Loser : r2Winner;
+  }
+
+  // R6: T2 vs whoever T2 has not played yet from {3, 4}
+  let r6Opp = null;
+  if (t2Played.has(3) && !t2Played.has(4)) {
+    r6Opp = 4;
+  } else if (t2Played.has(4) && !t2Played.has(3)) {
+    r6Opp = 3;
+  } else if (r1Winner && r2Winner && r2Loser) {
+    r6Opp = r1Winner === 2 ? r2Loser : r2Winner;
+  }
+
+  return [
+    {
+      id: 'r1',
+      round: 1,
+      teamA: 1,
+      teamB: 2,
+      label: 'R1: T1 vs T2',
+      defaultWinningScore: 21,
+      ready: true,
+      played: pair12Matches.length >= 1,
+    },
+    {
+      id: 'r2',
+      round: 2,
+      teamA: 3,
+      teamB: 4,
+      label: 'R2: T3 vs T4',
+      defaultWinningScore: 21,
+      ready: true,
+      played: pair34Matches.length >= 1,
+    },
+    {
+      id: 'r3',
+      round: 3,
+      teamA: r1Winner,
+      teamB: r2Winner,
+      label: `R3: ${r1Winner ? `T${r1Winner}` : 'W(R1)'} vs ${r2Winner ? `T${r2Winner}` : 'W(R2)'}`,
+      defaultWinningScore: 21,
+      ready: Boolean(r1Winner && r2Winner),
+      played: Boolean(
+        r1Winner && r2Winner && chronological.some((m) => isPair(m, r1Winner, r2Winner))
+      ),
+    },
+    {
+      id: 'r4',
+      round: 4,
+      teamA: r1Loser,
+      teamB: r2Loser,
+      label: `R4: ${r1Loser ? `T${r1Loser}` : 'L(R1)'} vs ${r2Loser ? `T${r2Loser}` : 'L(R2)'}`,
+      defaultWinningScore: 21,
+      ready: Boolean(r1Loser && r2Loser),
+      played: Boolean(
+        r1Loser && r2Loser && chronological.some((m) => isPair(m, r1Loser, r2Loser))
+      ),
+    },
+    {
+      id: 'r5',
+      round: 5,
+      teamA: 1,
+      teamB: r5Opp,
+      label: `R5: T1 vs ${r5Opp ? `T${r5Opp}` : 'TBD'}`,
+      defaultWinningScore: 21,
+      ready: Boolean(r5Opp),
+      played: Boolean(r5Opp && chronological.some((m) => isPair(m, 1, r5Opp))),
+    },
+    {
+      id: 'r6',
+      round: 6,
+      teamA: 2,
+      teamB: r6Opp,
+      label: `R6: T2 vs ${r6Opp ? `T${r6Opp}` : 'TBD'}`,
+      defaultWinningScore: 21,
+      ready: Boolean(r6Opp),
+      played: Boolean(r6Opp && chronological.some((m) => isPair(m, 2, r6Opp))),
+    },
+    {
+      id: 'r7',
+      round: 7,
+      teamA: 1,
+      teamB: 2,
+      label: 'R7: T1 vs T2',
+      defaultWinningScore: 25,
+      ready: true,
+      played: pair12Matches.length >= 2,
+    },
+    {
+      id: 'r8',
+      round: 8,
+      teamA: 3,
+      teamB: 4,
+      label: 'R8: T3 vs T4',
+      defaultWinningScore: 25,
+      ready: true,
+      played: pair34Matches.length >= 2,
+    },
+  ];
+}
+
+/**
  * Returns the winning team number if either team has reached `winning_score`
  * and leads by at least 2 points; otherwise returns null.
  */

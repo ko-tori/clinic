@@ -17,12 +17,15 @@ import {
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
-import { isNameIncomplete } from './lib/clinicAlgorithms';
+import { isNameIncomplete, isClinicSessionRunning } from './lib/clinicAlgorithms';
+import { unsubscribeBrowserFromPush } from './lib/pushNotifications';
 import ClinicSignup from './components/clinic/ClinicSignup';
 import AdminLogin from './components/AdminLogin';
 import PlayerLogin from './components/PlayerLogin';
 import PlayerProfile from './components/PlayerProfile';
 import CcucLogo from './components/CcucLogo';
+import AdminTabBar from './components/AdminTabBar';
+import ConfirmDialogHost from './components/ConfirmDialogHost';
 
 const ClinicAdminSessionsTab = lazy(() =>
   import('./components/clinic/ClinicAdminSessionsTab')
@@ -39,15 +42,18 @@ const AdminAuditLogTab = lazy(() =>
 const IntermediateRequirements = lazy(() =>
   import('./components/clinic/IntermediateRequirements')
 );
+const RotationSimulator = lazy(() =>
+  import('./components/clinic/RotationSimulator')
+);
+const ScrimmageModifierWheel = lazy(() =>
+  import('./components/clinic/ScrimmageModifierWheel')
+);
 const OpenGymSignup = lazy(() => import('./components/opengym/OpenGymSignup'));
 const OpenGymAdminLotteryTab = lazy(() =>
   import('./components/opengym/OpenGymAdminLotteryTab')
 );
 const OpenGymAdminPlayersTab = lazy(() =>
   import('./components/opengym/OpenGymAdminPlayersTab')
-);
-const OpenGymAdminTeamsTab = lazy(() =>
-  import('./components/opengym/OpenGymAdminTeamsTab')
 );
 const AdminManagersPanel = lazy(() => import('./components/AdminManagersPanel'));
 const AdminActivityLogTab = lazy(() => import('./components/AdminActivityLogTab'));
@@ -61,6 +67,8 @@ const ROUTE_TITLES = {
   login: 'Player Login · CCUC',
   profile: 'My Profile · CCUC',
   requirements: 'Intermediate Requirements · CCUC Clinic',
+  rotations: '5-1 Rotation Simulator · CCUC Clinic',
+  wheel: 'Scrimmage Modifier Wheel · CCUC Clinic',
   bingo: 'CCUC Clinic Bingo',
 };
 
@@ -87,6 +95,12 @@ function getRouteFromPath(rawPath) {
   if (path.endsWith('/requirements') || path.endsWith('/requirements/index.html')) {
     return 'requirements';
   }
+  if (path.endsWith('/rotations') || path.endsWith('/rotations/index.html')) {
+    return 'rotations';
+  }
+  if (path.endsWith('/wheel') || path.endsWith('/wheel/index.html')) {
+    return 'wheel';
+  }
   return 'clinic';
 }
 
@@ -95,7 +109,7 @@ function getBasePath(initialPath) {
     .replace(/\/index\.html$/, '')
     .replace(/\/+$/, '');
   const stripped = cleaned.replace(
-    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements)$/,
+    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements|rotations|wheel)$/,
     ''
   );
   return stripped ? `${stripped}/` : '/';
@@ -109,6 +123,8 @@ function getRoutePath(basePath, target) {
   if (target === 'login') return `${basePath}login/`;
   if (target === 'profile') return `${basePath}profile/`;
   if (target === 'requirements') return `${basePath}requirements/`;
+  if (target === 'rotations') return `${basePath}rotations/`;
+  if (target === 'wheel') return `${basePath}wheel/`;
   if (target === 'bingo') return `${basePath}bingo/`;
   return basePath;
 }
@@ -126,6 +142,31 @@ export default function App() {
   const basePath = useMemo(() => getBasePath(window.location.pathname), []);
   const [pathname, setPathname] = useState(() => window.location.pathname);
   const route = useMemo(() => getRouteFromPath(pathname), [pathname]);
+  const clinicStore = useMemo(() => createClinicStore(), []);
+  const [activeClinicSession, setActiveClinicSession] = useState(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    let active = true;
+    clinicStore
+      .getPublicState()
+      .then((res) => {
+        if (active) setActiveClinicSession(res?.session || null);
+      })
+      .catch(() => {
+        if (active) setActiveClinicSession(null);
+      });
+    const interval = setInterval(() => setNowTick(Date.now()), 60000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [clinicStore, route]);
+
+  const isClinicRunning = useMemo(
+    () => isClinicSessionRunning(activeClinicSession, new Date(nowTick)),
+    [activeClinicSession, nowTick]
+  );
 
   useEffect(() => {
     const onPopState = () => setPathname(window.location.pathname);
@@ -150,20 +191,45 @@ export default function App() {
     [basePath]
   );
 
+  const routeHref = useCallback(
+    (target, search = '') => `${getRoutePath(basePath, target)}${search || ''}`,
+    [basePath]
+  );
+
   // Bingo has its own standalone full-screen theme
   if (route === 'bingo') {
     return (
       <Suspense fallback={<LoadingSpinner label="Loading Clinic Bingo..." />}>
-        <BingoApp />
+        <BingoApp
+          isClinicRunning={isClinicRunning}
+          clinicSession={activeClinicSession}
+          onNavigate={navigate}
+          routeHref={routeHref}
+        />
       </Suspense>
     );
   }
 
-  return <UnifiedApp route={route} basePath={basePath} navigate={navigate} />;
+  return (
+    <UnifiedApp
+      route={route}
+      basePath={basePath}
+      navigate={navigate}
+      clinicStore={clinicStore}
+      activeClinicSession={activeClinicSession}
+      isClinicRunning={isClinicRunning}
+    />
+  );
 }
 
-function UnifiedApp({ route, basePath, navigate }) {
-  const clinicStore = useMemo(() => createClinicStore(), []);
+function UnifiedApp({
+  route,
+  basePath,
+  navigate,
+  clinicStore,
+  activeClinicSession,
+  isClinicRunning,
+}) {
   const openGymStore = useMemo(() => createOpenGymStore(), []);
 
   const routeHref = useCallback(
@@ -182,7 +248,15 @@ function UnifiedApp({ route, basePath, navigate }) {
 
   const [lastSection, setLastSection] = useState(() => {
     if (route === 'opengym' || route === 'opengym-admin') return 'opengym';
-    if (route === 'clinic' || route === 'clinic-admin' || route === 'requirements') return 'clinic';
+    if (
+      route === 'clinic' ||
+      route === 'clinic-admin' ||
+      route === 'requirements' ||
+      route === 'rotations' ||
+      route === 'wheel'
+    ) {
+      return 'clinic';
+    }
     try {
       const params = new URLSearchParams(window.location.search);
       const hint = params.get('from') || params.get('next') || '';
@@ -203,7 +277,13 @@ function UnifiedApp({ route, basePath, navigate }) {
       } catch {
         // ignore
       }
-    } else if (route === 'clinic' || route === 'clinic-admin' || route === 'requirements') {
+    } else if (
+      route === 'clinic' ||
+      route === 'clinic-admin' ||
+      route === 'requirements' ||
+      route === 'rotations' ||
+      route === 'wheel'
+    ) {
       setLastSection('clinic');
       try {
         window.sessionStorage.setItem('ccuc_last_section', 'clinic');
@@ -224,6 +304,7 @@ function UnifiedApp({ route, basePath, navigate }) {
   // Shared auth state (cookie-backed across all routes)
   const [playerSession, setPlayerSession] = useState(null);
   const [playerProfileName, setPlayerProfileName] = useState(null); // null = not yet loaded
+  const [hasUnseenPromotion, setHasUnseenPromotion] = useState(false);
   const [clinicAdminSession, setClinicAdminSession] = useState(null);
   const [openGymAdminSession, setOpenGymAdminSession] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -268,11 +349,12 @@ function UnifiedApp({ route, basePath, navigate }) {
     };
   }, [clinicStore, openGymStore]);
 
-  // Fetch player's saved name whenever signed in so we can flag missing/incomplete names
+  // Fetch player's saved name & promotion status whenever signed in
   useEffect(() => {
     let active = true;
     if (!playerSession) {
       setPlayerProfileName(null);
+      setHasUnseenPromotion(false);
       return;
     }
     clinicStore
@@ -281,6 +363,7 @@ function UnifiedApp({ route, basePath, navigate }) {
         if (!active) return;
         if (res?.ok) {
           setPlayerProfileName(res.player?.name || '');
+          setHasUnseenPromotion(Boolean(res.player?.has_unseen_promotion));
         }
       })
       .catch(() => {});
@@ -350,9 +433,11 @@ function UnifiedApp({ route, basePath, navigate }) {
   }, [isOpenGymAdminRoute, openGymAdminSession, refreshOpenGymDashboard]);
 
   const handleAccountDeleted = async () => {
+    await unsubscribeBrowserFromPush().catch(() => {});
     await clinicStore.signOutPlayer().catch(() => {});
     setPlayerSession(null);
     setPlayerProfileName(null);
+    setHasUnseenPromotion(false);
     setClinicAdminSession(null);
     setOpenGymAdminSession(null);
     setClinicDashboard(null);
@@ -361,8 +446,14 @@ function UnifiedApp({ route, basePath, navigate }) {
     navigate('clinic');
   };
   const handleSignOut = async () => {
+    const endpoint = await unsubscribeBrowserFromPush().catch(() => null);
+    if (endpoint && playerSession) {
+      await clinicStore.deleteMyPushSubscription(endpoint).catch(() => {});
+    }
     await clinicStore.signOutPlayer();
     setPlayerSession(null);
+    setPlayerProfileName(null);
+    setHasUnseenPromotion(false);
     setClinicAdminSession(null);
     setOpenGymAdminSession(null);
     setClinicDashboard(null);
@@ -459,23 +550,49 @@ function UnifiedApp({ route, basePath, navigate }) {
                   <a
                     href={routeHref('profile', isOpenGymSection ? '?from=opengym' : '')}
                     onClick={onNavClick('profile', isOpenGymSection ? '?from=opengym' : '')}
-                    title={needsFullName ? 'Please set your full name in your profile' : 'My Profile'}
-                    aria-label={needsFullName ? 'My Profile (action needed)' : 'My Profile'}
+                    title={
+                      hasUnseenPromotion
+                        ? "You've been promoted to Intermediate! Visit your profile"
+                        : needsFullName
+                          ? 'Please set your full name in your profile'
+                          : 'My Profile'
+                    }
+                    aria-label={
+                      hasUnseenPromotion
+                        ? 'My Profile (promoted to Intermediate)'
+                        : needsFullName
+                          ? 'My Profile (action needed)'
+                          : 'My Profile'
+                    }
                     className={`relative inline-flex items-center gap-1.5 rounded-lg p-2 sm:px-3 sm:py-1.5 text-xs font-semibold transition ${
-                      needsFullName
-                        ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                        : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                      hasUnseenPromotion
+                        ? 'border border-violet-400/60 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30'
+                        : needsFullName
+                          ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                          : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                     }`}
                   >
                     <User className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     <span className="hidden sm:inline">My Profile</span>
-                    {needsFullName && (
+                    {(hasUnseenPromotion || needsFullName) && (
                       <span
                         className="absolute -top-0.5 -right-0.5 sm:static sm:ml-0.5 flex h-2 w-2"
-                        aria-label="Action needed: set your full name"
+                        aria-label={
+                          hasUnseenPromotion
+                            ? 'New promotion notice on your profile'
+                            : 'Action needed: set your full name'
+                        }
                       >
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
+                        <span
+                          className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                            hasUnseenPromotion ? 'bg-violet-400' : 'bg-amber-400'
+                          }`}
+                        />
+                        <span
+                          className={`relative inline-flex rounded-full h-2 w-2 ${
+                            hasUnseenPromotion ? 'bg-violet-400' : 'bg-amber-400'
+                          }`}
+                        />
                       </span>
                     )}
                   </a>
@@ -512,26 +629,30 @@ function UnifiedApp({ route, basePath, navigate }) {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm">
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-50 sm:max-w-sm pointer-events-none">
           <div
-            className={`rounded-xl border px-4 py-3 text-sm shadow-2xl flex items-center gap-2.5 ${
+            className={`pointer-events-auto rounded-xl border px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm shadow-2xl flex items-start gap-2.5 ${
               toast.type === 'error'
                 ? 'border-rose-500/40 bg-rose-950/95 text-rose-100'
                 : 'border-emerald-500/40 bg-emerald-950/95 text-emerald-100'
             }`}
           >
             {toast.type === 'error' ? (
-              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
             )}
-            <span>{toast.message}</span>
+            <span className="min-w-0 flex-1 break-words leading-snug">{toast.message}</span>
           </div>
         </div>
       )}
 
       {/* Main Route Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8">
+      <main
+        className={`flex-1 max-w-6xl w-full mx-auto px-4 ${
+          isAnyAdminRoute ? 'pt-0 pb-8' : 'py-8'
+        }`}
+      >
         {needsFullName && !isAnyAdminRoute && route !== 'profile' && route !== 'login' && (
           <div className="max-w-2xl mx-auto mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-100">
@@ -559,6 +680,23 @@ function UnifiedApp({ route, basePath, navigate }) {
               store={clinicStore}
               playerSession={playerSession}
               onNavigate={navigate}
+              routeHref={routeHref}
+              isClinicRunning={isClinicRunning}
+            />
+          ) : route === 'rotations' ? (
+            <RotationSimulator
+              isClinicRunning={isClinicRunning}
+              clinicSession={activeClinicSession}
+              onNavigate={navigate}
+              routeHref={routeHref}
+            />
+          ) : route === 'wheel' ? (
+            <ScrimmageModifierWheel
+              isClinicRunning={isClinicRunning}
+              isAdmin={Boolean(clinicAdminSession)}
+              clinicSession={activeClinicSession}
+              onNavigate={navigate}
+              routeHref={routeHref}
             />
           ) : route === 'opengym' ? (
             <OpenGymSignup
@@ -632,6 +770,7 @@ function UnifiedApp({ route, basePath, navigate }) {
                 onSignOut={handleSignOut}
                 onAccountDeleted={handleAccountDeleted}
                 onNameUpdated={(nextName) => setPlayerProfileName(nextName)}
+                onPromotionAcknowledged={() => setHasUnseenPromotion(false)}
                 onNavigate={navigate}
                 routeHref={routeHref}
               />
@@ -655,113 +794,56 @@ function UnifiedApp({ route, basePath, navigate }) {
                 }}
               />
             ) : (
-              <div className="space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setClinicAdminTab('sessions')}
-                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                        clinicAdminTab === 'sessions'
-                          ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Calendar className="w-4 h-4" />
-                      {isClinicHostOnly ? 'Hosted Clinic' : 'Clinic Weeks & Lottery'}
-                    </button>
-
-                    {!isClinicHostOnly && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setClinicAdminTab('players')}
-                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                            clinicAdminTab === 'players'
-                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <Users className="w-4 h-4" />
-                          Manage Players
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setClinicAdminTab('promotions')}
-                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                            clinicAdminTab === 'promotions'
-                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <ArrowUpCircle className="w-4 h-4" />
-                          Feedback
-                          {(() => {
-                            const pendingCount = (clinicDashboard?.promotionRequests || []).filter(
+              <div className="space-y-3 sm:space-y-6">
+                <AdminTabBar
+                  activeTab={clinicAdminTab}
+                  onSelectTab={setClinicAdminTab}
+                  onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
+                  refreshing={loadingClinicDash}
+                  tabs={[
+                    {
+                      id: 'sessions',
+                      label: isClinicHostOnly ? 'Hosted Clinic' : 'Clinic Weeks & Lottery',
+                      mobileLabel: isClinicHostOnly ? 'Clinic' : 'Weeks',
+                      icon: Calendar,
+                    },
+                    ...(!isClinicHostOnly
+                      ? [
+                          {
+                            id: 'players',
+                            label: 'Manage Players',
+                            mobileLabel: 'Players',
+                            icon: Users,
+                          },
+                          {
+                            id: 'promotions',
+                            label: 'Feedback',
+                            icon: ArrowUpCircle,
+                            badge: (clinicDashboard?.promotionRequests || []).filter(
                               (r) => r.status === 'pending'
-                            ).length;
-                            return pendingCount > 0 ? (
-                              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none">
-                                {pendingCount}
-                              </span>
-                            ) : null;
-                          })()}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setClinicAdminTab('activity')}
-                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                            clinicAdminTab === 'activity'
-                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <Activity className="w-4 h-4" />
-                          Activity Log
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setClinicAdminTab('audit')}
-                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                            clinicAdminTab === 'audit'
-                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <FileText className="w-4 h-4" />
-                          Audit Log
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setClinicAdminTab('admins')}
-                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                            clinicAdminTab === 'admins'
-                              ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                              : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <ShieldCheck className="w-4 h-4" />
-                          Admins
-                        </button>
-                      </>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => refreshClinicDashboard(selectedClinicSessionId)}
-                    className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 hover:bg-slate-800 transition"
-                    title="Refresh dashboard"
-                  >
-                    <RefreshCw
-                      className={`w-4 h-4 ${loadingClinicDash ? 'animate-spin' : ''}`}
-                    />
-                  </button>
-                </div>
+                            ).length,
+                          },
+                          {
+                            id: 'activity',
+                            label: 'Activity Log',
+                            mobileLabel: 'Activity',
+                            icon: Activity,
+                          },
+                          {
+                            id: 'audit',
+                            label: 'Audit Log',
+                            mobileLabel: 'Audit',
+                            icon: FileText,
+                          },
+                          {
+                            id: 'admins',
+                            label: 'Admins',
+                            icon: ShieldCheck,
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
 
                 {!clinicDashboard ? (
                   <LoadingSpinner label="Loading clinic dashboard..." />
@@ -824,99 +906,44 @@ function UnifiedApp({ route, basePath, navigate }) {
               }}
             />
           ) : (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setOpenGymAdminTab('lottery')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                      openGymAdminTab === 'lottery'
-                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Shuffle className="w-4 h-4" />
-                    Lottery &amp; Sign-Ups
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setOpenGymAdminTab('teams')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                      openGymAdminTab === 'teams'
-                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Scale className="w-4 h-4" />
-                    Teams, Autobalance &amp; Scores
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setOpenGymAdminTab('players')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                      openGymAdminTab === 'players'
-                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Users className="w-4 h-4" />
-                    Players, Blacklist &amp; Notes
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setOpenGymAdminTab('activity')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                      openGymAdminTab === 'activity'
-                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Activity className="w-4 h-4" />
-                    Activity Log
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setOpenGymAdminTab('audit')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                      openGymAdminTab === 'audit'
-                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <FileText className="w-4 h-4" />
-                    Audit Log
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setOpenGymAdminTab('admins')}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                      openGymAdminTab === 'admins'
-                        ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    Admins
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={refreshOpenGymDashboard}
-                  className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 hover:bg-slate-800 transition"
-                  title="Refresh dashboard"
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 ${loadingOpenGymDash ? 'animate-spin' : ''}`}
-                  />
-                </button>
-              </div>
+            <div className="space-y-3 sm:space-y-6">
+              <AdminTabBar
+                activeTab={openGymAdminTab}
+                onSelectTab={setOpenGymAdminTab}
+                onRefresh={refreshOpenGymDashboard}
+                refreshing={loadingOpenGymDash}
+                tabs={[
+                  {
+                    id: 'lottery',
+                    label: 'Lottery, Teams & Scoring',
+                    mobileLabel: 'Session',
+                    icon: Shuffle,
+                  },
+                  {
+                    id: 'players',
+                    label: 'Players, Blacklist & Notes',
+                    mobileLabel: 'Players',
+                    icon: Users,
+                  },
+                  {
+                    id: 'activity',
+                    label: 'Activity Log',
+                    mobileLabel: 'Activity',
+                    icon: Activity,
+                  },
+                  {
+                    id: 'audit',
+                    label: 'Audit Log',
+                    mobileLabel: 'Audit',
+                    icon: FileText,
+                  },
+                  {
+                    id: 'admins',
+                    label: 'Admins',
+                    icon: ShieldCheck,
+                  },
+                ]}
+              />
 
               {!openGymDashboard ? (
                 <LoadingSpinner label="Loading open gym dashboard..." />
@@ -931,13 +958,6 @@ function UnifiedApp({ route, basePath, navigate }) {
                 <OpenGymAdminPlayersTab
                   store={openGymStore}
                   players={openGymDashboard.players}
-                  onRefresh={refreshOpenGymDashboard}
-                  onToast={showToast}
-                />
-              ) : openGymAdminTab === 'teams' ? (
-                <OpenGymAdminTeamsTab
-                  store={openGymStore}
-                  data={openGymDashboard}
                   onRefresh={refreshOpenGymDashboard}
                   onToast={showToast}
                 />
@@ -965,6 +985,7 @@ function UnifiedApp({ route, basePath, navigate }) {
           )}
         </Suspense>
       </main>
+      <ConfirmDialogHost />
     </div>
   );
 }

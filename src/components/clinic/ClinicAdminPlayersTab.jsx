@@ -20,6 +20,7 @@ import {
   hasSessionHappened,
   playerLotteryWeight,
 } from '../../lib/clinicAlgorithms';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 function historyStatusBadge(status, waitlistOrder) {
   switch (status) {
@@ -257,9 +258,12 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
 
   const handleDeletePlayer = async (player) => {
     if (
-      !window.confirm(
-        `Permanently delete ${player.name} (${formatPhone(player.phone)})? This removes their shared player profile across Clinic, Open Gym, and Bingo.`
-      )
+      !(await confirmDialog({
+        title: `Delete ${player.name}?`,
+        message: `Permanently delete ${player.name} (${formatPhone(player.phone)})? This removes their shared player profile across Clinic, Open Gym, and Bingo.`,
+        confirmLabel: 'Delete Player',
+        tone: 'danger',
+      }))
     ) {
       return;
     }

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Scale,
   Trophy,
@@ -14,6 +14,12 @@ import {
   ClipboardList,
   UserPlus,
   Phone,
+  Eye,
+  EyeOff,
+  Maximize2,
+  ChevronDown,
+  ChevronUp,
+  UserMinus,
 } from 'lucide-react';
 import {
   DEFAULT_NUM_TEAMS,
@@ -21,10 +27,12 @@ import {
   autoBalanceTeams,
   calculateMatchRatingUpdate,
   formatPhone,
-  generateRoundRobinMatchups,
+  generateDynamicOpenGymMatchups,
   getLiveGameWinner,
 } from '../../lib/opengymAlgorithms';
 import PlayerSelector from '../PlayerSelector';
+import OpenGymLiveScoreboard from './OpenGymLiveScoreboard';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 const TEAM_COLORS = [
   'border-cyan-500/40 bg-cyan-500/10 text-cyan-300',
@@ -59,10 +67,33 @@ function PositionBadge({ position }) {
   );
 }
 
-export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
+export default function AdminTeamsTab({
+  store,
+  data,
+  onRefresh,
+  onToast,
+  view = 'all',
+}) {
   const { activeSession, signups, matches, players = [], scorers = [] } = data;
-  const [numTeams, setNumTeams] = useState(DEFAULT_NUM_TEAMS);
+  const maxAssignedTeam = useMemo(() => {
+    let maxT = 0;
+    for (const s of signups) {
+      if (s.status === 'selected' && s.team_number && Number(s.team_number) > maxT) {
+        maxT = Number(s.team_number);
+      }
+    }
+    return maxT;
+  }, [signups]);
+  const [numTeams, setNumTeams] = useState(() =>
+    maxAssignedTeam >= 2 ? maxAssignedTeam : DEFAULT_NUM_TEAMS
+  );
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (maxAssignedTeam > numTeams && maxAssignedTeam <= 6) {
+      setNumTeams(maxAssignedTeam);
+    }
+  }, [maxAssignedTeam, numTeams]);
 
   // Per-session scorer management state
   const [selectedNewScorer, setSelectedNewScorer] = useState(null);
@@ -73,12 +104,20 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
   const [teamB, setTeamB] = useState(2);
   const [scoreA, setScoreA] = useState('21');
   const [scoreB, setScoreB] = useState('17');
+  const [selectedChipId, setSelectedChipId] = useState('r1');
 
   // Live game setup state
   const [liveGame, setLiveGame] = useState(data.liveGame || null);
   const [winningScoreMode, setWinningScoreMode] = useState('21'); // '21' | '25' | 'custom'
   const [customWinningScore, setCustomWinningScore] = useState('15');
   const [settingLive, setSettingLive] = useState(false);
+  const [scoreboardOpen, setScoreboardOpen] = useState(false);
+  const [expandedMatchId, setExpandedMatchId] = useState(null);
+
+  const playersByPhone = useMemo(
+    () => Object.fromEntries((players || []).map((p) => [p.phone, p])),
+    [players]
+  );
 
   useEffect(() => {
     setLiveGame(data.liveGame || null);
@@ -88,8 +127,42 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
     if (!activeSession?.id || !store.subscribeToLiveGame) return undefined;
     return store.subscribeToLiveGame(activeSession.id, (next) => {
       setLiveGame(next);
+      if (!next) {
+        setScoreboardOpen(false);
+      }
     });
   }, [activeSession?.id, store]);
+
+  const handleCloseScoreboard = useCallback(() => {
+    setScoreboardOpen(false);
+  }, []);
+
+  const handleUpdateLiveScore = useCallback(
+    async (nextScoreA, nextScoreB) => {
+      if (!activeSession?.id) return;
+      const updated = await store.updateLiveScore(activeSession.id, nextScoreA, nextScoreB);
+      if (updated) {
+        setLiveGame(updated);
+      }
+    },
+    [activeSession?.id, store]
+  );
+
+  const requestFullscreenAndOpenScoreboard = useCallback(() => {
+    const docEl = document.documentElement;
+    const reqFs =
+      docEl.requestFullscreen ||
+      docEl.webkitRequestFullscreen ||
+      docEl.msRequestFullscreen;
+    if (reqFs) {
+      Promise.resolve(reqFs.call(docEl))
+        .then(() => window.screen?.orientation?.lock?.('landscape'))
+        .catch(() => {});
+    } else {
+      Promise.resolve(window.screen?.orientation?.lock?.('landscape')).catch(() => {});
+    }
+    setScoreboardOpen(true);
+  }, []);
 
   const effectiveWinningScore =
     winningScoreMode === 'custom'
@@ -176,7 +249,10 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
     );
   }, [matches, numTeams]);
 
-  const roundRobin = useMemo(() => generateRoundRobinMatchups(numTeams), [numTeams]);
+  const matchupChips = useMemo(
+    () => generateDynamicOpenGymMatchups(numTeams, matches),
+    [numTeams, matches]
+  );
 
   const matchPreview = useMemo(() => {
     const listA = teamBuckets.buckets[teamA] || [];
@@ -216,6 +292,10 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
     }
   };
 
+  const publicVisibility = activeSession?.public_visibility || 'hidden';
+  const hasAssignedTeams = selectedSignups.some((s) => s.team_number != null);
+  const teamsVisible = publicVisibility === 'teams';
+
   const handleClearTeams = async () => {
     setBusy(true);
     try {
@@ -224,10 +304,60 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
         cleared[s.id] = null;
       });
       await store.updateTeamAssignments(cleared);
+      if (publicVisibility === 'teams') {
+        await store.setPublicVisibility(activeSession.id, 'roster');
+      }
       await onRefresh();
       onToast('Cleared all team assignments.');
     } catch (err) {
       onToast(err.message || 'Failed to clear teams.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleTeamsVisible = async (showTeams) => {
+    if (!activeSession) return;
+    const nextVisibility = showTeams ? 'teams' : 'roster';
+    if (showTeams) {
+      const isFromHidden = publicVisibility === 'hidden';
+      const unassignedCount = teamBuckets.unassigned.length;
+      if (isFromHidden || unassignedCount > 0) {
+        const unassignedPhrase = `${unassignedCount} selected player${
+          unassignedCount === 1 ? ' is' : 's are'
+        } still unassigned`;
+        let confirmMsg = '';
+        if (isFromHidden && unassignedCount > 0) {
+          confirmMsg = `Lottery results are currently hidden and ${unassignedPhrase}. Showing teams will also publish the lottery results on the sign-up page. Continue?`;
+        } else if (isFromHidden) {
+          confirmMsg =
+            'Lottery results are currently hidden. Showing teams will also publish the selected roster and waitlist on the sign-up page. Continue?';
+        } else {
+          confirmMsg = `${unassignedPhrase} to a team. Show teams on the sign-up page anyway?`;
+        }
+        if (
+          !(await confirmDialog({
+            title: 'Show Teams?',
+            message: confirmMsg,
+            confirmLabel: 'Show Teams',
+            tone: 'amber',
+          }))
+        ) {
+          return;
+        }
+      }
+    }
+    setBusy(true);
+    try {
+      await store.setPublicVisibility(activeSession.id, nextVisibility);
+      await onRefresh();
+      onToast(
+        showTeams
+          ? 'Teams are now visible on the sign-up page!'
+          : 'Teams hidden on the sign-up page (roster remains visible).'
+      );
+    } catch (err) {
+      onToast(err.message || 'Failed to update team visibility.', 'error');
     } finally {
       setBusy(false);
     }
@@ -426,11 +556,114 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
     }
   };
 
+  const handleOpenScoreboard = async () => {
+    if (!activeSession) return;
+    if (liveGame) {
+      requestFullscreenAndOpenScoreboard();
+      return;
+    }
+    if (Number(teamA) === Number(teamB)) {
+      onToast('Select two different teams before opening the scoreboard.', 'error');
+      return;
+    }
+    const targetScore =
+      winningScoreMode === 'custom'
+        ? Math.round(Number(customWinningScore))
+        : Number(winningScoreMode);
+    if (!targetScore || Number.isNaN(targetScore) || targetScore < 1 || targetScore > 99) {
+      onToast('Enter a valid winning score between 1 and 99.', 'error');
+      return;
+    }
+    requestFullscreenAndOpenScoreboard();
+    setSettingLive(true);
+    try {
+      const next = await store.setLiveGame(activeSession.id, {
+        teamA: Number(teamA),
+        teamB: Number(teamB),
+        winningScore: targetScore,
+      });
+      setLiveGame(next);
+    } catch (err) {
+      setScoreboardOpen(false);
+      onToast(err.message || 'Failed to start live scoreboard.', 'error');
+    } finally {
+      setSettingLive(false);
+    }
+  };
+
+  const handleRecordLiveMatch = async (liveScoreA, liveScoreB) => {
+    if (!activeSession || !liveGame) return;
+    const tA = Number(liveGame.team_a);
+    const tB = Number(liveGame.team_b);
+    if (tA === tB) {
+      throw new Error('Team A and Team B must be different teams.');
+    }
+    const listA = teamBuckets.buckets[tA] || [];
+    const listB = teamBuckets.buckets[tB] || [];
+    if (listA.length === 0 || listB.length === 0) {
+      throw new Error('Both teams must have at least 1 player assigned.');
+    }
+    const sA = Number(liveScoreA);
+    const sB = Number(liveScoreB);
+    if (Number.isNaN(sA) || Number.isNaN(sB) || sA < 0 || sB < 0 || sA === sB) {
+      throw new Error('Enter valid non-tied scores.');
+    }
+
+    const match = await store.recordMatch({
+      sessionId: activeSession.id,
+      teamA: tA,
+      teamB: tB,
+      scoreA: sA,
+      scoreB: sB,
+      teamAPlayers: listA.map((s) => s.player),
+      teamBPlayers: listB.map((s) => s.player),
+    });
+    await onRefresh();
+    onToast(
+      `Match recorded (Team ${tA} ${sA}–${sB} Team ${tB}). Ratings updated (${
+        match.rating_delta_a >= 0 ? '+' : ''
+      }${match.rating_delta_a} / ${match.rating_delta_b >= 0 ? '+' : ''}${
+        match.rating_delta_b
+      }).`
+    );
+  };
+
+  const handleRemovePlayerFromMatch = async (match, phone, teamNum) => {
+    const playerName = playersByPhone[phone]?.name || formatPhone(phone);
+    if (
+      !(await confirmDialog({
+        title: `Remove ${playerName} from Match?`,
+        message: `Remove ${playerName} from Team ${teamNum} in Team ${match.team_a} (${match.score_a}) – (${match.score_b}) Team ${match.team_b}?\n\nTheir match count and rating change will be reverted, and the remaining players' rating changes for this match will be recalculated.`,
+        confirmLabel: 'Remove Player',
+        tone: 'danger',
+      }))
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await store.removePlayerFromMatch(match.id, phone);
+      await onRefresh();
+      onToast(
+        `Removed ${res.playerName} from Team ${res.removedTeam}. Recalculated deltas: ${
+          res.deltaA >= 0 ? '+' : ''
+        }${res.deltaA} / ${res.deltaB >= 0 ? '+' : ''}${res.deltaB}.`
+      );
+    } catch (err) {
+      onToast(err.message || 'Failed to remove player from match.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteMatch = async (match) => {
     if (
-      !window.confirm(
-        `Undo match Team ${match.team_a} (${match.score_a}) vs Team ${match.team_b} (${match.score_b}) and revert all player rating changes?`
-      )
+      !(await confirmDialog({
+        title: 'Undo Match?',
+        message: `Undo match Team ${match.team_a} (${match.score_a}) vs Team ${match.team_b} (${match.score_b}) and revert all player rating changes?`,
+        confirmLabel: 'Undo Match',
+        tone: 'danger',
+      }))
     ) {
       return;
     }
@@ -460,65 +693,141 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
     );
   }
 
+  const showTeamsSection = view === 'all' || view === 'teams';
+  const showScoringSection = view === 'all' || view === 'scoring';
+
   return (
     <div className="space-y-6">
-      {/* Top Team Builder Controls */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
-            <Scale className="w-5 h-5 text-cyan-400" />
-            Team Arrangement & Autobalance
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            {selectedSignups.length} selected players · Drag players between teams or use
-            Autobalance · Rating spread:{' '}
-            <strong className="text-cyan-300">{ratingSpread} pts</strong> · Hidden on public
-            sign-up page until start time
-            {swapSource && (
-              <span className="ml-2 text-amber-300">
-                · Click another player to swap with {swapSource.player?.name}
-              </span>
-            )}
-          </p>
-        </div>
+      {showTeamsSection && (
+        <>
+          {/* Top Team Builder Controls */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-white flex flex-wrap items-center gap-2">
+                <Scale className="w-5 h-5 text-cyan-400" />
+                Team Arrangement & Autobalance
+                {view === 'all' && hasAssignedTeams && (
+                  teamsVisible ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                      <Eye className="w-3 h-3" />
+                      Teams Public
+                    </span>
+                  ) : publicVisibility === 'roster' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                      <EyeOff className="w-3 h-3" />
+                      Teams Hidden
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                      <EyeOff className="w-3 h-3" />
+                      Roster &amp; Teams Hidden
+                    </span>
+                  )
+                )}
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {selectedSignups.length} selected players · Drag players between teams or use
+                Autobalance · Rating spread:{' '}
+                <strong className="text-cyan-300">{ratingSpread} pts</strong> ·{' '}
+                {teamsVisible
+                  ? 'Visible on public sign-up page'
+                  : 'Hidden on public sign-up page until you click Confirm and Show Teams'}
+                {swapSource && (
+                  <span className="ml-2 text-amber-300">
+                    · Click another player to swap with {swapSource.player?.name}
+                  </span>
+                )}
+              </p>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="flex items-center gap-2 text-xs text-slate-400">
-            Teams:
-            <select
-              value={numTeams}
-              onChange={(e) => setNumTeams(Number(e.target.value))}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-cyan-500 focus:outline-none"
-            >
-              {[2, 3, 4, 5, 6].map((n) => (
-                <option key={n} value={n}>
-                  {n} Teams
-                </option>
-              ))}
-            </select>
-          </label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {view === 'all' && hasAssignedTeams && (
+                teamsVisible ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleToggleTeamsVisible(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+                  >
+                    <EyeOff className="w-4 h-4" />
+                    Hide Teams
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleToggleTeamsVisible(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shadow-lg shadow-emerald-500/15"
+                  >
+                    <Eye className="w-4 h-4" />
+                    Show Teams
+                  </button>
+                )
+              )}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleAutoBalance}
-            className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-lg shadow-cyan-500/15"
-          >
-            <Sparkles className="w-4 h-4" />
-            Autobalance by Rating
-          </button>
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                Teams:
+                <select
+                  value={numTeams}
+                  onChange={(e) => setNumTeams(Number(e.target.value))}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  {[2, 3, 4, 5, 6].map((n) => (
+                    <option key={n} value={n}>
+                      {n} Teams
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleClearTeams}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700 transition"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Clear
-          </button>
-        </div>
-      </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleAutoBalance}
+                className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-lg shadow-cyan-500/15"
+              >
+                <Sparkles className="w-4 h-4" />
+                Autobalance by Rating
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleClearTeams}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700 transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Clear
+              </button>
+            </div>
+          </div>
+
+          {/* Hidden Teams Banner */}
+          {view === 'all' && hasAssignedTeams && !teamsVisible && (
+            <div className="rounded-2xl border border-violet-500/40 bg-violet-500/10 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <EyeOff className="w-5 h-5 text-violet-300 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    Teams Are Currently Hidden on the Sign-Up Page
+                  </p>
+                  <p className="text-xs text-violet-200/85 mt-0.5">
+                    Finalize team assignments below, then click <strong>Show Teams</strong> when
+                    you&apos;re ready for players to see their teams.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleToggleTeamsVisible(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shrink-0"
+              >
+                <Eye className="w-4 h-4" />
+                Show Teams
+              </button>
+            </div>
+          )}
 
       {/* Unassigned Players Pool (also acts as a drop zone to bench a player) */}
       {(teamBuckets.unassigned.length > 0 || draggingSignup?.team_number) && (
@@ -719,9 +1028,37 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
           );
         })}
       </div>
+        </>
+      )}
 
       {/* Matchup Score Recorder + Standings */}
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+      {showScoringSection && (
+        <>
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-amber-400" />
+                Live Scoring &amp; Match Recorder
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {liveGame
+                  ? `Live matchup: Team ${liveGame.team_a} (${liveGame.score_a}) – (${liveGame.score_b}) Team ${liveGame.team_b} · First to ${liveGame.winning_score}`
+                  : 'Set a live matchup or open the fullscreen scoreboard to track scores and record matches.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={settingLive || busy}
+              onClick={handleOpenScoreboard}
+              className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 transition shadow-lg shadow-cyan-500/20"
+            >
+              <Maximize2 className="w-4 h-4" />
+              {liveGame ? 'Open Fullscreen Scoreboard' : `Open Fullscreen Scoreboard (T${teamA} vs T${teamB})`}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         {/* Record Matchup Form */}
         <form
           onSubmit={handleRecordMatch}
@@ -730,41 +1067,67 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
           <div className="flex items-center justify-between">
             <h3 className="text-base font-semibold text-white flex items-center gap-2">
               <Trophy className="w-5 h-5 text-amber-400" />
-              Record Matchup Score (First to 21)
+              Record Matchup Score (First to {effectiveWinningScore || 21})
             </h3>
             <span className="text-xs text-slate-400">Updates hidden ratings</span>
           </div>
 
-          {/* Round-Robin Quick Pickers */}
+          {/* Dynamic Matchup Quick Pickers */}
           <div className="space-y-1.5">
             <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-              Quick-Fill Round Robin Matchups
+              Quick-Fill Matchups
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {roundRobin.map((m, idx) => {
-                const active = Number(teamA) === m.teamA && Number(teamB) === m.teamB;
+              {matchupChips.map((m) => {
+                const active =
+                  m.ready &&
+                  selectedChipId === m.id &&
+                  Number(teamA) === m.teamA &&
+                  Number(teamB) === m.teamB;
                 const isLiveMatchup =
+                  m.ready &&
                   liveGame &&
                   Number(liveGame.team_a) === m.teamA &&
-                  Number(liveGame.team_b) === m.teamB;
+                  Number(liveGame.team_b) === m.teamB &&
+                  Number(liveGame.winning_score || 21) === m.defaultWinningScore;
                 return (
                   <button
-                    key={idx}
+                    key={m.id}
                     type="button"
+                    disabled={!m.ready}
+                    title={
+                      !m.ready
+                        ? 'Record R1 and R2 results first to unlock this matchup'
+                        : `${m.label} (first to ${m.defaultWinningScore})`
+                    }
                     onClick={() => {
+                      if (!m.ready) return;
+                      setSelectedChipId(m.id);
                       setTeamA(m.teamA);
                       setTeamB(m.teamB);
+                      setWinningScoreMode(String(m.defaultWinningScore));
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                      active
-                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
-                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                      !m.ready
+                        ? 'border-slate-800 bg-slate-950/50 text-slate-500 cursor-not-allowed'
+                        : active
+                          ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                          : m.played
+                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:border-emerald-400/60'
+                            : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
                     }`}
                   >
-                    {isLiveMatchup && (
+                    {isLiveMatchup ? (
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    ) : m.played ? (
+                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                    ) : null}
+                    <span>{m.label}</span>
+                    {m.defaultWinningScore === 25 && (
+                      <span className="rounded bg-amber-500/20 border border-amber-400/30 px-1 py-0.2 text-[10px] font-bold text-amber-200 leading-tight">
+                        25
+                      </span>
                     )}
-                    R{m.round}: T{m.teamA} vs T{m.teamB}
                   </button>
                 );
               })}
@@ -846,7 +1209,15 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={requestFullscreenAndOpenScoreboard}
+                    className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 transition"
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                    Fullscreen Scoreboard
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1092,43 +1463,133 @@ export default function AdminTeamsTab({ store, data, onRefresh, onToast }) {
                 No matches recorded yet for this session.
               </p>
             ) : (
-              <div className="divide-y divide-slate-800/80 max-h-64 overflow-y-auto pr-1 space-y-1">
-                {matches.map((m) => (
-                  <div
-                    key={m.id}
-                    className="pt-2 first:pt-0 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-slate-100">
-                        Team {m.team_a}{' '}
-                        <span className="text-emerald-300">{m.score_a}</span> –{' '}
-                        <span className="text-emerald-300">{m.score_b}</span> Team{' '}
-                        {m.team_b}
+              <div className="divide-y divide-slate-800/80 max-h-[28rem] overflow-y-auto pr-1 space-y-2">
+                {matches.map((m) => {
+                  const phonesA = Array.isArray(m.team_a_player_phones)
+                    ? m.team_a_player_phones
+                    : [];
+                  const phonesB = Array.isArray(m.team_b_player_phones)
+                    ? m.team_b_player_phones
+                    : [];
+                  const isExpanded = expandedMatchId === m.id;
+                  return (
+                    <div key={m.id} className="pt-2.5 first:pt-0 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-100">
+                            Team {m.team_a}{' '}
+                            <span className="text-emerald-300">{m.score_a}</span> –{' '}
+                            <span className="text-emerald-300">{m.score_b}</span> Team{' '}
+                            {m.team_b}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Avg {Number(m.team_a_avg_rating).toFixed(0)} vs{' '}
+                            {Number(m.team_b_avg_rating).toFixed(0)} · Δ{' '}
+                            {Number(m.rating_delta_a) >= 0 ? '+' : ''}
+                            {m.rating_delta_a} / {Number(m.rating_delta_b) >= 0 ? '+' : ''}
+                            {m.rating_delta_b}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedMatchId((prev) => (prev === m.id ? null : m.id))
+                            }
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                              isExpanded
+                                ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                                : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600 hover:text-white'
+                            }`}
+                            title="View or remove players from this match"
+                          >
+                            <Users className="w-3 h-3" />
+                            <span>{phonesA.length + phonesB.length}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteMatch(m)}
+                            className="rounded p-1.5 text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
+                            title="Undo match & revert ratings"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-400">
-                        Avg {Number(m.team_a_avg_rating).toFixed(0)} vs{' '}
-                        {Number(m.team_b_avg_rating).toFixed(0)} · Δ{' '}
-                        {Number(m.rating_delta_a) >= 0 ? '+' : ''}
-                        {m.rating_delta_a} / {Number(m.rating_delta_b) >= 0 ? '+' : ''}
-                        {m.rating_delta_b}
-                      </div>
+
+                      {isExpanded && (
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {[
+                            { teamNum: m.team_a, phones: phonesA },
+                            { teamNum: m.team_b, phones: phonesB },
+                          ].map(({ teamNum, phones }) => (
+                            <div key={teamNum} className="space-y-1.5">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                Team {teamNum} ({phones.length})
+                              </div>
+                              <div className="space-y-1">
+                                {phones.map((ph) => {
+                                  const name = playersByPhone[ph]?.name || formatPhone(ph);
+                                  const isLastOnTeam = phones.length <= 1;
+                                  return (
+                                    <div
+                                      key={ph}
+                                      className="flex items-center justify-between gap-1.5 rounded-lg border border-slate-800/80 bg-slate-900/70 px-2 py-1"
+                                    >
+                                      <span className="text-[11px] text-slate-200 truncate">
+                                        {name}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={busy || isLastOnTeam}
+                                        onClick={() =>
+                                          handleRemovePlayerFromMatch(m, ph, teamNum)
+                                        }
+                                        title={
+                                          isLastOnTeam
+                                            ? 'Cannot remove the last player on a team — delete the match instead'
+                                            : `Remove ${name} from this match & recalculate ratings`
+                                        }
+                                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-30 disabled:cursor-not-allowed transition shrink-0"
+                                      >
+                                        <UserMinus className="w-3 h-3" />
+                                        Remove
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleDeleteMatch(m)}
-                      className="rounded p-1.5 text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
-                      title="Undo match & revert ratings"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
       </div>
+        </>
+      )}
+
+      {scoreboardOpen && liveGame && (
+        <OpenGymLiveScoreboard
+          liveGame={liveGame}
+          onUpdateScore={handleUpdateLiveScore}
+          onRecordMatch={handleRecordLiveMatch}
+          onClose={handleCloseScoreboard}
+        />
+      )}
     </div>
   );
 }

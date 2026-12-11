@@ -51,6 +51,21 @@ function createSupabaseStore() {
     }
   }
 
+  async function dispatchPushNotification(payload) {
+    try {
+      const { data, error } = await supabase.functions.invoke('send-push-notification', {
+        body: payload,
+      });
+      if (error) {
+        console.warn('[push] send-push-notification error:', error, payload);
+      } else if (data && data.ok === false && !data.skipped) {
+        console.warn('[push] send-push-notification rejected:', data, payload);
+      }
+    } catch (err) {
+      console.warn('[push] send-push-notification failed:', err, payload);
+    }
+  }
+
   return {
     isDemo: false,
 
@@ -220,6 +235,39 @@ function createSupabaseStore() {
       return data;
     },
 
+    async updateMyNotificationPreferences(prefs) {
+      const { data, error } = await supabase.rpc('update_my_notification_preferences', {
+        p_prefs: prefs,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async acknowledgeMyPromotion() {
+      const { data, error } = await supabase.rpc('acknowledge_my_promotion');
+      if (error) throw error;
+      return data;
+    },
+
+    async saveMyPushSubscription({ endpoint, p256dh, auth, userAgent }) {
+      const { data, error } = await supabase.rpc('save_my_push_subscription', {
+        p_endpoint: endpoint,
+        p_p256dh: p256dh,
+        p_auth: auth,
+        p_user_agent: userAgent || null,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async deleteMyPushSubscription(endpoint) {
+      const { data, error } = await supabase.rpc('delete_my_push_subscription', {
+        p_endpoint: endpoint,
+      });
+      if (error) throw error;
+      return data;
+    },
+
     async requestIntermediatePromotion(note = '') {
       const { data, error } = await supabase.rpc('request_intermediate_promotion', {
         p_note: note || '',
@@ -260,6 +308,15 @@ function createSupabaseStore() {
             note: note || '',
           },
         });
+
+        if (reqRow?.player_phone) {
+          dispatchPushNotification({
+            type: 'feedback_results',
+            playerPhone: reqRow.player_phone,
+            action,
+            eventKey: `feedback:${requestId}:${action}`,
+          });
+        }
       }
       return data;
     },
@@ -582,13 +639,31 @@ function createSupabaseStore() {
           host_phone: data.host_phone,
         },
       });
+
+      const opensNow =
+        Boolean(data.is_open) &&
+        (!data.signup_opens_at || new Date(data.signup_opens_at).getTime() <= Date.now()) &&
+        (!data.signup_closes_at || new Date(data.signup_closes_at).getTime() > Date.now());
+      if (opensNow) {
+        const notifType =
+          data.level === 'Intermediate'
+            ? 'intermediate_clinic_signup'
+            : 'beginner_clinic_signup';
+        dispatchPushNotification({
+          type: notifType,
+          sessionId: data.id,
+          sessionTitle: data.title,
+          sessionDate: data.session_date,
+          eventKey: `${notifType}:${data.id}`,
+        });
+      }
       return data;
     },
 
     async setActiveSession(sessionId) {
       const { data: targetSess } = await supabase
         .from('clinic_sessions')
-        .select('id, title, session_date')
+        .select('id, title, session_date, level, is_open, signup_opens_at, signup_closes_at')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -615,6 +690,24 @@ function createSupabaseStore() {
         targetLabel: label,
         summary: `Set "${label}" as the active clinic week`,
       });
+
+      const isNowOpen =
+        Boolean(targetSess?.is_open) &&
+        (!targetSess?.signup_opens_at || new Date(targetSess.signup_opens_at).getTime() <= Date.now()) &&
+        (!targetSess?.signup_closes_at || new Date(targetSess.signup_closes_at).getTime() > Date.now());
+      if (isNowOpen) {
+        const notifType =
+          targetSess?.level === 'Intermediate'
+            ? 'intermediate_clinic_signup'
+            : 'beginner_clinic_signup';
+        dispatchPushNotification({
+          type: notifType,
+          sessionId,
+          sessionTitle: targetSess?.title || '',
+          sessionDate: targetSess?.session_date || '',
+          eventKey: `${notifType}:${sessionId}`,
+        });
+      }
     },
 
     async updateSession(sessionId, patch) {
@@ -652,6 +745,33 @@ function createSupabaseStore() {
         summary,
         metadata: { before: before || null, patch },
       });
+
+      const wasOpen =
+        Boolean(before?.is_open) &&
+        (!before?.signup_opens_at || new Date(before.signup_opens_at).getTime() <= Date.now()) &&
+        (!before?.signup_closes_at || new Date(before.signup_closes_at).getTime() > Date.now());
+      const nextIsOpen = patch.is_open !== undefined ? Boolean(patch.is_open) : Boolean(before?.is_open);
+      const nextOpensAt = patch.signup_opens_at !== undefined ? patch.signup_opens_at : before?.signup_opens_at;
+      const nextClosesAt = patch.signup_closes_at !== undefined ? patch.signup_closes_at : before?.signup_closes_at;
+      const isNowOpen =
+        nextIsOpen &&
+        (!nextOpensAt || new Date(nextOpensAt).getTime() <= Date.now()) &&
+        (!nextClosesAt || new Date(nextClosesAt).getTime() > Date.now());
+
+      if (!wasOpen && isNowOpen) {
+        const nextLevel = patch.level || before?.level || 'Beginner';
+        const notifType =
+          nextLevel === 'Intermediate'
+            ? 'intermediate_clinic_signup'
+            : 'beginner_clinic_signup';
+        dispatchPushNotification({
+          type: notifType,
+          sessionId,
+          sessionTitle: patch.title || before?.title || '',
+          sessionDate: patch.session_date || before?.session_date || '',
+          eventKey: `${notifType}:${sessionId}`,
+        });
+      }
     },
 
     async deleteSession(sessionId) {
@@ -1058,6 +1178,16 @@ function createSupabaseStore() {
         summary: `${nextVisible ? 'Published' : 'Hid'} Intermediate lottery results on sign-up page for "${sessLabel}"`,
         metadata: { lottery_results_visible: nextVisible },
       });
+
+      if (nextVisible) {
+        dispatchPushNotification({
+          type: 'beginner_clinic_lottery_results',
+          sessionId,
+          sessionTitle: sess?.title || '',
+          sessionDate: sess?.session_date || '',
+          eventKey: `beginner_clinic_lottery_results:${sessionId}`,
+        });
+      }
     },
 
     async createOrUpdatePlayer({ name, phone, skillLevel }) {
@@ -1133,6 +1263,15 @@ function createSupabaseStore() {
         summary: `Updated player ${displayName}${parts.length ? `: ${parts.join(', ')}` : ''}`,
         metadata: { before: before || null, changes: { name: patch.name, skill_level: skillLevel } },
       });
+
+      if (before?.skill_level !== 'Intermediate' && skillLevel === 'Intermediate') {
+        dispatchPushNotification({
+          type: 'feedback_results',
+          playerPhone: phone,
+          action: 'promote',
+          eventKey: `promotion:${phone}:${patch.updated_at}`,
+        });
+      }
     },
 
     async updatePlayerProfile(phone, { extraTickets, notes }) {
@@ -1214,12 +1353,16 @@ function createSupabaseStore() {
         supabase.from('clinic_admins').select('name, email').limit(1).maybeSingle(),
         supabase.from('players').select('name').eq('phone', phone).maybeSingle(),
       ]);
-      const { error } = await supabase.from('player_profile_notes').insert({
-        player_phone: phone,
-        author_name: adminRow?.name || null,
-        author_email: adminRow?.email || null,
-        note: text,
-      });
+      const { data: insertedNote, error } = await supabase
+        .from('player_profile_notes')
+        .insert({
+          player_phone: phone,
+          author_name: adminRow?.name || null,
+          author_email: adminRow?.email || null,
+          note: text,
+        })
+        .select('id')
+        .single();
       if (error) throw error;
 
       const displayName = playerRow?.name || phone;
@@ -1231,6 +1374,13 @@ function createSupabaseStore() {
         targetLabel: displayName,
         summary: `Added coach note on ${displayName}: "${text.length > 120 ? `${text.slice(0, 120)}…` : text}"`,
         metadata: { phone, note: text },
+      });
+
+      dispatchPushNotification({
+        type: 'feedback_results',
+        playerPhone: phone,
+        action: 'note',
+        eventKey: `profile_note:${insertedNote?.id || Date.now()}`,
       });
     },
 

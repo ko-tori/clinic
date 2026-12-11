@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Lock,
   Unlock,
@@ -19,6 +19,12 @@ import {
   UserMinus,
   Eye,
   EyeOff,
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  MoreHorizontal,
+  Megaphone,
 } from 'lucide-react';
 import {
   DEFAULT_PITY_TICKETS_GAIN,
@@ -35,6 +41,179 @@ import {
   toDateTimeLocalValue,
 } from '../../lib/opengymAlgorithms';
 import PlayerSelector from '../PlayerSelector';
+import OpenGymAdminTeamsTab from './OpenGymAdminTeamsTab';
+import { confirmDialog } from '../../lib/confirmDialog';
+
+function MobileRowActionMenu({ actions = [], disabled = false }) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState(null);
+  const btnRef = React.useRef(null);
+  const menuRef = React.useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    const onPointerDown = (e) => {
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(e.target) &&
+        btnRef.current &&
+        !btnRef.current.contains(e.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  const handleToggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const rect = btnRef.current?.getBoundingClientRect();
+    if (rect) {
+      const menuHeight = actions.length * 38 + 12;
+      const openUpward = rect.bottom + menuHeight > window.innerHeight - 12;
+      setCoords({
+        right: Math.max(12, window.innerWidth - rect.right),
+        top: openUpward ? Math.max(12, rect.top - menuHeight - 6) : rect.bottom + 6,
+      });
+    }
+    setOpen(true);
+  };
+
+  return (
+    <div className="sm:hidden shrink-0">
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={disabled}
+        onClick={handleToggle}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Player actions"
+        className={`inline-flex items-center justify-center rounded-lg border p-1.5 transition disabled:opacity-50 ${
+          open
+            ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-200'
+            : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+        }`}
+      >
+        <MoreHorizontal className="w-4 h-4" />
+      </button>
+
+      {open && coords && (
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ top: coords.top, right: coords.right }}
+          className="fixed z-50 w-44 rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl space-y-1"
+        >
+          {actions.map((action) => {
+            const Icon = action.icon;
+            return (
+              <button
+                key={action.label}
+                type="button"
+                role="menuitem"
+                disabled={disabled}
+                onClick={() => {
+                  setOpen(false);
+                  action.onClick();
+                }}
+                className={`w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition disabled:opacity-50 ${
+                  action.className || 'text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                {Icon && <Icon className="w-3.5 h-3.5 shrink-0" />}
+                <span>{action.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MobileWorkflowNav({
+  publicVisibility,
+  busy,
+  hasAssignedTeams,
+  onConfirmShowLottery,
+  onConfirmShowTeams,
+  onBackToLottery,
+  onBackToTeams,
+}) {
+  return (
+    <div className="sm:hidden flex items-center gap-1.5 shrink-0">
+      {publicVisibility === 'roster' && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onBackToLottery}
+          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+          <span>Lottery</span>
+        </button>
+      )}
+
+      {publicVisibility === 'teams' && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onBackToTeams}
+          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+          <span>Teams</span>
+        </button>
+      )}
+
+      {publicVisibility === 'hidden' && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onConfirmShowLottery}
+          className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-sm shadow-cyan-500/20"
+        >
+          <span>Teams</span>
+          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+        </button>
+      )}
+
+      {publicVisibility === 'roster' && (
+        <button
+          type="button"
+          disabled={busy || !hasAssignedTeams}
+          title={
+            !hasAssignedTeams
+              ? 'Assign or autobalance teams first'
+              : 'Publish teams and open Scoring'
+          }
+          onClick={onConfirmShowTeams}
+          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm shadow-emerald-500/20"
+        >
+          <span>Scoring</span>
+          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 export default function AdminLotteryTab({
   store,
@@ -95,6 +274,18 @@ export default function AdminLotteryTab({
 
   const windowState = getSessionWindowState(activeSession);
   const isEffectivelyOpen = windowState === 'open';
+  const publicVisibility = activeSession?.public_visibility || 'hidden';
+  const hasDrawn = Boolean(activeSession?.lottery_drawn_at);
+  const isLotteryStage = !hasDrawn || publicVisibility === 'hidden';
+  const isDesktopViewport = () =>
+    typeof window !== 'undefined' && window.innerWidth >= 640;
+  const [sessionPanelOpen, setSessionPanelOpen] = useState(
+    () => isLotteryStage && isDesktopViewport()
+  );
+
+  useEffect(() => {
+    setSessionPanelOpen(isLotteryStage && isDesktopViewport());
+  }, [isLotteryStage, activeSession?.id]);
 
   // Group signups by group_id for clean visual display
   const groupedStats = useMemo(() => {
@@ -233,6 +424,43 @@ export default function AdminLotteryTab({
     }
   };
 
+  const handleCopyAnnouncement = async () => {
+    if (!activeSession || groupedStats.selected.length === 0) return;
+
+    let weekday = 'Thursday';
+    let formattedDate = activeSession.session_date || '';
+    const dateParts = String(activeSession.session_date || '')
+      .slice(0, 10)
+      .split('-')
+      .map(Number);
+    if (dateParts.length === 3 && dateParts.every((n) => !Number.isNaN(n) && n > 0)) {
+      const [y, m, d] = dateParts;
+      const localDate = new Date(y, m - 1, d);
+      weekday = localDate.toLocaleDateString('en-US', { weekday: 'long' });
+      formattedDate = `${m}/${d}/${y}`;
+    }
+
+    const sortedNames = groupedStats.selected
+      .slice()
+      .sort((a, b) => (a.player?.name || '').localeCompare(b.player?.name || ''))
+      .map((s, idx) => `${idx + 1}. ${s.player?.name || 'Unknown'}`);
+
+    const lines = [
+      `Hi Everyone! These are the people that have been selected for this ${weekday}, ${formattedDate}:`,
+      '',
+      ...sortedNames,
+      '',
+      `Doors open at 7:00PM ${weekday} for warm up (peppering & kings). Please arrive or communicate tardiness by 7:30PM at the latest! Let me know if you have any questions, thanks! 🙂`,
+    ];
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      onToast('Announcement copied to clipboard!');
+    } catch {
+      onToast('Could not copy to clipboard.', 'error');
+    }
+  };
+
   const runAction = async (fn, successMsg) => {
     setBusy(true);
     try {
@@ -338,45 +566,261 @@ export default function AdminLotteryTab({
     setAddGroupId('');
   };
 
+  const selectedWithTeamsCount = groupedStats.selected.filter(
+    (s) => s.team_number != null
+  ).length;
+  const unassignedSelectedCount = groupedStats.selected.length - selectedWithTeamsCount;
+  const hasAssignedTeams = selectedWithTeamsCount > 0;
+
+  const handleConfirmShowLottery = async () => {
+    if (!activeSession) return;
+    if (
+      await confirmDialog({
+        title: 'Publish Lottery Results?',
+        message:
+          'Confirm and publish lottery results to the sign-up page? Players will immediately see who was selected and waitlisted.',
+        confirmLabel: 'Show Results',
+        tone: 'primary',
+      })
+    ) {
+      runAction(
+        () => store.setPublicVisibility(activeSession.id, 'roster'),
+        'Lottery results are now live! Arrange teams below.'
+      );
+    }
+  };
+
+  const handleConfirmShowTeams = async () => {
+    if (!activeSession) return;
+    if (!hasAssignedTeams) {
+      onToast('Assign or autobalance teams before showing teams.', 'error');
+      return;
+    }
+    if (unassignedSelectedCount > 0) {
+      const msg = `${unassignedSelectedCount} selected player${
+        unassignedSelectedCount === 1 ? ' is' : 's are'
+      } still unassigned to a team. Confirm and show teams on the sign-up page anyway?`;
+      if (
+        !(await confirmDialog({
+          title: 'Unassigned Players Remaining',
+          message: msg,
+          confirmLabel: 'Show Teams Anyway',
+          tone: 'amber',
+        }))
+      ) {
+        return;
+      }
+    }
+    runAction(
+      () => store.setPublicVisibility(activeSession.id, 'teams'),
+      'Teams are now live on the sign-up page! Ready for scoring.'
+    );
+  };
+
+  const handleBackToLottery = () => {
+    if (!activeSession) return;
+    runAction(
+      () => store.setPublicVisibility(activeSession.id, 'hidden'),
+      'Lottery results hidden on the sign-up page.'
+    );
+  };
+
+  const handleBackToTeams = () => {
+    if (!activeSession) return;
+    runAction(
+      () => store.setPublicVisibility(activeSession.id, 'roster'),
+      'Teams hidden on the sign-up page (roster remains visible).'
+    );
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Top Control Panel */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+    <div className="space-y-3 sm:space-y-6">
+      {/* Desktop Session Workflow Controls */}
+      {activeSession && hasDrawn && (
+        <div className="hidden sm:flex rounded-xl border border-cyan-500/30 bg-slate-900/90 px-4 py-2.5 items-center justify-between gap-2 overflow-x-auto flex-nowrap shadow-lg shadow-cyan-950/20">
+          {/* Compact 3-Step Indicator */}
+          <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold shrink-0 whitespace-nowrap">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 ${
+                publicVisibility === 'hidden'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                  : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+              }`}
+            >
+              {publicVisibility !== 'hidden' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+              1. Lottery
+            </span>
+            <ArrowRight className="w-3 h-3 text-slate-600 shrink-0" />
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 ${
+                publicVisibility === 'roster'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                  : publicVisibility === 'teams'
+                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-slate-950 text-slate-400'
+              }`}
+            >
+              {publicVisibility === 'teams' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+              2. Teams
+            </span>
+            <ArrowRight className="w-3 h-3 text-slate-600 shrink-0" />
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 ${
+                publicVisibility === 'teams'
+                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-400'
+              }`}
+            >
+              3. Scoring
+            </span>
+          </div>
+
+          {/* Stage Transition Buttons */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap">
+            {publicVisibility === 'hidden' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmShowLottery}
+                className="inline-flex items-center gap-1.5 rounded-lg sm:rounded-xl bg-cyan-500 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-md shadow-cyan-500/20"
+              >
+                <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span>Confirm and Show Lottery Results</span>
+                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              </button>
+            )}
+
+            {publicVisibility === 'roster' && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleBackToLottery}
+                  title="Go back to Lottery Results and hide roster on sign-up page"
+                  className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">Hide Roster</span>
+                  <span className="hidden sm:inline">Back (Hide Roster)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !hasAssignedTeams}
+                  title={
+                    !hasAssignedTeams
+                      ? 'Assign or autobalance teams first'
+                      : 'Publish teams to the sign-up page and open Scoring'
+                  }
+                  onClick={handleConfirmShowTeams}
+                  className="inline-flex items-center gap-1.5 rounded-lg sm:rounded-xl bg-emerald-500 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-md shadow-emerald-500/20"
+                >
+                  <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span>Confirm and Show Teams</span>
+                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                </button>
+              </>
+            )}
+
+            {publicVisibility === 'teams' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleBackToTeams}
+                title="Go back to Team Creation and hide teams on sign-up page"
+                className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">Hide Teams</span>
+                <span className="hidden sm:inline">Back to Teams (Hide Teams)</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Active Session Control Panel */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 overflow-hidden">
+        <div className="px-3.5 py-2.5 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setSessionPanelOpen((v) => !v)}
+            aria-expanded={sessionPanelOpen}
+            className="flex-1 min-w-0 flex items-center gap-2 text-left hover:opacity-90 transition"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-1">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 shrink-0 inline-flex items-center gap-1">
                 Active Session
-              </label>
+                {sessionPanelOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5 sm:hidden" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 sm:hidden" />
+                )}
+              </span>
+              {activeSession && (
+                <span className="hidden sm:inline text-sm font-semibold text-white truncate">
+                  {activeSession.title} ({formatSessionDate(activeSession.session_date)})
+                </span>
+              )}
               {windowState === 'open' ? (
-                <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                <span className="hidden sm:inline-block rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                   Form Open
                 </span>
               ) : windowState === 'scheduled' ? (
-                <span className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-xs font-semibold text-cyan-300">
+                <span className="hidden sm:inline-block rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
                   Scheduled
                 </span>
               ) : (
-                <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
+                <span className="hidden sm:inline-block rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                   Form Closed
                 </span>
               )}
               {activeSession?.lottery_drawn_at && (
-                activeSession.lottery_results_visible ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-xs font-semibold text-cyan-300">
+                publicVisibility === 'teams' ? (
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                     <Eye className="w-3 h-3" />
-                    Results Public
+                    Teams Public
+                  </span>
+                ) : publicVisibility === 'roster' ? (
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
+                    <Eye className="w-3 h-3" />
+                    Roster Public
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
                     <EyeOff className="w-3 h-3" />
                     Results Hidden
                   </span>
                 )
               )}
             </div>
+            <span className="hidden sm:inline-flex items-center gap-1 text-xs font-medium text-slate-400 shrink-0">
+              <span>{sessionPanelOpen ? 'Collapse' : 'Expand'}</span>
+              {sessionPanelOpen ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </span>
+          </button>
 
-            <div className="flex flex-wrap items-center gap-2">
+          {activeSession && hasDrawn && (
+            <MobileWorkflowNav
+              publicVisibility={publicVisibility}
+              busy={busy}
+              hasAssignedTeams={hasAssignedTeams}
+              onConfirmShowLottery={handleConfirmShowLottery}
+              onConfirmShowTeams={handleConfirmShowTeams}
+              onBackToLottery={handleBackToLottery}
+              onBackToTeams={handleBackToTeams}
+            />
+          )}
+        </div>
+
+        {sessionPanelOpen && (
+          <div className="px-4 pb-4 pt-3 sm:px-5 sm:pb-5 border-t border-slate-800/80 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
               <select
                 value={activeSession?.id || ''}
                 disabled={busy}
@@ -450,37 +894,17 @@ export default function AdminLotteryTab({
               {activeSession && (
                 <button
                   type="button"
-                  onClick={() => setShowAddPlayer((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 transition"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  Add Player
-                </button>
-              )}
-
-              {activeSession && groupedStats.selected.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleCopyRoster}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
-                  title="Copy formatted roster for WhatsApp / group chat"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  Copy Roster
-                </button>
-              )}
-
-              {activeSession && (
-                <button
-                  type="button"
                   disabled={busy}
-                  onClick={() => {
+                  onClick={async () => {
                     if (
-                      window.confirm(
-                        `Permanently delete session "${activeSession.title}" (${formatSessionDate(
+                      await confirmDialog({
+                        title: 'Delete Session?',
+                        message: `Permanently delete session "${activeSession.title}" (${formatSessionDate(
                           activeSession.session_date
-                        )}) and all its signups and matches?`
-                      )
+                        )}) and all its signups and matches?`,
+                        confirmLabel: 'Delete Session',
+                        tone: 'danger',
+                      })
                     ) {
                       runAction(
                         () => store.deleteSession(activeSession.id),
@@ -529,128 +953,6 @@ export default function AdminLotteryTab({
                   </>
                 )}
               </button>
-
-              {/* Run Lottery Button (gated until form is closed) */}
-              {!activeSession.lottery_drawn_at ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  {groupedStats.guaranteedPendingCount > 0 && (() => {
-                    const cap = activeSession.capacity || 32;
-                    const overCap = groupedStats.guaranteedPendingCount > cap;
-                    return (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold ${
-                          overCap
-                            ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
-                            : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                        }`}
-                        title={
-                          overCap
-                            ? `Guaranteed spots (${groupedStats.guaranteedPendingCount}) exceed session capacity (${cap})`
-                            : `${groupedStats.guaranteedPendingCount} of ${cap} spots guaranteed`
-                        }
-                      >
-                        {overCap ? (
-                          <AlertTriangle className="w-3.5 h-3.5 text-rose-300" />
-                        ) : (
-                          <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-                        )}
-                        {groupedStats.guaranteedPendingCount} / {cap} guaranteed
-                      </span>
-                    );
-                  })()}
-
-                  <label
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300"
-                    title="Extra pity tickets awarded to each player who misses the lottery"
-                  >
-                    <span className="text-slate-400">Loss +</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={50}
-                      value={pityGain}
-                      onChange={(e) => setPityGain(e.target.value)}
-                      className="w-11 rounded bg-slate-900 px-1.5 py-0.5 text-center text-xs font-semibold text-cyan-300 focus:outline-none"
-                    />
-                    <span className="text-slate-400">tix</span>
-                  </label>
-
-                  <button
-                    type="button"
-                    disabled={busy || isEffectivelyOpen || signups.length === 0}
-                    title={
-                      isEffectivelyOpen
-                        ? 'Close the sign-up form first to run the lottery'
-                        : 'Pull 32 players using weighted group lottery'
-                    }
-                    onClick={() =>
-                      runAction(
-                        () => store.runLottery(activeSession.id, Number(pityGain)),
-                        `Lottery drawn! Selected up to ${activeSession.capacity} players (winners -1 extra ticket, waitlisted +${Number(pityGain)} extra tickets). Results are hidden on the sign-up page until you click "Show Lottery Results".`
-                      )
-                    }
-                    className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                  >
-                    <Shuffle className="w-4 h-4" />
-                    Run {activeSession.capacity}-Player Lottery
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeSession.lottery_results_visible ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        runAction(
-                          () => store.setLotteryResultsVisible(activeSession.id, false),
-                          'Lottery results hidden on the sign-up page.'
-                        )
-                      }
-                      className="inline-flex items-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/15 px-4 py-2 text-sm font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
-                    >
-                      <EyeOff className="w-4 h-4" />
-                      Hide Lottery Results
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        runAction(
-                          () => store.setLotteryResultsVisible(activeSession.id, true),
-                          'Lottery results are now visible on the sign-up page!'
-                        )
-                      }
-                      className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition"
-                    >
-                      <Eye className="w-4 h-4" />
-                      Show Lottery Results
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          'Reset lottery results for this session back to pending? (Players can be re-drawn.)'
-                        )
-                      ) {
-                        runAction(
-                          () => store.resetLottery(activeSession.id),
-                          'Lottery reset to pending.'
-                        );
-                      }
-                    }}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 transition"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    Reset Lottery
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -688,107 +990,6 @@ export default function AdminLotteryTab({
               </span>
             )}
           </div>
-        )}
-
-        {/* Manual Admin Add Player Form */}
-        {showAddPlayer && activeSession && (
-          <form
-            onSubmit={handleAdminAddPlayer}
-            className="border-t border-slate-800 pt-4 space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                Manually Add Player to Session
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowAddPlayer(false)}
-                className="text-xs text-slate-400 hover:text-slate-200"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  Pick Existing Player
-                </label>
-                <PlayerSelector
-                  players={availableExistingPlayers}
-                  value={players.find((p) => p.phone === addExistingPhone) || null}
-                  onChange={(p) => handleSelectExistingPlayer(p ? p.phone : '')}
-                  placeholder="Search player by name or phone..."
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={addName}
-                  onChange={(e) => setAddName(e.target.value)}
-                  placeholder="Jane Doe"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Phone Number</label>
-                <input
-                  type="tel"
-                  required
-                  value={addPhone}
-                  onChange={(e) => setAddPhone(e.target.value)}
-                  placeholder="(312) 555-1234"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-
-              {activeSession.lottery_drawn_at ? (
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Add As</label>
-                  <select
-                    value={addStatus}
-                    onChange={(e) => setAddStatus(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                  >
-                    <option value="selected">Selected (Playing)</option>
-                    <option value="waitlisted">Waitlisted</option>
-                  </select>
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Group</label>
-                  <select
-                    value={addGroupId}
-                    onChange={(e) => setAddGroupId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                  >
-                    <option value="">New Solo Group</option>
-                    {groupedStats.groups
-                      .map(([gid, mems], idx) => ({ gid, mems, idx }))
-                      .filter((g) => g.mems.length < 4)
-                      .map((g) => (
-                        <option key={g.gid} value={g.gid}>
-                          Join Group #{g.idx + 1} ({g.mems[0]?.player?.name}
-                          {g.mems.length > 1 ? ` +${g.mems.length - 1}` : ''})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
-              >
-                Add to Sign-Up
-              </button>
-            </div>
-          </form>
         )}
 
         {/* Edit Active Session Window Inline Form */}
@@ -935,7 +1136,7 @@ export default function AdminLotteryTab({
         )}
 
         {/* KPI Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+        <div className="grid grid-cols-3 gap-3 pt-1">
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
             <div className="text-xs text-slate-400">Total Sign-Ups</div>
             <div className="mt-1 text-xl font-bold text-white">
@@ -957,14 +1158,262 @@ export default function AdminLotteryTab({
               {groupedStats.waitlisted.length}
             </div>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-xs text-slate-400">Duplicates Deleted</div>
-            <div className="mt-1 text-xl font-bold text-rose-400">
-              {duplicateLogs.length}
-            </div>
-          </div>
         </div>
+          </div>
+        )}
       </div>
+
+      {/* Stage 2: Team Creation UI (when roster is public) */}
+      {hasDrawn && publicVisibility === 'roster' ? (
+        <OpenGymAdminTeamsTab
+          store={store}
+          data={data}
+          onRefresh={onRefresh}
+          onToast={onToast}
+          view="teams"
+        />
+      ) : hasDrawn && publicVisibility === 'teams' ? (
+        /* Stage 3: Scoring UI (when teams are public) */
+        <OpenGymAdminTeamsTab
+          store={store}
+          data={data}
+          onRefresh={onRefresh}
+          onToast={onToast}
+          view="scoring"
+        />
+      ) : (
+        <>
+      {/* Lottery & Roster Action Bar (outside Active Session card, above Selected/Signed-Up Players) */}
+      {activeSession && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddPlayer((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Add Player
+              </button>
+
+              {groupedStats.selected.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCopyRoster}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                    title="Copy formatted roster for WhatsApp / group chat"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy Roster
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyAnnouncement}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 transition"
+                    title="Copy announcement message with selected players list"
+                  >
+                    <Megaphone className="w-3.5 h-3.5" />
+                    Copy Announcement
+                  </button>
+                </>
+              )}
+            </div>
+
+            {!activeSession.lottery_drawn_at ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {groupedStats.guaranteedPendingCount > 0 && (() => {
+                  const cap = activeSession.capacity || 32;
+                  const overCap = groupedStats.guaranteedPendingCount > cap;
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold ${
+                        overCap
+                          ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                          : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                      }`}
+                      title={
+                        overCap
+                          ? `Guaranteed spots (${groupedStats.guaranteedPendingCount}) exceed session capacity (${cap})`
+                          : `${groupedStats.guaranteedPendingCount} of ${cap} spots guaranteed`
+                      }
+                    >
+                      {overCap ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-300" />
+                      ) : (
+                        <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
+                      )}
+                      {groupedStats.guaranteedPendingCount} / {cap} guaranteed
+                    </span>
+                  );
+                })()}
+
+                <label
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300"
+                  title="Extra pity tickets awarded to each player who misses the lottery"
+                >
+                  <span className="text-slate-400">Loss +</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={pityGain}
+                    onChange={(e) => setPityGain(e.target.value)}
+                    className="w-11 rounded bg-slate-900 px-1.5 py-0.5 text-center text-xs font-semibold text-cyan-300 focus:outline-none"
+                  />
+                  <span className="text-slate-400">tix</span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={busy || isEffectivelyOpen || signups.length === 0}
+                  title={
+                    isEffectivelyOpen
+                      ? 'Close the sign-up form first to run the lottery'
+                      : 'Pull 32 players using weighted group lottery'
+                  }
+                  onClick={() =>
+                    runAction(
+                      () => store.runLottery(activeSession.id, Number(pityGain)),
+                      `Lottery drawn! Selected up to ${activeSession.capacity} players (winners -1 extra ticket, waitlisted +${Number(pityGain)} extra tickets). Review the roster below, then click "Confirm and Show Lottery Results".`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                  <Shuffle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  Run {activeSession.capacity}-Player Lottery
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  if (
+                    await confirmDialog({
+                      title: 'Reset Lottery?',
+                      message:
+                        'Reset lottery results for this session back to pending? (Players can be re-drawn.)',
+                      confirmLabel: 'Reset Lottery',
+                      tone: 'amber',
+                    })
+                  ) {
+                    runAction(
+                      () => store.resetLottery(activeSession.id),
+                      'Lottery reset to pending.'
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Lottery
+              </button>
+            )}
+          </div>
+
+          {showAddPlayer && (
+            <form
+              onSubmit={handleAdminAddPlayer}
+              className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                  Manually Add Player to Session
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAddPlayer(false)}
+                  className="text-xs text-slate-400 hover:text-slate-200"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Pick Existing Player
+                  </label>
+                  <PlayerSelector
+                    players={availableExistingPlayers}
+                    value={players.find((p) => p.phone === addExistingPhone) || null}
+                    onChange={(p) => handleSelectExistingPlayer(p ? p.phone : '')}
+                    placeholder="Search player by name or phone..."
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={addName}
+                    onChange={(e) => setAddName(e.target.value)}
+                    placeholder="Jane Doe"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Phone Number</label>
+                  <input
+                    type="tel"
+                    required
+                    value={addPhone}
+                    onChange={(e) => setAddPhone(e.target.value)}
+                    placeholder="(312) 555-1234"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+
+                {activeSession.lottery_drawn_at ? (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Add As</label>
+                    <select
+                      value={addStatus}
+                      onChange={(e) => setAddStatus(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                    >
+                      <option value="selected">Selected (Playing)</option>
+                      <option value="waitlisted">Waitlisted</option>
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Group</label>
+                    <select
+                      value={addGroupId}
+                      onChange={(e) => setAddGroupId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                    >
+                      <option value="">New Solo Group</option>
+                      {groupedStats.groups
+                        .map(([gid, mems], idx) => ({ gid, mems, idx }))
+                        .filter((g) => g.mems.length < 4)
+                        .map((g) => (
+                          <option key={g.gid} value={g.gid}>
+                            Join Group #{g.idx + 1} ({g.mems[0]?.player?.name}
+                            {g.mems.length > 1 ? ` +${g.mems.length - 1}` : ''})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
+                >
+                  Add to Sign-Up
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
 
       {/* Lottery Results OR Pending Groups */}
       {activeSession?.lottery_drawn_at ? (
@@ -1012,6 +1461,56 @@ export default function AdminLotteryTab({
                       <div className="divide-y divide-slate-800/70">
                         {grp.members.map((s) => {
                           runningIdx += 1;
+                          const handleWaitlist = () =>
+                            runAction(
+                              () => store.moveToWaitlist(s.id),
+                              `Moved ${s.player?.name} to the waitlist.`
+                            );
+                          const handleLate = async () => {
+                            if (s.marked_late_at) {
+                              if (
+                                !(await confirmDialog({
+                                  title: 'Undo Late Mark?',
+                                  message: `Undo "Late" mark for ${s.player?.name}? This will revert 1 Open Gym warning.`,
+                                  confirmLabel: 'Undo Late',
+                                  tone: 'amber',
+                                }))
+                              ) {
+                                return;
+                              }
+                              runAction(
+                                () => store.undoMarkPlayerLate(s.id),
+                                `Undid late mark for ${s.player?.name}.`
+                              );
+                              return;
+                            }
+                            const curr = s.player?.late_withdrawal_warnings ?? 0;
+                            const next = curr + 1;
+                            const warnNote =
+                              curr >= 2
+                                ? `\n\nWARNING: ${s.player?.name} already has ${curr} warnings — this will trigger an automatic 4-week blacklist!`
+                                : '';
+                            if (
+                              !(await confirmDialog({
+                                title: `Mark ${s.player?.name} Late?`,
+                                message: `Mark ${s.player?.name} as late (30+ min past start without communication)? This adds +1 Open Gym warning (${curr} → ${next}).${warnNote}`,
+                                confirmLabel: curr >= 2 ? 'Mark Late (Blacklist)' : 'Mark Late',
+                                tone: curr >= 2 ? 'danger' : 'amber',
+                              }))
+                            ) {
+                              return;
+                            }
+                            runAction(async () => {
+                              const res = await store.markSelectedPlayerLate(s.id);
+                              onToast(
+                                res?.blacklisted
+                                  ? `Marked ${s.player?.name} as late (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
+                                  : `Marked ${s.player?.name} as late (warning #${res?.warnings ?? next}).`
+                              );
+                            });
+                          };
+                          const handleDrop = () => setDropConfirmSignup(s);
+
                           return (
                             <div
                               key={s.id}
@@ -1024,23 +1523,18 @@ export default function AdminLotteryTab({
                                   </span>
                                   {s.player?.name}
                                 </div>
-                                <div className="text-xs text-slate-400">
+                                <div className="hidden sm:block text-xs text-slate-400">
                                   {formatPhone(s.player?.phone)} · Rating{' '}
                                   <span className="text-cyan-300 font-medium">
                                     {Math.round(Number(s.player?.rating || 1500))}
                                   </span>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="hidden sm:flex items-center gap-1.5 shrink-0">
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() =>
-                                    runAction(
-                                      () => store.moveToWaitlist(s.id),
-                                      `Moved ${s.player?.name} to the waitlist.`
-                                    )
-                                  }
+                                  onClick={handleWaitlist}
                                   className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25 transition"
                                   title="Move to waitlist"
                                 >
@@ -1050,43 +1544,7 @@ export default function AdminLotteryTab({
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => {
-                                    if (s.marked_late_at) {
-                                      if (
-                                        !window.confirm(
-                                          `Undo "Late" mark for ${s.player?.name}? This will revert 1 Open Gym warning.`
-                                        )
-                                      ) {
-                                        return;
-                                      }
-                                      runAction(
-                                        () => store.undoMarkPlayerLate(s.id),
-                                        `Undid late mark for ${s.player?.name}.`
-                                      );
-                                      return;
-                                    }
-                                    const curr = s.player?.late_withdrawal_warnings ?? 0;
-                                    const next = curr + 1;
-                                    const warnNote =
-                                      curr >= 2
-                                        ? `\n\nWARNING: ${s.player?.name} already has ${curr} warnings — this will trigger an automatic 4-week blacklist!`
-                                        : '';
-                                    if (
-                                      !window.confirm(
-                                        `Mark ${s.player?.name} as late (30+ min past start without communication)? This adds +1 Open Gym warning (${curr} → ${next}).${warnNote}`
-                                      )
-                                    ) {
-                                      return;
-                                    }
-                                    runAction(async () => {
-                                      const res = await store.markSelectedPlayerLate(s.id);
-                                      onToast(
-                                        res?.blacklisted
-                                          ? `Marked ${s.player?.name} as late (warning #${res.warnings} — auto-blacklisted for 4 weeks).`
-                                          : `Marked ${s.player?.name} as late (warning #${res?.warnings ?? next}).`
-                                      );
-                                    });
-                                  }}
+                                  onClick={handleLate}
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                                     s.marked_late_at
                                       ? 'border-orange-400/50 bg-orange-500/25 text-orange-200 hover:bg-orange-500/35'
@@ -1104,7 +1562,7 @@ export default function AdminLotteryTab({
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => setDropConfirmSignup(s)}
+                                  onClick={handleDrop}
                                   className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25 transition"
                                   title="Mark player as dropped"
                                 >
@@ -1112,6 +1570,29 @@ export default function AdminLotteryTab({
                                   Drop
                                 </button>
                               </div>
+                              <MobileRowActionMenu
+                                disabled={busy}
+                                actions={[
+                                  {
+                                    label: 'Move to Waitlist',
+                                    icon: ArrowDownCircle,
+                                    onClick: handleWaitlist,
+                                    className: 'text-amber-300 hover:bg-amber-500/15',
+                                  },
+                                  {
+                                    label: s.marked_late_at ? 'Undo Late ✓' : 'Mark Late',
+                                    icon: Clock,
+                                    onClick: handleLate,
+                                    className: 'text-orange-300 hover:bg-orange-500/15',
+                                  },
+                                  {
+                                    label: 'Drop Player',
+                                    icon: UserMinus,
+                                    onClick: handleDrop,
+                                    className: 'text-rose-300 hover:bg-rose-500/15',
+                                  },
+                                ]}
+                              />
                             </div>
                           );
                         })}
@@ -1173,65 +1654,88 @@ export default function AdminLotteryTab({
                         ) : null}
                       </div>
                       <div className="divide-y divide-slate-800/70">
-                        {grp.members.map((s) => (
-                          <div
-                            key={s.id}
-                            className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2 text-sm"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-medium text-slate-100 truncate">
-                                <span className="text-amber-400 text-xs font-semibold mr-2">
-                                  #{s.waitlist_order}
-                                </span>
-                                {s.player?.name}
+                        {grp.members.map((s) => {
+                          const handlePromote = () =>
+                            runAction(
+                              () => store.promoteFromWaitlist(s.id),
+                              `Promoted ${s.player?.name} to selected roster.`
+                            );
+                          const handleRemove = async () => {
+                            if (
+                              !(await confirmDialog({
+                                title: 'Remove from Waitlist?',
+                                message: `Remove ${s.player?.name || 'this player'} from the waitlist?`,
+                                confirmLabel: 'Remove',
+                                tone: 'danger',
+                              }))
+                            ) {
+                              return;
+                            }
+                            runAction(
+                              () => store.removeSignup(s.id),
+                              `Removed ${s.player?.name || 'player'} from the waitlist.`
+                            );
+                          };
+                          return (
+                            <div
+                              key={s.id}
+                              className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2 text-sm"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-100 truncate">
+                                  <span className="text-amber-400 text-xs font-semibold mr-2">
+                                    #{s.waitlist_order}
+                                  </span>
+                                  {s.player?.name}
+                                </div>
+                                <div className="hidden sm:block text-xs text-slate-400">
+                                  {formatPhone(s.player?.phone)} · Next draw entries:{' '}
+                                  <span className="text-amber-300 font-semibold">
+                                    {playerLotteryWeight(s.player?.extra_tickets)}
+                                  </span>{' '}
+                                  ({s.player?.extra_tickets || 0} extra)
+                                </div>
                               </div>
-                              <div className="text-xs text-slate-400">
-                                {formatPhone(s.player?.phone)} · Next draw entries:{' '}
-                                <span className="text-amber-300 font-semibold">
-                                  {playerLotteryWeight(s.player?.extra_tickets)}
-                                </span>{' '}
-                                ({s.player?.extra_tickets || 0} extra)
+                              <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={handlePromote}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition"
+                                >
+                                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                                  Promote
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={handleRemove}
+                                  className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition"
+                                  title="Remove from waitlist"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
                               </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
+                              <MobileRowActionMenu
                                 disabled={busy}
-                                onClick={() =>
-                                  runAction(
-                                    () => store.promoteFromWaitlist(s.id),
-                                    `Promoted ${s.player?.name} to selected roster.`
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition"
-                              >
-                                <ArrowUpCircle className="w-3.5 h-3.5" />
-                                Promote
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => {
-                                  if (
-                                    !window.confirm(
-                                      `Remove ${s.player?.name || 'this player'} from the waitlist?`
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  runAction(
-                                    () => store.removeSignup(s.id),
-                                    `Removed ${s.player?.name || 'player'} from the waitlist.`
-                                  );
-                                }}
-                                className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition"
-                                title="Remove from waitlist"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                                actions={[
+                                  {
+                                    label: 'Promote',
+                                    icon: ArrowUpCircle,
+                                    onClick: handlePromote,
+                                    className: 'text-emerald-300 hover:bg-emerald-500/15',
+                                  },
+                                  {
+                                    label: 'Remove',
+                                    icon: Trash2,
+                                    onClick: handleRemove,
+                                    className: 'text-rose-300 hover:bg-rose-500/15',
+                                  },
+                                ]}
+                              />
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   );
@@ -1262,11 +1766,11 @@ export default function AdminLotteryTab({
                       key={s.id}
                       className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 font-medium text-slate-100">
-                          <span>{s.player?.name || 'Unknown'}</span>
+                          <span className="truncate">{s.player?.name || 'Unknown'}</span>
                           <span
-                            className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                            className={`hidden sm:inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                               warnings >= 2
                                 ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
                                 : warnings === 1
@@ -1277,7 +1781,7 @@ export default function AdminLotteryTab({
                             {warnings} {warnings === 1 ? 'Warning' : 'Warnings'}
                           </span>
                         </div>
-                        <div className="text-xs text-slate-400">
+                        <div className="hidden sm:block text-xs text-slate-400">
                           {formatPhone(s.player?.phone || s.player_phone)}
                           {s.withdrawn_at ? ` · Dropped ${formatDateTime(s.withdrawn_at)}` : ''}
                         </div>
@@ -1310,9 +1814,9 @@ export default function AdminLotteryTab({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-white flex items-center gap-2">
               <Users className="w-5 h-5 text-cyan-400" />
-              Signed-Up Groups ({groupedStats.groupCount})
+              Signed-Up Players ({signups.length})
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="hidden sm:block text-xs text-slate-400">
               Groups are drawn all-or-nothing weighted by average member entries (1 + extra tickets; +{pityGain} on loss, -1 on win).
             </p>
           </div>
@@ -1451,6 +1955,8 @@ export default function AdminLotteryTab({
             ))}
           </div>
         </div>
+      )}
+        </>
       )}
       {/* Drop Player Confirmation Modal */}
       {dropConfirmSignup && (() => {

@@ -53,6 +53,21 @@ export function createStore() {
     }
   }
 
+  async function dispatchPushNotification(payload) {
+    try {
+      const { data, error } = await supabase.functions.invoke('send-push-notification', {
+        body: payload,
+      });
+      if (error) {
+        console.warn('[push] send-push-notification error:', error, payload);
+      } else if (data && data.ok === false && !data.skipped) {
+        console.warn('[push] send-push-notification rejected:', data, payload);
+      }
+    } catch (err) {
+      console.warn('[push] send-push-notification failed:', err, payload);
+    }
+  }
+
   // =========================================================================
   // LIVE SUPABASE MODE (integrated with public.players + opengym_player_profiles)
   // =========================================================================
@@ -360,6 +375,16 @@ export function createStore() {
         summary: `${isOpen ? 'Opened' : 'Closed'} sign-ups for "${label}"`,
         metadata: updates,
       });
+
+      if (isOpen) {
+        dispatchPushNotification({
+          type: 'opengym_signup',
+          sessionId,
+          sessionTitle: current?.title || '',
+          sessionDate: current?.session_date || '',
+          eventKey: `opengym_signup:${sessionId}`,
+        });
+      }
     },
 
     async updateSessionWindow(sessionId, { signupOpensAt, signupClosesAt }) {
@@ -388,6 +413,19 @@ export function createStore() {
         summary: `Updated sign-up window for "${label}"`,
         metadata: { signup_opens_at: signupOpensAt || null, signup_closes_at: signupClosesAt || null },
       });
+
+      const isNowOpen =
+        (!signupOpensAt || new Date(signupOpensAt).getTime() <= Date.now()) &&
+        (!signupClosesAt || new Date(signupClosesAt).getTime() > Date.now());
+      if (isNowOpen) {
+        dispatchPushNotification({
+          type: 'opengym_signup',
+          sessionId,
+          sessionTitle: sess?.title || '',
+          sessionDate: sess?.session_date || '',
+          eventKey: `opengym_signup:${sessionId}`,
+        });
+      }
     },
 
     async createNewSession({
@@ -438,13 +476,27 @@ export function createStore() {
           is_open: data.is_open,
         },
       });
+
+      const opensNow =
+        Boolean(data.is_open) &&
+        (!data.signup_opens_at || new Date(data.signup_opens_at).getTime() <= Date.now()) &&
+        (!data.signup_closes_at || new Date(data.signup_closes_at).getTime() > Date.now());
+      if (opensNow) {
+        dispatchPushNotification({
+          type: 'opengym_signup',
+          sessionId: data.id,
+          sessionTitle: data.title,
+          sessionDate: data.session_date,
+          eventKey: `opengym_signup:${data.id}`,
+        });
+      }
       return data;
     },
 
     async setActiveSession(sessionId) {
       const { data: sess } = await supabase
         .from('opengym_sessions')
-        .select('title, session_date')
+        .select('title, session_date, is_open, signup_opens_at, signup_closes_at')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -464,6 +516,20 @@ export function createStore() {
         targetLabel: label,
         summary: `Set "${label}" as the active Open Gym session`,
       });
+
+      const isNowOpen =
+        Boolean(sess?.is_open) &&
+        (!sess?.signup_opens_at || new Date(sess.signup_opens_at).getTime() <= Date.now()) &&
+        (!sess?.signup_closes_at || new Date(sess.signup_closes_at).getTime() > Date.now());
+      if (isNowOpen) {
+        dispatchPushNotification({
+          type: 'opengym_signup',
+          sessionId,
+          sessionTitle: sess?.title || '',
+          sessionDate: sess?.session_date || '',
+          eventKey: `opengym_signup:${sessionId}`,
+        });
+      }
     },
 
     async deleteSession(sessionId) {
@@ -668,7 +734,7 @@ export function createStore() {
         .update({
           pity_tickets_gain: gain,
           lottery_drawn_at: new Date().toISOString(),
-          lottery_results_visible: false,
+          public_visibility: 'hidden',
         })
         .eq('id', sessionId);
       if (finErr) throw finErr;
@@ -712,7 +778,10 @@ export function createStore() {
 
       const { error } = await supabase
         .from('opengym_sessions')
-        .update({ lottery_drawn_at: null, lottery_results_visible: false })
+        .update({
+          lottery_drawn_at: null,
+          public_visibility: 'hidden',
+        })
         .eq('id', sessionId);
       if (error) throw error;
 
@@ -727,30 +796,66 @@ export function createStore() {
       });
     },
 
-    async setLotteryResultsVisible(sessionId, visible) {
-      const nextVisible = Boolean(visible);
+    async setPublicVisibility(sessionId, visibility) {
+      if (!['hidden', 'roster', 'teams'].includes(visibility)) {
+        throw new Error('Invalid visibility state.');
+      }
       const { data: sess } = await supabase
         .from('opengym_sessions')
-        .select('title, session_date')
+        .select('title, session_date, public_visibility')
         .eq('id', sessionId)
         .maybeSingle();
 
       const { error } = await supabase
         .from('opengym_sessions')
-        .update({ lottery_results_visible: nextVisible })
+        .update({ public_visibility: visibility })
         .eq('id', sessionId);
       if (error) throw error;
 
       const label = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      const prev = sess?.public_visibility || 'hidden';
+
+      // When entering the scoring phase ('teams'), reset any previous live game
+      if (prev !== 'teams' && visibility === 'teams') {
+        await supabase
+          .from('opengym_live_games')
+          .delete()
+          .eq('session_id', sessionId);
+      }
+
+      const category = visibility === 'teams' || prev === 'teams' ? 'team' : 'lottery';
+      const actionMap = {
+        hidden: 'lottery.hide_results',
+        roster: prev === 'teams' ? 'team.hide_teams' : 'lottery.show_results',
+        teams: 'team.show_teams',
+      };
+      const summaryMap = {
+        hidden: `Hid lottery results and teams on sign-up page for "${label}"`,
+        roster:
+          prev === 'teams'
+            ? `Hid teams (kept roster public) on sign-up page for "${label}"`
+            : `Published lottery roster on sign-up page for "${label}"`,
+        teams: `Published teams on sign-up page for "${label}"`,
+      };
       await logAudit({
-        category: 'lottery',
-        action: nextVisible ? 'lottery.show_results' : 'lottery.hide_results',
+        category,
+        action: actionMap[visibility],
         targetType: 'session',
         targetId: sessionId,
         targetLabel: label,
-        summary: `${nextVisible ? 'Published' : 'Hid'} lottery results on sign-up page for "${label}"`,
-        metadata: { lottery_results_visible: nextVisible },
+        summary: summaryMap[visibility],
+        metadata: { from_visibility: prev, public_visibility: visibility },
       });
+
+      if (prev === 'hidden' && (visibility === 'roster' || visibility === 'teams')) {
+        dispatchPushNotification({
+          type: 'opengym_lottery_results',
+          sessionId,
+          sessionTitle: sess?.title || '',
+          sessionDate: sess?.session_date || '',
+          eventKey: `opengym_lottery_results:${sessionId}`,
+        });
+      }
     },
 
     async promoteFromWaitlist(signupId, pityGain = DEFAULT_PITY_TICKETS_GAIN) {
@@ -1492,6 +1597,208 @@ export function createStore() {
           score_b: match.score_b,
         },
       });
+    },
+
+    async removePlayerFromMatch(matchId, playerPhone) {
+      const targetPhone = normalizePhone(playerPhone);
+      const { data: match, error: getErr } = await supabase
+        .from('opengym_matches')
+        .select('*')
+        .eq('id', matchId)
+        .single();
+      if (getErr) throw getErr;
+
+      const origPhonesA = Array.isArray(match.team_a_player_phones)
+        ? match.team_a_player_phones
+        : [];
+      const origPhonesB = Array.isArray(match.team_b_player_phones)
+        ? match.team_b_player_phones
+        : [];
+
+      const onTeamA = origPhonesA.includes(targetPhone);
+      const onTeamB = origPhonesB.includes(targetPhone);
+      if (!onTeamA && !onTeamB) {
+        throw new Error('Player is not recorded in this match.');
+      }
+
+      const nextPhonesA = onTeamA
+        ? origPhonesA.filter((p) => p !== targetPhone)
+        : [...origPhonesA];
+      const nextPhonesB = onTeamB
+        ? origPhonesB.filter((p) => p !== targetPhone)
+        : [...origPhonesB];
+
+      if (nextPhonesA.length === 0 || nextPhonesB.length === 0) {
+        throw new Error(
+          'Cannot remove the last player from a team. Delete the entire match instead.'
+        );
+      }
+
+      const allPhones = [...new Set([...origPhonesA, ...origPhonesB])];
+      const [{ data: profiles, error: profErr }, { data: histRows, error: histErr }, { data: playerRow }] =
+        await Promise.all([
+          supabase
+            .from('opengym_player_profiles')
+            .select('player_phone, rating, matches_played')
+            .in('player_phone', allPhones),
+          supabase
+            .from('opengym_rating_history')
+            .select('id, player_phone, rating_before, rating_after, delta')
+            .eq('match_id', matchId),
+          supabase
+            .from('players')
+            .select('name')
+            .eq('phone', targetPhone)
+            .maybeSingle(),
+        ]);
+      if (profErr) throw profErr;
+      if (histErr) throw histErr;
+
+      const profileByPhone = Object.fromEntries(
+        (profiles || []).map((pr) => [pr.player_phone, pr])
+      );
+      const histByPhone = Object.fromEntries(
+        (histRows || []).map((h) => [h.player_phone, h])
+      );
+
+      const getRatingBefore = (phone, oldDelta) => {
+        const h = histByPhone[phone];
+        if (h && h.rating_before != null) return Number(h.rating_before);
+        const prof = profileByPhone[phone];
+        if (prof && prof.rating != null) {
+          return Math.round((Number(prof.rating) - Number(oldDelta)) * 100) / 100;
+        }
+        return DEFAULT_RATING;
+      };
+
+      const oldDeltaA = Number(match.rating_delta_a) || 0;
+      const oldDeltaB = Number(match.rating_delta_b) || 0;
+
+      const nextRatingsABefore = nextPhonesA.map((ph) => getRatingBefore(ph, oldDeltaA));
+      const nextRatingsBBefore = nextPhonesB.map((ph) => getRatingBefore(ph, oldDeltaB));
+
+      const calc = calculateMatchRatingUpdate(
+        nextRatingsABefore,
+        nextRatingsBBefore,
+        Number(match.score_a),
+        Number(match.score_b)
+      );
+
+      const nowISO = new Date().toISOString();
+      const ops = [];
+
+      // 1. Revert removed player's rating & matches_played and delete their rating history row
+      const removedProf = profileByPhone[targetPhone];
+      const removedHist = histByPhone[targetPhone];
+      const removedDelta =
+        removedHist?.delta != null
+          ? Number(removedHist.delta)
+          : onTeamA
+            ? oldDeltaA
+            : oldDeltaB;
+
+      if (removedProf) {
+        ops.push(
+          supabase
+            .from('opengym_player_profiles')
+            .update({
+              rating: Math.round((Number(removedProf.rating) - removedDelta) * 100) / 100,
+              matches_played: Math.max(0, (removedProf.matches_played || 0) - 1),
+              updated_at: nowISO,
+            })
+            .eq('player_phone', targetPhone)
+        );
+      }
+      if (removedHist) {
+        ops.push(
+          supabase
+            .from('opengym_rating_history')
+            .delete()
+            .eq('id', removedHist.id)
+        );
+      }
+
+      // 2. Apply delta difference to remaining players and update their rating history rows
+      const queueRemainingUpdates = (phones, oldDelta, newDelta) => {
+        const diff = Math.round((newDelta - oldDelta) * 100) / 100;
+        for (const ph of phones) {
+          const prof = profileByPhone[ph];
+          if (prof && diff !== 0) {
+            ops.push(
+              supabase
+                .from('opengym_player_profiles')
+                .update({
+                  rating: Math.round((Number(prof.rating) + diff) * 100) / 100,
+                  updated_at: nowISO,
+                })
+                .eq('player_phone', ph)
+            );
+          }
+          const h = histByPhone[ph];
+          if (h) {
+            const before = Number(h.rating_before);
+            ops.push(
+              supabase
+                .from('opengym_rating_history')
+                .update({
+                  delta: newDelta,
+                  rating_after: Math.round((before + newDelta) * 100) / 100,
+                })
+                .eq('id', h.id)
+            );
+          }
+        }
+      };
+
+      queueRemainingUpdates(nextPhonesA, oldDeltaA, calc.deltaA);
+      queueRemainingUpdates(nextPhonesB, oldDeltaB, calc.deltaB);
+
+      // 3. Update the match row itself
+      ops.push(
+        supabase
+          .from('opengym_matches')
+          .update({
+            team_a_player_phones: nextPhonesA,
+            team_b_player_phones: nextPhonesB,
+            team_a_avg_rating: calc.avgA,
+            team_b_avg_rating: calc.avgB,
+            rating_delta_a: calc.deltaA,
+            rating_delta_b: calc.deltaB,
+          })
+          .eq('id', matchId)
+      );
+
+      const results = await Promise.all(ops);
+      const failed = results.find((r) => r?.error);
+      if (failed?.error) throw failed.error;
+
+      const playerName = playerRow?.name || targetPhone;
+      const removedTeam = onTeamA ? match.team_a : match.team_b;
+      await logAudit({
+        category: 'match',
+        action: 'match.remove_player',
+        targetType: 'match',
+        targetId: matchId,
+        targetLabel: `Team ${match.team_a} vs Team ${match.team_b}`,
+        summary: `Removed ${playerName} from Team ${removedTeam} in match Team ${match.team_a} (${match.score_a}) – (${match.score_b}) Team ${match.team_b} and recalculated ratings`,
+        metadata: {
+          session_id: match.session_id,
+          player_phone: targetPhone,
+          player_name: playerName,
+          removed_team: removedTeam,
+          old_delta_a: oldDeltaA,
+          old_delta_b: oldDeltaB,
+          new_delta_a: calc.deltaA,
+          new_delta_b: calc.deltaB,
+        },
+      });
+
+      return {
+        playerName,
+        removedTeam,
+        deltaA: calc.deltaA,
+        deltaB: calc.deltaB,
+      };
     },
 
     async listSiteAdmins(scope = 'opengym') {

@@ -15,18 +15,30 @@ import {
   LogIn,
   Eye,
   Shield,
+  Compass,
+  Grid3X3,
+  Disc3,
+  Gamepad2,
 } from 'lucide-react';
 import {
   formatDateTime,
   formatPhone,
   formatSessionDate,
+  isClinicSessionRunning,
   normalizePhone,
   playerLotteryWeight,
 } from '../../lib/clinicAlgorithms';
 import PlayerSelector from '../PlayerSelector';
 import PlayerChip from '../PlayerChip';
+import { confirmDialog } from '../../lib/confirmDialog';
 
-export default function PublicSignup({ store, playerSession, onNavigate }) {
+export default function PublicSignup({
+  store,
+  playerSession,
+  onNavigate,
+  routeHref,
+  isClinicRunning: isClinicRunningProp,
+}) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -192,7 +204,12 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     if (!state?.session?.id) return;
     if (
       withdrawGroup &&
-      !window.confirm('Withdraw your entire group from the Intermediate lottery?')
+      !(await confirmDialog({
+        title: 'Withdraw Entire Group?',
+        message: 'Withdraw your entire group from the Intermediate lottery?',
+        confirmLabel: 'Withdraw Group',
+        tone: 'danger',
+      }))
     ) {
       return;
     }
@@ -284,8 +301,81 @@ export default function PublicSignup({ store, playerSession, onNavigate }) {
     Boolean(session.signup_opens_at) &&
     new Date(session.signup_opens_at).getTime() > Date.now();
 
+  const clinicRunning =
+    typeof isClinicRunningProp === 'boolean'
+      ? isClinicRunningProp
+      : isClinicSessionRunning(session);
+
+  const handleMinigameNav = (target) => (e) => {
+    if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate(target);
+  };
+
   return (
     <div className="max-w-2xl mx-auto space-y-6">
+      {/* Separate Clinic Minigames Navigation */}
+      <nav
+        aria-label="Clinic Minigames"
+        className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+            <Gamepad2 className="w-4 h-4 text-cyan-400" />
+            Clinic Minigames
+          </div>
+          {clinicRunning ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Clinic Live
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+              <Lock className="w-3 h-3" />
+              Read-Only (Clinic Not Running)
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <a
+            href={routeHref ? routeHref('rotations') : './rotations/'}
+            onClick={handleMinigameNav('rotations')}
+            className="flex items-center gap-2.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3.5 py-2.5 text-left hover:bg-cyan-500/20 hover:border-cyan-400/40 transition"
+          >
+            <Compass className="w-4 h-4 text-cyan-300 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate">5-1 Rotation Sim</div>
+              <div className="text-[11px] text-cyan-200/80 truncate">Rotations &amp; overlaps</div>
+            </div>
+          </a>
+
+          <a
+            href={routeHref ? routeHref('bingo') : './bingo/'}
+            onClick={handleMinigameNav('bingo')}
+            className="flex items-center gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-left hover:bg-emerald-500/20 hover:border-emerald-400/40 transition"
+          >
+            <Grid3X3 className="w-4 h-4 text-emerald-300 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate">Clinic Bingo</div>
+              <div className="text-[11px] text-emerald-200/80 truncate">5×5 court actions</div>
+            </div>
+          </a>
+
+          <a
+            href={routeHref ? routeHref('wheel') : './wheel/'}
+            onClick={handleMinigameNav('wheel')}
+            className="flex items-center gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-left hover:bg-amber-500/20 hover:border-amber-400/40 transition"
+          >
+            <Disc3 className="w-4 h-4 text-amber-300 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate">Modifier Wheel</div>
+              <div className="text-[11px] text-amber-200/80 truncate">Scrimmage twists</div>
+            </div>
+          </a>
+        </div>
+      </nav>
+
       {/* Session Header Card */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl">
         <div className="flex flex-wrap items-start justify-between gap-4">

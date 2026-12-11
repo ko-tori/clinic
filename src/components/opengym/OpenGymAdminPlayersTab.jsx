@@ -16,6 +16,7 @@ import {
   isPlayerBlacklisted,
   playerLotteryWeight,
 } from '../../lib/opengymAlgorithms';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 export default function AdminPlayersTab({ store, players, onRefresh, onToast }) {
   const [query, setQuery] = useState('');
@@ -145,9 +146,12 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
 
   const handleDeletePlayer = async (player) => {
     if (
-      !window.confirm(
-        `Permanently delete ${player.name} (${formatPhone(player.phone)})? This also removes their signups, notes, rating history, and Bingo profile.`
-      )
+      !(await confirmDialog({
+        title: `Delete ${player.name}?`,
+        message: `Permanently delete ${player.name} (${formatPhone(player.phone)})? This also removes their signups, notes, rating history, and Bingo profile.`,
+        confirmLabel: 'Delete Player',
+        tone: 'danger',
+      }))
     ) {
       return;
     }

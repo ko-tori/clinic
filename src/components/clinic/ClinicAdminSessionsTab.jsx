@@ -40,6 +40,7 @@ import {
   toDateTimeLocalValue,
 } from '../../lib/clinicAlgorithms';
 import PlayerSelector from '../PlayerSelector';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 export default function AdminSessionsTab({
   store,
@@ -351,9 +352,13 @@ export default function AdminSessionsTab({
   const handleResetLottery = async () => {
     if (!activeSession) return;
     if (
-      !window.confirm(
-        'Reset the Intermediate lottery for this session? This returns selected/waitlisted players to pending and restores their previous pity tickets.'
-      )
+      !(await confirmDialog({
+        title: 'Reset Intermediate Lottery?',
+        message:
+          'Reset the Intermediate lottery for this session? This returns selected/waitlisted players to pending and restores their previous pity tickets.',
+        confirmLabel: 'Reset Draw',
+        tone: 'amber',
+      }))
     ) {
       return;
     }
@@ -764,11 +769,14 @@ export default function AdminSessionsTab({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => {
+                    onClick={async () => {
                       if (
-                        !window.confirm(
-                          `Delete "${activeSession.title}" (${formatSessionDate(activeSession.session_date)}) and all its sign-ups?`
-                        )
+                        !(await confirmDialog({
+                          title: 'Delete Clinic Session?',
+                          message: `Delete "${activeSession.title}" (${formatSessionDate(activeSession.session_date)}) and all its sign-ups?`,
+                          confirmLabel: 'Delete Session',
+                          tone: 'danger',
+                        }))
                       ) {
                         return;
                       }
@@ -1182,12 +1190,22 @@ export default function AdminSessionsTab({
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() =>
-                          runAction(
-                            () => store.setLotteryResultsVisible(activeSession.id, true),
-                            'Intermediate lottery results are now visible on the sign-up page!'
-                          )
-                        }
+                        onClick={async () => {
+                          if (
+                            await confirmDialog({
+                              title: 'Publish Lottery Results?',
+                              message:
+                                'Publish Intermediate lottery results to the public clinic sign-up page? Players will immediately see who was selected and waitlisted.',
+                              confirmLabel: 'Show Results',
+                              tone: 'emerald',
+                            })
+                          ) {
+                            runAction(
+                              () => store.setLotteryResultsVisible(activeSession.id, true),
+                              'Intermediate lottery results are now visible on the sign-up page!'
+                            );
+                          }
+                        }}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -1211,6 +1229,48 @@ export default function AdminSessionsTab({
                   )}
                 </div>
               </div>
+
+              {/* Hidden Results Banner */}
+              {activeSession.lottery_drawn_at && !activeSession.lottery_results_visible && (
+                <div className="rounded-xl border border-violet-500/40 bg-violet-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <EyeOff className="w-4 h-4 text-violet-300 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-semibold text-white">
+                        Intermediate Lottery Results Are Currently Hidden on the Sign-Up Page
+                      </p>
+                      <p className="text-xs text-violet-200/85 mt-0.5">
+                        Review the selected and waitlisted players below, then click{' '}
+                        <strong>Show Lottery Results</strong> to publish them to players.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (
+                        await confirmDialog({
+                          title: 'Publish Lottery Results?',
+                          message:
+                            'Publish Intermediate lottery results to the public clinic sign-up page? Players will immediately see who was selected and waitlisted.',
+                          confirmLabel: 'Show Results',
+                          tone: 'emerald',
+                        })
+                      ) {
+                        runAction(
+                          () => store.setLotteryResultsVisible(activeSession.id, true),
+                          'Intermediate lottery results are now visible on the sign-up page!'
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Show Lottery Results
+                  </button>
+                </div>
+              )}
 
               {/* Pending Lottery Pool */}
               {stats.lotteryPending.length > 0 && (

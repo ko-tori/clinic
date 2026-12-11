@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   User,
   Phone,
@@ -22,6 +22,14 @@ import {
   ChevronUp,
   Trophy,
   Users,
+  Bell,
+  BellOff,
+  BellRing,
+  Lock,
+  Sparkles,
+  ArrowDown,
+  Smartphone,
+  Settings,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -32,6 +40,15 @@ import {
   isNameIncomplete,
   VOLLEYBALL_POSITIONS,
 } from '../lib/clinicAlgorithms';
+import {
+  getCurrentPushSubscription,
+  getNotificationPermission,
+  isIosDevice,
+  isPushSupported,
+  isStandalonePwa,
+  subscribeBrowserToPush,
+  unsubscribeBrowserFromPush,
+} from '../lib/pushNotifications';
 
 function statusBadge(status, waitlistOrder) {
   switch (status) {
@@ -83,11 +100,21 @@ function statusBadge(status, waitlistOrder) {
   }
 }
 
+const PROFILE_TABS = new Set(['history', 'feedback', 'settings']);
+
+function getProfileTabFromUrl() {
+  if (typeof window === 'undefined') return 'history';
+  const raw = new URLSearchParams(window.location.search).get('tab');
+  const tab = raw === 'notifications' ? 'settings' : raw;
+  return tab && PROFILE_TABS.has(tab) ? tab : 'history';
+}
+
 export default function PlayerProfile({
   store,
   onSignOut,
   onAccountDeleted,
   onNameUpdated,
+  onPromotionAcknowledged,
   onNavigate,
   routeHref,
 }) {
@@ -96,7 +123,33 @@ export default function PlayerProfile({
   const [expandedSessions, setExpandedSessions] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [activeTab, setActiveTab] = useState(getProfileTabFromUrl); // history | feedback | notifications
   const [historyFilter, setHistoryFilter] = useState('all'); // all | clinic | opengym
+  const tabsSectionRef = useRef(null);
+
+  const selectTab = useCallback((nextTab) => {
+    const safeTab = PROFILE_TABS.has(nextTab) ? nextTab : 'history';
+    setActiveTab(safeTab);
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (safeTab === 'history') {
+        params.delete('tab');
+      } else {
+        params.set('tab', safeTab);
+      }
+      const query = params.toString();
+      const nextUrl = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setActiveTab(getProfileTabFromUrl());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -111,6 +164,27 @@ export default function PlayerProfile({
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+
+  // Promotion notice & notification settings state
+  const [showPromotionBanner, setShowPromotionBanner] = useState(false);
+  const [highlightIntermediateNotif, setHighlightIntermediateNotif] = useState(false);
+  const promoAcknowledgedRef = useRef(false);
+  const intermediateNotifRowRef = useRef(null);
+  const [savingNotifKey, setSavingNotifKey] = useState('');
+  const [notifFeedback, setNotifFeedback] = useState(null);
+  const [pushSupported] = useState(() => isPushSupported());
+  const [pushPermission, setPushPermission] = useState(() => getNotificationPermission());
+  const [browserPushEndpoint, setBrowserPushEndpoint] = useState(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState(null);
+  const needsIosInstall = useMemo(() => isIosDevice() && !isStandalonePwa(), []);
+
+  const devicePushSubscribed = useMemo(() => {
+    if (!browserPushEndpoint) return false;
+    const myEndpoints = profile?.notification_preferences?.push_endpoints;
+    if (!Array.isArray(myEndpoints)) return false;
+    return myEndpoints.includes(browserPushEndpoint);
+  }, [browserPushEndpoint, profile]);
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -127,6 +201,16 @@ export default function PlayerProfile({
         setOpenGymMatches(
           matchesRes?.ok && Array.isArray(matchesRes.matches) ? matchesRes.matches : []
         );
+        if (data?.player?.has_unseen_promotion && !promoAcknowledgedRef.current) {
+          promoAcknowledgedRef.current = true;
+          setShowPromotionBanner(true);
+          store
+            .acknowledgeMyPromotion?.()
+            .then(() => {
+              if (onPromotionAcknowledged) onPromotionAcknowledged();
+            })
+            .catch(() => {});
+        }
       }
     } catch (err) {
       setError(err.message || 'Failed to load profile.');
@@ -138,6 +222,149 @@ export default function PlayerProfile({
   useEffect(() => {
     loadProfile();
   }, [loadProfile]);
+
+  useEffect(() => {
+    let active = true;
+    if (!pushSupported) return undefined;
+    setPushPermission(getNotificationPermission());
+    getCurrentPushSubscription()
+      .then((sub) => {
+        if (active) setBrowserPushEndpoint(sub?.endpoint || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [pushSupported]);
+
+  const handleToggleNotificationPref = async (key, nextValue) => {
+    setNotifFeedback(null);
+    setSavingNotifKey(key);
+    try {
+      const res = await store.updateMyNotificationPreferences({ [key]: nextValue });
+      if (!res?.ok) {
+        setNotifFeedback({
+          type: 'error',
+          text: res?.error || 'Could not save notification setting.',
+        });
+      } else {
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                notification_preferences: res.notification_preferences,
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setNotifFeedback({
+        type: 'error',
+        text: err.message || 'Failed to update notification setting.',
+      });
+    } finally {
+      setSavingNotifKey('');
+    }
+  };
+
+  const handleEnableDevicePush = async () => {
+    setPushFeedback(null);
+    setPushBusy(true);
+    try {
+      const sub = await subscribeBrowserToPush();
+      const res = await store.saveMyPushSubscription(sub);
+      if (!res?.ok) {
+        throw new Error(res?.error || 'Could not save device subscription.');
+      }
+      setBrowserPushEndpoint(sub.endpoint);
+      setPushPermission(getNotificationPermission());
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              notification_preferences: res.notification_preferences,
+            }
+          : prev
+      );
+      setPushFeedback({
+        type: 'success',
+        text: 'Push notifications enabled on this device!',
+      });
+    } catch (err) {
+      setPushPermission(getNotificationPermission());
+      setPushFeedback({
+        type: 'error',
+        text: err.message || 'Could not enable push notifications.',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisableDevicePush = async () => {
+    setPushFeedback(null);
+    setPushBusy(true);
+    try {
+      const endpoint = await unsubscribeBrowserFromPush();
+      if (endpoint) {
+        const res = await store.deleteMyPushSubscription(endpoint);
+        if (res?.ok) {
+          setProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  notification_preferences: res.notification_preferences,
+                }
+              : prev
+          );
+        }
+      }
+      setBrowserPushEndpoint(null);
+      setPushFeedback({
+        type: 'success',
+        text: 'Push notifications disabled on this device.',
+      });
+    } catch (err) {
+      setPushFeedback({
+        type: 'error',
+        text: err.message || 'Could not disable push notifications.',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const scrollToTabs = () => {
+    requestAnimationFrame(() => {
+      tabsSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+  };
+
+  const goToFeedbackTab = () => {
+    selectTab('feedback');
+    scrollToTabs();
+  };
+
+  const goToHistoryTab = (filter = 'all') => {
+    setHistoryFilter(filter);
+    selectTab('history');
+    scrollToTabs();
+  };
+
+  const scrollToIntermediateNotif = () => {
+    selectTab('settings');
+    setHighlightIntermediateNotif(true);
+    setTimeout(() => {
+      intermediateNotifRowRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 60);
+    setTimeout(() => setHighlightIntermediateNotif(false), 3500);
+  };
 
   const handleSaveName = async (e) => {
     e.preventDefault();
@@ -350,9 +577,59 @@ export default function PlayerProfile({
   const player = profile?.player || {};
   const notes = profile?.profile_notes || [];
   const promotionRequest = profile?.promotion_request || null;
+  const notifPrefs = profile?.notification_preferences || null;
   const isBeginner = (player.skill_level || 'Beginner') !== 'Intermediate';
   const hasPendingPromo = promotionRequest?.status === 'pending';
   const nameNeedsAttention = isNameIncomplete(player.name);
+
+  const notificationOptions = [
+    {
+      key: 'beginner_clinic_signup',
+      label: 'Beginner Clinic Sign-Up',
+      description: 'Notify when a Beginner Clinic opens for sign-up.',
+      enabled: Boolean(notifPrefs?.beginner_clinic_signup),
+      editable: true,
+    },
+    {
+      key: 'beginner_clinic_lottery_results',
+      label: 'Beginner Clinic Lottery Results',
+      description:
+        'Notify when Beginner Clinic lottery results are posted (only if you entered the lottery).',
+      enabled: Boolean(notifPrefs?.beginner_clinic_lottery_results ?? true),
+      editable: Boolean(notifPrefs?.can_edit_beginner_clinic_lottery_results),
+    },
+    {
+      key: 'intermediate_clinic_signup',
+      label: 'Intermediate Clinic',
+      description: 'Notify when an Intermediate Clinic opens for sign-up.',
+      enabled: Boolean(notifPrefs?.intermediate_clinic_signup),
+      editable: true,
+      isIntermediateClinicOption: true,
+    },
+    {
+      key: 'opengym_signup',
+      label: 'Open Gym Sign-Up',
+      description: 'Notify when an Open Gym session opens for sign-up.',
+      enabled: Boolean(notifPrefs?.opengym_signup),
+      editable: true,
+    },
+    {
+      key: 'opengym_lottery_results',
+      label: 'Open Gym Lottery Results',
+      description:
+        'Notify when Open Gym lottery results are posted (only if you entered the lottery).',
+      enabled: Boolean(notifPrefs?.opengym_lottery_results ?? true),
+      editable: true,
+    },
+    {
+      key: 'feedback_results',
+      label: 'Feedback Results',
+      description:
+        'Notify when coaches add a profile note, respond to your feedback request, or promote you to Intermediate.',
+      enabled: Boolean(notifPrefs?.feedback_results ?? true),
+      editable: true,
+    },
+  ];
   const clinicCount = (profile?.clinic_history || []).filter(
     (s) =>
       (isClinicAttendanceStatus(s.status) || s.is_host) &&
@@ -364,6 +641,54 @@ export default function PlayerProfile({
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
+      {/* Congratulations on Promotion to Intermediate Banner */}
+      {showPromotionBanner && !isBeginner && (
+        <div className="relative rounded-2xl border border-violet-400/50 bg-gradient-to-br from-violet-500/20 via-slate-900/90 to-emerald-500/15 p-5 shadow-xl space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowPromotionBanner(false)}
+            aria-label="Dismiss promotion message"
+            className="absolute top-3.5 right-3.5 rounded-lg p-1 text-slate-400 hover:text-white hover:bg-slate-800/80 transition"
+          >
+            <X className="w-4 h-4" />
+          </button>
+          <div className="flex items-start gap-3.5 pr-6">
+            <div className="w-10 h-10 rounded-xl bg-violet-500/25 border border-violet-400/40 flex items-center justify-center text-violet-200 shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-base sm:text-lg font-bold text-white">
+                Congratulations on being promoted to Intermediate!
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                You&apos;ve officially moved up to <strong className="text-violet-200">Intermediate</strong>.
+                You can now sign up for Intermediate Clinics and customize your{' '}
+                <strong className="text-emerald-200">Intermediate Clinic</strong> notification
+                preference below (enabled by default for Intermediate players).
+              </p>
+              <div className="pt-1 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={scrollToIntermediateNotif}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-400 transition"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  Intermediate Clinic Notification Setting
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPromotionBanner(false)}
+                  className="rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 transition"
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Incomplete / Missing Full Name Callout */}
       {nameNeedsAttention && !editingName && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
@@ -465,8 +790,11 @@ export default function PlayerProfile({
                       </span>
                     )}
                   </button>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-semibold border ${
+                  <button
+                    type="button"
+                    onClick={goToFeedbackTab}
+                    title="View skill level feedback and coach notes"
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-semibold border cursor-pointer transition hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-cyan-500/40 ${
                       player.skill_level === 'Intermediate'
                         ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
                         : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
@@ -474,7 +802,7 @@ export default function PlayerProfile({
                   >
                     <Award className="w-3.5 h-3.5" />
                     {player.skill_level || 'Beginner'}
-                  </span>
+                  </button>
                 </div>
               )}
 
@@ -532,20 +860,35 @@ export default function PlayerProfile({
 
         {/* Quick Stats */}
         <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+          <button
+            type="button"
+            onClick={goToFeedbackTab}
+            title="View skill level feedback and coach notes"
+            className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-left cursor-pointer transition hover:border-violet-500/40 hover:bg-slate-900/80 focus:outline-none focus:ring-2 focus:ring-violet-500/40"
+          >
             <div className="text-[11px] text-slate-400">Skill Level</div>
             <div className="text-lg font-bold text-white mt-0.5">
               {player.skill_level || 'Beginner'}
             </div>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+          </button>
+          <button
+            type="button"
+            onClick={() => goToHistoryTab('clinic')}
+            title="View clinic session history"
+            className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-left cursor-pointer transition hover:border-emerald-500/40 hover:bg-slate-900/80 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+          >
             <div className="text-[11px] text-slate-400">Clinics Attended</div>
             <div className="text-lg font-bold text-emerald-300 mt-0.5">{clinicCount}</div>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+          </button>
+          <button
+            type="button"
+            onClick={() => goToHistoryTab('opengym')}
+            title="View open gym session history"
+            className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-left cursor-pointer transition hover:border-cyan-500/40 hover:bg-slate-900/80 focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
+          >
             <div className="text-[11px] text-slate-400">Open Gyms Attended</div>
             <div className="text-lg font-bold text-cyan-300 mt-0.5">{openGymCount}</div>
-          </div>
+          </button>
           <div
             className={`rounded-xl border p-3 ${
               (player.late_withdrawal_warnings ?? 0) >= 2
@@ -616,528 +959,792 @@ export default function PlayerProfile({
             </p>
           )}
         </div>
+      </div>
 
-        {/* Beginner -> Intermediate Feedback Request */}
-        {isBeginner && (
-          <div className="mt-5 pt-4 border-t border-slate-800/80 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Skill Level Progression
-                </div>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {hasPendingPromo
-                    ? `Requested ${formatDateTime(promotionRequest.created_at)} — waiting for coach review.`
-                    : 'Want coach feedback on moving up to Intermediate? Review the requirements and request feedback from coaches.'}
-                </p>
-                <a
-                  href={routeHref ? routeHref('requirements') : '../requirements/'}
-                  onClick={(e) => {
-                    if (
-                      !onNavigate ||
-                      e.metaKey ||
-                      e.ctrlKey ||
-                      e.shiftKey ||
-                      e.altKey ||
-                      e.button !== 0
-                    ) {
-                      return;
-                    }
-                    e.preventDefault();
-                    onNavigate('requirements');
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300 hover:text-cyan-200 underline underline-offset-2 mt-1.5"
+      {/* Profile Section Tabs */}
+      <div
+        ref={tabsSectionRef}
+        role="tablist"
+        aria-label="Profile sections"
+        className="scroll-mt-4 grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/80 p-1.5"
+      >
+        {[
+          {
+            id: 'history',
+            label: 'Session History',
+            shortLabel: 'History',
+            icon: Calendar,
+          },
+          {
+            id: 'feedback',
+            label: 'Feedback',
+            shortLabel: 'Feedback',
+            icon: MessageSquareText,
+            badge: notes.length > 0 ? notes.length : null,
+          },
+          {
+            id: 'settings',
+            label: 'Settings',
+            shortLabel: 'Settings',
+            icon: Settings,
+          },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => selectTab(tab.id)}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                isActive
+                  ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 shadow-sm'
+                  : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate hidden sm:inline">{tab.label}</span>
+              <span className="truncate sm:hidden">{tab.shortLabel}</span>
+              {tab.badge != null && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                    isActive
+                      ? 'bg-cyan-400/20 text-cyan-100'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
                 >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  View Intermediate Clinic Requirements
-                </a>
-              </div>
-
-              {hasPendingPromo ? (
-                <span className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 shrink-0">
-                  <Clock className="w-3.5 h-3.5" />
-                  Feedback Requested
+                  {tab.badge}
                 </span>
-              ) : (
-                !showPromoForm && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowPromoForm(true);
-                      setPromoFeedback(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/45 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 transition shrink-0"
-                  >
-                    <MessageSquareText className="w-4 h-4" />
-                    Request Feedback
-                  </button>
-                )
               )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tab 1: Session History */}
+      {activeTab === 'history' && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-emerald-400" />
+              Session History ({combinedHistory.length})
+            </h2>
+
+            <div className="flex items-center gap-1.5">
+              {['all', 'clinic', 'opengym'].map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setHistoryFilter(tab)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                    historyFilter === tab
+                      ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                      : 'border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tab === 'all' ? 'All' : tab === 'clinic' ? 'Clinic' : 'Open Gym'}
+                </button>
+              ))}
             </div>
-
-            {showPromoForm && !hasPendingPromo && (
-              <form
-                onSubmit={handleRequestPromotion}
-                className="rounded-xl border border-violet-500/30 bg-slate-950/70 p-4 space-y-3"
-              >
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">
-                    Optional Note for Coaches
-                  </label>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={promoNote}
-                    onChange={(e) => setPromoNote(e.target.value)}
-                    placeholder="e.g. Experience level, positions you play, or anything you'd like feedback on..."
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={submittingPromo}
-                    onClick={() => {
-                      setShowPromoForm(false);
-                      setPromoNote('');
-                    }}
-                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 transition"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submittingPromo}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-50 transition"
-                  >
-                    <MessageSquareText className="w-3.5 h-3.5" />
-                    {submittingPromo ? 'Submitting...' : 'Submit Request'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {promoFeedback && (
-              <p
-                className={`text-xs ${
-                  promoFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
-                }`}
-              >
-                {promoFeedback.text}
-              </p>
-            )}
           </div>
-        )}
-      </div>
 
-      {/* Admin / Coach Notes */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-            <MessageSquareText className="w-5 h-5 text-cyan-400" />
-            Coach &amp; Admin Notes ({notes.length})
-          </h2>
-        </div>
+          {combinedHistory.length === 0 ? (
+            <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-8 text-center text-sm text-slate-500">
+              No sessions recorded yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+              {combinedHistory.map((item) => {
+                const rowKey = `${item.type}-${item.id}`;
+                const badge = statusBadge(item.status, item.waitlist_order);
+                const sessionMatches = getMatchesForSession(item);
+                const canExpand = item.type === 'opengym' && sessionMatches.length > 0;
+                const isExpanded = Boolean(expandedSessions[rowKey]);
 
-        {notes.length === 0 ? (
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-6 text-center text-sm text-slate-500">
-            No coach or admin notes on your profile yet.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {notes.map((n) => (
-              <div
-                key={n.id}
-                className="rounded-xl border border-cyan-500/20 bg-slate-950/70 p-4 space-y-2"
-              >
-                <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">
-                  {n.note}
-                </p>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                  <span>{formatDateTime(n.created_at)}</span>
-                  {(n.author_name || n.author_email) && (
-                    <span>From {n.author_name || n.author_email}</span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+                let wins = 0;
+                let losses = 0;
+                let ties = 0;
+                for (const m of sessionMatches) {
+                  const myScore = m.my_team === 'a' ? Number(m.score_a) : Number(m.score_b);
+                  const oppScore = m.my_team === 'a' ? Number(m.score_b) : Number(m.score_a);
+                  if (myScore > oppScore) wins += 1;
+                  else if (myScore < oppScore) losses += 1;
+                  else ties += 1;
+                }
+                const recordLabel = ties > 0 ? `${wins}–${losses}–${ties}` : `${wins}–${losses}`;
 
-      {/* Session History */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-emerald-400" />
-            Session History ({combinedHistory.length})
-          </h2>
-
-          <div className="flex items-center gap-1.5">
-            {['all', 'clinic', 'opengym'].map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setHistoryFilter(tab)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  historyFilter === tab
-                    ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
-                    : 'border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {tab === 'all' ? 'All' : tab === 'clinic' ? 'Clinic' : 'Open Gym'}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {combinedHistory.length === 0 ? (
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-8 text-center text-sm text-slate-500">
-            No sessions recorded yet.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
-            {combinedHistory.map((item) => {
-              const rowKey = `${item.type}-${item.id}`;
-              const badge = statusBadge(item.status, item.waitlist_order);
-              const sessionMatches = getMatchesForSession(item);
-              const canExpand = item.type === 'opengym' && sessionMatches.length > 0;
-              const isExpanded = Boolean(expandedSessions[rowKey]);
-
-              let wins = 0;
-              let losses = 0;
-              let ties = 0;
-              for (const m of sessionMatches) {
-                const myScore = m.my_team === 'a' ? Number(m.score_a) : Number(m.score_b);
-                const oppScore = m.my_team === 'a' ? Number(m.score_b) : Number(m.score_a);
-                if (myScore > oppScore) wins += 1;
-                else if (myScore < oppScore) losses += 1;
-                else ties += 1;
-              }
-              const recordLabel = ties > 0 ? `${wins}–${losses}–${ties}` : `${wins}–${losses}`;
-
-              return (
-                <div key={rowKey}>
-                  <div
-                    role={canExpand ? 'button' : undefined}
-                    tabIndex={canExpand ? 0 : undefined}
-                    aria-expanded={canExpand ? isExpanded : undefined}
-                    onClick={canExpand ? () => toggleSessionExpanded(rowKey) : undefined}
-                    onKeyDown={
-                      canExpand
-                        ? (e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              toggleSessionExpanded(rowKey);
+                return (
+                  <div key={rowKey}>
+                    <div
+                      role={canExpand ? 'button' : undefined}
+                      tabIndex={canExpand ? 0 : undefined}
+                      aria-expanded={canExpand ? isExpanded : undefined}
+                      onClick={canExpand ? () => toggleSessionExpanded(rowKey) : undefined}
+                      onKeyDown={
+                        canExpand
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleSessionExpanded(rowKey);
+                              }
                             }
-                          }
-                        : undefined
-                    }
-                    className={`p-4 flex flex-wrap items-center justify-between gap-3 ${
-                      canExpand
-                        ? 'cursor-pointer hover:bg-slate-900/70 transition select-none'
-                        : ''
-                    }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-white">{item.title}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider border ${
-                            item.type === 'clinic'
-                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                              : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
-                          }`}
-                        >
-                          {item.type === 'clinic' ? 'Clinic' : 'Open Gym'}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                          {formatSessionDate(item.session_date)}
-                        </span>
-                        {item.event_time && (
+                          : undefined
+                      }
+                      className={`p-4 flex flex-wrap items-center justify-between gap-3 ${
+                        canExpand
+                          ? 'cursor-pointer hover:bg-slate-900/70 transition select-none'
+                          : ''
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-white">{item.title}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider border ${
+                              item.type === 'clinic'
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                            }`}
+                          >
+                            {item.type === 'clinic' ? 'Clinic' : 'Open Gym'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
                           <span className="inline-flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-slate-500" />
-                            {item.event_time}
+                            <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                            {formatSessionDate(item.session_date)}
+                          </span>
+                          {item.event_time && (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-slate-500" />
+                              {item.event_time}
+                            </span>
+                          )}
+                          {item.location && (
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                              {item.location}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canExpand && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-200">
+                            <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                            {sessionMatches.length}{' '}
+                            {sessionMatches.length === 1 ? 'match' : 'matches'} · {recordLabel}
                           </span>
                         )}
-                        {item.location && (
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                            {item.location}
+
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${badge.cls}`}
+                        >
+                          {item.status === 'confirmed' || item.status === 'selected' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : item.status === 'lottery_pending' ? (
+                            <Ticket className="w-3.5 h-3.5" />
+                          ) : null}
+                          {badge.label}
+                        </span>
+
+                        {canExpand && (
+                          <span className="text-slate-400 ml-0.5">
+                            {isExpanded ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )}
                           </span>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {canExpand && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-200">
-                          <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                          {sessionMatches.length}{' '}
-                          {sessionMatches.length === 1 ? 'match' : 'matches'} · {recordLabel}
-                        </span>
-                      )}
+                    {canExpand && isExpanded && (
+                      <div className="border-t border-slate-800/80 bg-slate-900/50 px-4 py-4 space-y-3">
+                        <div className="flex items-center justify-between text-xs text-slate-400">
+                          <span className="font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                            <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                            Your Matches ({sessionMatches.length})
+                          </span>
+                          <span>Record: {recordLabel}</span>
+                        </div>
 
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${badge.cls}`}
-                      >
-                        {item.status === 'confirmed' || item.status === 'selected' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        ) : item.status === 'lottery_pending' ? (
-                          <Ticket className="w-3.5 h-3.5" />
-                        ) : null}
-                        {badge.label}
-                      </span>
+                        <div className="space-y-3">
+                          {sessionMatches.map((m, idx) => {
+                            const scoreA = Number(m.score_a);
+                            const scoreB = Number(m.score_b);
+                            const myScore = m.my_team === 'a' ? scoreA : scoreB;
+                            const oppScore = m.my_team === 'a' ? scoreB : scoreA;
+                            const outcome =
+                              myScore > oppScore ? 'win' : myScore < oppScore ? 'loss' : 'tie';
+                            const teamAPlayers = Array.isArray(m.team_a_players)
+                              ? m.team_a_players
+                              : [];
+                            const teamBPlayers = Array.isArray(m.team_b_players)
+                              ? m.team_b_players
+                              : [];
 
-                      {canExpand && (
-                        <span className="text-slate-400 ml-0.5">
-                          {isExpanded ? (
-                            <ChevronUp className="w-4 h-4" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4" />
-                          )}
-                        </span>
+                            return (
+                              <div
+                                key={m.id || idx}
+                                className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 space-y-3"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                      Match {idx + 1}
+                                    </span>
+                                    <span
+                                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                        outcome === 'win'
+                                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                          : outcome === 'loss'
+                                            ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                            : 'border-slate-700 bg-slate-800 text-slate-300'
+                                      }`}
+                                    >
+                                      {outcome === 'win'
+                                        ? 'Win'
+                                        : outcome === 'loss'
+                                          ? 'Loss'
+                                          : 'Tie'}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-2 text-sm font-semibold">
+                                    <span
+                                      className={
+                                        m.my_team === 'a' ? 'text-cyan-300' : 'text-slate-300'
+                                      }
+                                    >
+                                      Team {m.team_a}
+                                    </span>
+                                    <span className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-0.5 font-mono text-white">
+                                      <span
+                                        className={
+                                          scoreA > scoreB ? 'text-emerald-300' : 'text-slate-300'
+                                        }
+                                      >
+                                        {scoreA}
+                                      </span>
+                                      <span className="text-slate-500 mx-1.5">–</span>
+                                      <span
+                                        className={
+                                          scoreB > scoreA ? 'text-emerald-300' : 'text-slate-300'
+                                        }
+                                      >
+                                        {scoreB}
+                                      </span>
+                                    </span>
+                                    <span
+                                      className={
+                                        m.my_team === 'b' ? 'text-cyan-300' : 'text-slate-300'
+                                      }
+                                    >
+                                      Team {m.team_b}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  {[
+                                    {
+                                      side: 'a',
+                                      teamNum: m.team_a,
+                                      players: teamAPlayers,
+                                    },
+                                    {
+                                      side: 'b',
+                                      teamNum: m.team_b,
+                                      players: teamBPlayers,
+                                    },
+                                  ].map((team) => {
+                                    const isMyTeam = m.my_team === team.side;
+                                    return (
+                                      <div
+                                        key={team.side}
+                                        className={`rounded-lg border p-2.5 space-y-1.5 ${
+                                          isMyTeam
+                                            ? 'border-cyan-500/35 bg-cyan-500/5'
+                                            : 'border-slate-800/80 bg-slate-900/50'
+                                        }`}
+                                      >
+                                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                                          <span
+                                            className={`inline-flex items-center gap-1 ${
+                                              isMyTeam ? 'text-cyan-300' : 'text-slate-300'
+                                            }`}
+                                          >
+                                            <Users className="w-3 h-3" />
+                                            Team {team.teamNum}
+                                          </span>
+                                          {isMyTeam && (
+                                            <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                                              Your Team
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {team.players.map((pl, pIdx) => (
+                                            <span
+                                              key={pIdx}
+                                              className={`rounded-md px-2 py-0.5 text-xs ${
+                                                pl.is_me
+                                                  ? 'bg-emerald-500/20 border border-emerald-500/40 font-semibold text-emerald-200'
+                                                  : 'bg-slate-800/80 text-slate-200'
+                                              }`}
+                                            >
+                                              {pl.name}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 2: Feedback (Skill Level Progression + Coach & Admin Notes) */}
+      {activeTab === 'feedback' && (
+        <div className="space-y-6">
+          {/* Beginner -> Intermediate Feedback Request */}
+          {isBeginner && (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                    <Award className="w-5 h-5 text-violet-400" />
+                    Skill Level Progression
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    {hasPendingPromo
+                      ? `Requested ${formatDateTime(promotionRequest.created_at)} — waiting for coach review.`
+                      : 'Want coach feedback on moving up to Intermediate? Review the requirements and request feedback from coaches.'}
+                  </p>
+                  <a
+                    href={routeHref ? routeHref('requirements') : '../requirements/'}
+                    onClick={(e) => {
+                      if (
+                        !onNavigate ||
+                        e.metaKey ||
+                        e.ctrlKey ||
+                        e.shiftKey ||
+                        e.altKey ||
+                        e.button !== 0
+                      ) {
+                        return;
+                      }
+                      e.preventDefault();
+                      onNavigate('requirements');
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300 hover:text-cyan-200 underline underline-offset-2 mt-1.5"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    View Intermediate Clinic Requirements
+                  </a>
+                </div>
+
+                {hasPendingPromo ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 shrink-0">
+                    <Clock className="w-3.5 h-3.5" />
+                    Feedback Requested
+                  </span>
+                ) : (
+                  !showPromoForm && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPromoForm(true);
+                        setPromoFeedback(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/45 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 transition shrink-0"
+                    >
+                      <MessageSquareText className="w-4 h-4" />
+                      Request Feedback
+                    </button>
+                  )
+                )}
+              </div>
+
+              {showPromoForm && !hasPendingPromo && (
+                <form
+                  onSubmit={handleRequestPromotion}
+                  className="rounded-xl border border-violet-500/30 bg-slate-950/70 p-4 space-y-3"
+                >
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      Optional Note for Coaches
+                    </label>
+                    <textarea
+                      rows={2}
+                      maxLength={500}
+                      value={promoNote}
+                      onChange={(e) => setPromoNote(e.target.value)}
+                      placeholder="e.g. Experience level, positions you play, or anything you'd like feedback on..."
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={submittingPromo}
+                      onClick={() => {
+                        setShowPromoForm(false);
+                        setPromoNote('');
+                      }}
+                      className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submittingPromo}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-50 transition"
+                    >
+                      <MessageSquareText className="w-3.5 h-3.5" />
+                      {submittingPromo ? 'Submitting...' : 'Submit Request'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {promoFeedback && (
+                <p
+                  className={`text-xs ${
+                    promoFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {promoFeedback.text}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Admin / Coach Notes */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                <MessageSquareText className="w-5 h-5 text-cyan-400" />
+                Coach &amp; Admin Notes ({notes.length})
+              </h2>
+            </div>
+
+            {notes.length === 0 ? (
+              <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-6 text-center text-sm text-slate-500">
+                No coach or admin notes on your profile yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {notes.map((n) => (
+                  <div
+                    key={n.id}
+                    className="rounded-xl border border-cyan-500/20 bg-slate-950/70 p-4 space-y-2"
+                  >
+                    <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">
+                      {n.note}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>{formatDateTime(n.created_at)}</span>
+                      {(n.author_name || n.author_email) && (
+                        <span>From {n.author_name || n.author_email}</span>
                       )}
                     </div>
                   </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
-                  {canExpand && isExpanded && (
-                    <div className="border-t border-slate-800/80 bg-slate-900/50 px-4 py-4 space-y-3">
-                      <div className="flex items-center justify-between text-xs text-slate-400">
-                        <span className="font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                          <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                          Your Matches ({sessionMatches.length})
-                        </span>
-                        <span>Record: {recordLabel}</span>
-                      </div>
+      {/* Tab 3: Settings (Notification Settings + Delete Profile) */}
+      {activeTab === 'settings' && (
+        <div className="space-y-6">
+          <div
+            id="notification-settings"
+            className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-5"
+          >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                <Bell className="w-5 h-5 text-emerald-400" />
+                Notification Settings
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Choose which push notifications you want to receive on your subscribed devices.
+              </p>
+            </div>
+            {notifPrefs?.push_subscription_count > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                <BellRing className="w-3 h-3" />
+                {notifPrefs.push_subscription_count} device
+                {notifPrefs.push_subscription_count === 1 ? '' : 's'} enabled
+              </span>
+            )}
+          </div>
 
-                      <div className="space-y-3">
-                        {sessionMatches.map((m, idx) => {
-                          const scoreA = Number(m.score_a);
-                          const scoreB = Number(m.score_b);
-                          const myScore = m.my_team === 'a' ? scoreA : scoreB;
-                          const oppScore = m.my_team === 'a' ? scoreB : scoreA;
-                          const outcome =
-                            myScore > oppScore ? 'win' : myScore < oppScore ? 'loss' : 'tie';
-                          const teamAPlayers = Array.isArray(m.team_a_players)
-                            ? m.team_a_players
-                            : [];
-                          const teamBPlayers = Array.isArray(m.team_b_players)
-                            ? m.team_b_players
-                            : [];
-
-                          return (
-                            <div
-                              key={m.id || idx}
-                              className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 space-y-3"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                                    Match {idx + 1}
-                                  </span>
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                                      outcome === 'win'
-                                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                                        : outcome === 'loss'
-                                          ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
-                                          : 'border-slate-700 bg-slate-800 text-slate-300'
-                                    }`}
-                                  >
-                                    {outcome === 'win'
-                                      ? 'Win'
-                                      : outcome === 'loss'
-                                        ? 'Loss'
-                                        : 'Tie'}
-                                  </span>
-                                </div>
-
-                                <div className="flex items-center gap-2 text-sm font-semibold">
-                                  <span
-                                    className={
-                                      m.my_team === 'a' ? 'text-cyan-300' : 'text-slate-300'
-                                    }
-                                  >
-                                    Team {m.team_a}
-                                  </span>
-                                  <span className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-0.5 font-mono text-white">
-                                    <span
-                                      className={
-                                        scoreA > scoreB ? 'text-emerald-300' : 'text-slate-300'
-                                      }
-                                    >
-                                      {scoreA}
-                                    </span>
-                                    <span className="text-slate-500 mx-1.5">–</span>
-                                    <span
-                                      className={
-                                        scoreB > scoreA ? 'text-emerald-300' : 'text-slate-300'
-                                      }
-                                    >
-                                      {scoreB}
-                                    </span>
-                                  </span>
-                                  <span
-                                    className={
-                                      m.my_team === 'b' ? 'text-cyan-300' : 'text-slate-300'
-                                    }
-                                  >
-                                    Team {m.team_b}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                {[
-                                  {
-                                    side: 'a',
-                                    teamNum: m.team_a,
-                                    players: teamAPlayers,
-                                  },
-                                  {
-                                    side: 'b',
-                                    teamNum: m.team_b,
-                                    players: teamBPlayers,
-                                  },
-                                ].map((team) => {
-                                  const isMyTeam = m.my_team === team.side;
-                                  return (
-                                    <div
-                                      key={team.side}
-                                      className={`rounded-lg border p-2.5 space-y-1.5 ${
-                                        isMyTeam
-                                          ? 'border-cyan-500/35 bg-cyan-500/5'
-                                          : 'border-slate-800/80 bg-slate-900/50'
-                                      }`}
-                                    >
-                                      <div className="flex items-center justify-between text-[11px] font-semibold">
-                                        <span
-                                          className={`inline-flex items-center gap-1 ${
-                                            isMyTeam ? 'text-cyan-300' : 'text-slate-300'
-                                          }`}
-                                        >
-                                          <Users className="w-3 h-3" />
-                                          Team {team.teamNum}
-                                        </span>
-                                        {isMyTeam && (
-                                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-200">
-                                            Your Team
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      <div className="flex flex-wrap gap-1.5">
-                                        {team.players.map((pl, pIdx) => (
-                                          <span
-                                            key={pIdx}
-                                            className={`rounded-md px-2 py-0.5 text-xs ${
-                                              pl.is_me
-                                                ? 'bg-emerald-500/20 border border-emerald-500/40 font-semibold text-emerald-200'
-                                                : 'bg-slate-800/80 text-slate-200'
-                                            }`}
-                                          >
-                                            {pl.name}
-                                          </span>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+          {/* Device Push Subscription Status */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-2.5">
+            {needsIosInstall ? (
+              <div className="flex items-start gap-2.5 text-xs text-amber-200">
+                <Smartphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold text-amber-100">
+                    Add to Home Screen for iPhone / iPad Push Notifications
+                  </p>
+                  <p className="text-amber-100/80 leading-relaxed">
+                    On iOS, tap <strong>Share → Add to Home Screen</strong>, then open CCUC VBall from
+                    your Home Screen to enable push notifications on this device. Your preferences
+                    below are still saved to your profile.
+                  </p>
+                </div>
+              </div>
+            ) : !pushSupported ? (
+              <div className="flex items-start gap-2.5 text-xs text-slate-400">
+                <BellOff className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                <span>
+                  This browser does not support Web Push notifications. Your preferences below are
+                  still saved for any supported devices you sign in on.
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  {devicePushSubscribed ? (
+                    <BellRing className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <Bell className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                   )}
+                  <div>
+                    <div className="text-xs font-semibold text-white">
+                      {devicePushSubscribed
+                        ? 'Push notifications are enabled on this device'
+                        : pushPermission === 'denied'
+                          ? 'Notifications are blocked in your browser'
+                          : 'Enable push notifications on this device'}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {devicePushSubscribed
+                        ? 'You will receive alerts for the categories toggled on below.'
+                        : pushPermission === 'denied'
+                          ? 'Allow notifications for this site in your browser settings, then click Enable again.'
+                          : 'Turn on browser push alerts so you get notified right away.'}
+                    </p>
+                  </div>
+                </div>
+
+                {devicePushSubscribed ? (
+                  <button
+                    type="button"
+                    disabled={pushBusy}
+                    onClick={handleDisableDevicePush}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-rose-300 hover:border-rose-500/40 disabled:opacity-50 transition shrink-0"
+                  >
+                    <BellOff className="w-3.5 h-3.5" />
+                    {pushBusy ? 'Updating...' : 'Disable on This Device'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={pushBusy}
+                    onClick={handleEnableDevicePush}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shrink-0"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    {pushBusy ? 'Enabling...' : 'Enable Push on This Device'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {pushFeedback && (
+              <p
+                className={`text-xs ${
+                  pushFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {pushFeedback.text}
+              </p>
+            )}
+          </div>
+
+          {/* Per-Category Notification Toggles */}
+          <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+            {notificationOptions.map((opt) => {
+              const isSaving = savingNotifKey === opt.key;
+              const isHighlighted =
+                opt.isIntermediateClinicOption && highlightIntermediateNotif;
+              return (
+                <div
+                  key={opt.key}
+                  ref={opt.isIntermediateClinicOption ? intermediateNotifRowRef : undefined}
+                  className={`px-4 py-3.5 flex items-center justify-between gap-4 transition-all ${
+                    isHighlighted
+                      ? 'bg-violet-500/15 ring-2 ring-inset ring-violet-400/70'
+                      : ''
+                  }`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-white">{opt.label}</span>
+                      {!opt.editable && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/90 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                          <Lock className="w-2.5 h-2.5" />
+                          Locked
+                        </span>
+                      )}
+                      {isHighlighted && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
+                          <Sparkles className="w-2.5 h-2.5" />
+                          Unlocked for Intermediate
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-400">{opt.description}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={opt.enabled}
+                    aria-label={opt.label}
+                    disabled={!opt.editable || isSaving || !notifPrefs}
+                    onClick={() => handleToggleNotificationPref(opt.key, !opt.enabled)}
+                    title={
+                      !opt.editable
+                        ? 'Only Intermediate players can change this setting'
+                        : opt.enabled
+                          ? `Turn off ${opt.label}`
+                          : `Turn on ${opt.label}`
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      opt.enabled
+                        ? 'bg-emerald-500 border-emerald-400/60'
+                        : 'bg-slate-800 border-slate-700'
+                    } ${
+                      !opt.editable || !notifPrefs
+                        ? 'opacity-50 cursor-not-allowed'
+                        : 'cursor-pointer'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        opt.enabled ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
                 </div>
               );
             })}
           </div>
-        )}
-      </div>
 
-      {/* Danger Zone: Delete Profile */}
-      <div className="rounded-2xl border border-rose-500/25 bg-slate-900/60 p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-rose-200 flex items-center gap-2">
-              <Trash2 className="w-4 h-4 text-rose-400" />
-              Delete My Profile
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Permanently delete your player profile, active sign-ups, pity tickets, ratings,
-              and session history. This cannot be undone.
-            </p>
-          </div>
-
-          {!showDeleteConfirm && (
-            <button
-              type="button"
-              onClick={() => {
-                setShowDeleteConfirm(true);
-                setDeleteConfirmText('');
-                setDeleteError('');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 transition shrink-0"
+          {notifFeedback && (
+            <p
+              className={`text-xs ${
+                notifFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
+              }`}
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              Delete My Profile
-            </button>
+              {notifFeedback.text}
+            </p>
           )}
         </div>
 
-        {showDeleteConfirm && (
-          <form
-            onSubmit={handleDeleteAccount}
-            className="rounded-xl border border-rose-500/40 bg-rose-950/25 p-4 space-y-3"
-          >
-            <p className="text-xs text-rose-200">
-              Type <strong className="font-mono text-white">DELETE</strong> below to permanently
-              remove your player profile and sign out.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                value={deleteConfirmText}
-                onChange={(e) => {
-                  setDeleteConfirmText(e.target.value);
-                  setDeleteError('');
-                }}
-                placeholder="Type DELETE"
-                className="w-44 rounded-lg border border-rose-500/40 bg-slate-950 px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:border-rose-400 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={
-                  deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {deletingAccount ? 'Deleting...' : 'Confirm Permanent Delete'}
-              </button>
+        {/* Danger Zone: Delete Profile */}
+        <div className="rounded-2xl border border-rose-500/25 bg-slate-900/60 p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-rose-200 flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-400" />
+                Delete My Profile
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Permanently delete your player profile, active sign-ups, pity tickets, ratings,
+                and session history. This cannot be undone.
+              </p>
+            </div>
+
+            {!showDeleteConfirm && (
               <button
                 type="button"
-                disabled={deletingAccount}
                 onClick={() => {
-                  setShowDeleteConfirm(false);
+                  setShowDeleteConfirm(true);
                   setDeleteConfirmText('');
                   setDeleteError('');
                 }}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 transition"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 transition shrink-0"
               >
-                Cancel
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete My Profile
               </button>
-            </div>
-            {deleteError && <p className="text-xs text-rose-300">{deleteError}</p>}
-          </form>
-        )}
-      </div>
+            )}
+          </div>
+
+          {showDeleteConfirm && (
+            <form
+              onSubmit={handleDeleteAccount}
+              className="rounded-xl border border-rose-500/40 bg-rose-950/25 p-4 space-y-3"
+            >
+              <p className="text-xs text-rose-200">
+                Type <strong className="font-mono text-white">DELETE</strong> below to permanently
+                remove your player profile and sign out.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => {
+                    setDeleteConfirmText(e.target.value);
+                    setDeleteError('');
+                  }}
+                  placeholder="Type DELETE"
+                  className="w-44 rounded-lg border border-rose-500/40 bg-slate-950 px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:border-rose-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {deletingAccount ? 'Deleting...' : 'Confirm Permanent Delete'}
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={() => {
+                    setShowDeleteConfirm(false);
+                    setDeleteConfirmText('');
+                    setDeleteError('');
+                  }}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 transition"
+                >
+                  Cancel
+                </button>
+              </div>
+              {deleteError && <p className="text-xs text-rose-300">{deleteError}</p>}
+            </form>
+          )}
+        </div>
+        </div>
+      )}
     </div>
   );
 }
