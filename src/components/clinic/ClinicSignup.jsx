@@ -18,7 +18,7 @@ import {
   Compass,
   Grid3X3,
   Disc3,
-  Gamepad2,
+  MessageSquarePlus,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -306,7 +306,7 @@ export default function PublicSignup({
       ? isClinicRunningProp
       : isClinicSessionRunning(session);
 
-  const handleMinigameNav = (target) => (e) => {
+  const handleExtraNav = (target) => (e) => {
     if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(target);
@@ -314,15 +314,15 @@ export default function PublicSignup({
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      {/* Separate Clinic Minigames Navigation */}
+      {/* Separate Clinic Extras Navigation */}
       <nav
-        aria-label="Clinic Minigames"
+        aria-label="Clinic Extras"
         className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
-            <Gamepad2 className="w-4 h-4 text-cyan-400" />
-            Clinic Minigames
+            <Sparkles className="w-4 h-4 text-cyan-400" />
+            Clinic Extras
           </div>
           {clinicRunning ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
@@ -332,15 +332,15 @@ export default function PublicSignup({
           ) : (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
               <Lock className="w-3 h-3" />
-              Read-Only (Clinic Not Running)
+              Games Read-Only (Clinic Not Running)
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <a
             href={routeHref ? routeHref('rotations') : './rotations/'}
-            onClick={handleMinigameNav('rotations')}
+            onClick={handleExtraNav('rotations')}
             className="flex items-center gap-2.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3.5 py-2.5 text-left hover:bg-cyan-500/20 hover:border-cyan-400/40 transition"
           >
             <Compass className="w-4 h-4 text-cyan-300 shrink-0" />
@@ -352,7 +352,7 @@ export default function PublicSignup({
 
           <a
             href={routeHref ? routeHref('bingo') : './bingo/'}
-            onClick={handleMinigameNav('bingo')}
+            onClick={handleExtraNav('bingo')}
             className="flex items-center gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-left hover:bg-emerald-500/20 hover:border-emerald-400/40 transition"
           >
             <Grid3X3 className="w-4 h-4 text-emerald-300 shrink-0" />
@@ -364,13 +364,25 @@ export default function PublicSignup({
 
           <a
             href={routeHref ? routeHref('wheel') : './wheel/'}
-            onClick={handleMinigameNav('wheel')}
+            onClick={handleExtraNav('wheel')}
             className="flex items-center gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-left hover:bg-amber-500/20 hover:border-amber-400/40 transition"
           >
             <Disc3 className="w-4 h-4 text-amber-300 shrink-0" />
             <div className="min-w-0">
               <div className="text-xs font-bold text-white truncate">Modifier Wheel</div>
               <div className="text-[11px] text-amber-200/80 truncate">Scrimmage twists</div>
+            </div>
+          </a>
+
+          <a
+            href={routeHref ? routeHref('feedback') : './feedback/'}
+            onClick={handleExtraNav('feedback')}
+            className="flex items-center gap-2.5 rounded-xl border border-violet-500/25 bg-violet-500/10 px-3.5 py-2.5 text-left hover:bg-violet-500/20 hover:border-violet-400/40 transition"
+          >
+            <MessageSquarePlus className="w-4 h-4 text-violet-300 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate">Clinic Feedback</div>
+              <div className="text-[11px] text-violet-200/80 truncate">Any feedback is appreciated</div>
             </div>
           </a>
         </div>

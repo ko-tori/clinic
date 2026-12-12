@@ -276,6 +276,55 @@ function createSupabaseStore() {
       return data;
     },
 
+    async submitClinicFeedback({
+      message,
+      category = 'general',
+      rating = null,
+      submitterName = '',
+      isAnonymous = false,
+    }) {
+      const { data, error } = await supabase.rpc('submit_clinic_feedback', {
+        p_message: message || '',
+        p_category: category || 'general',
+        p_rating: rating != null ? Number(rating) : null,
+        p_submitter_name: submitterName || null,
+        p_is_anonymous: Boolean(isAnonymous),
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async toggleFeedbackReviewed(feedbackId, isReviewed) {
+      let reviewerName = null;
+      if (isReviewed) {
+        try {
+          const sess = await this.getAdminSession();
+          reviewerName = sess?.admin?.name || sess?.admin?.email || null;
+        } catch {
+          // ignore
+        }
+      }
+      const { error } = await supabase
+        .from('clinic_feedback')
+        .update({
+          is_reviewed: Boolean(isReviewed),
+          reviewed_at: isReviewed ? new Date().toISOString() : null,
+          reviewed_by_name: isReviewed ? reviewerName : null,
+        })
+        .eq('id', feedbackId);
+      if (error) throw error;
+      return { ok: true };
+    },
+
+    async deleteFeedbackSubmission(feedbackId) {
+      const { error } = await supabase
+        .from('clinic_feedback')
+        .delete()
+        .eq('id', feedbackId);
+      if (error) throw error;
+      return { ok: true };
+    },
+
     async reviewPromotionRequest(requestId, action, note = '') {
       const { data: reqRow } = await supabase
         .from('clinic_promotion_requests')
@@ -386,6 +435,7 @@ function createSupabaseStore() {
         allSignupsRes,
         profileNotesRes,
         promoReqRes,
+        feedbackRes,
       ] = await Promise.all([
           supabase
             .from('clinic_sessions')
@@ -415,6 +465,12 @@ function createSupabaseStore() {
                 .from('clinic_promotion_requests')
                 .select('*')
                 .order('created_at', { ascending: false }),
+          isHostOnly
+            ? Promise.resolve({ data: [], error: null })
+            : supabase
+                .from('clinic_feedback')
+                .select('*')
+                .order('created_at', { ascending: false }),
         ]);
 
       if (sessionsRes.error) throw sessionsRes.error;
@@ -423,6 +479,9 @@ function createSupabaseStore() {
       if (allSignupsRes.error) throw allSignupsRes.error;
       if (profileNotesRes.error) throw profileNotesRes.error;
       if (promoReqRes.error) throw promoReqRes.error;
+      if (feedbackRes.error) {
+        console.warn('[clinicStore] Could not load clinic_feedback:', feedbackRes.error.message);
+      }
 
       const rawSessions = sessionsRes.data || [];
       const playerNameByPhone = Object.fromEntries(
@@ -567,7 +626,12 @@ function createSupabaseStore() {
         },
       }));
 
-      return { sessions, activeSession, players, signups, promotionRequests };
+      const feedbackSubmissions = (feedbackRes.data || []).map((f) => ({
+        ...f,
+        player: f.player_phone ? playersByPhone[f.player_phone] || null : null,
+      }));
+
+      return { sessions, activeSession, players, signups, promotionRequests, feedbackSubmissions };
     },
 
     async createNewSession({

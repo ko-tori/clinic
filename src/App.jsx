@@ -48,6 +48,9 @@ const RotationSimulator = lazy(() =>
 const ScrimmageModifierWheel = lazy(() =>
   import('./components/clinic/ScrimmageModifierWheel')
 );
+const ClinicFeedback = lazy(() =>
+  import('./components/clinic/ClinicFeedback')
+);
 const OpenGymSignup = lazy(() => import('./components/opengym/OpenGymSignup'));
 const OpenGymAdminLotteryTab = lazy(() =>
   import('./components/opengym/OpenGymAdminLotteryTab')
@@ -69,6 +72,7 @@ const ROUTE_TITLES = {
   requirements: 'Intermediate Requirements · CCUC Clinic',
   rotations: '5-1 Rotation Simulator · CCUC Clinic',
   wheel: 'Scrimmage Modifier Wheel · CCUC Clinic',
+  feedback: 'Clinic Feedback · CCUC Clinic',
   bingo: 'CCUC Clinic Bingo',
 };
 
@@ -101,6 +105,9 @@ function getRouteFromPath(rawPath) {
   if (path.endsWith('/wheel') || path.endsWith('/wheel/index.html')) {
     return 'wheel';
   }
+  if (path.endsWith('/feedback') || path.endsWith('/feedback/index.html')) {
+    return 'feedback';
+  }
   return 'clinic';
 }
 
@@ -109,7 +116,7 @@ function getBasePath(initialPath) {
     .replace(/\/index\.html$/, '')
     .replace(/\/+$/, '');
   const stripped = cleaned.replace(
-    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements|rotations|wheel)$/,
+    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements|rotations|wheel|feedback)$/,
     ''
   );
   return stripped ? `${stripped}/` : '/';
@@ -125,6 +132,7 @@ function getRoutePath(basePath, target) {
   if (target === 'requirements') return `${basePath}requirements/`;
   if (target === 'rotations') return `${basePath}rotations/`;
   if (target === 'wheel') return `${basePath}wheel/`;
+  if (target === 'feedback') return `${basePath}feedback/`;
   if (target === 'bingo') return `${basePath}bingo/`;
   return basePath;
 }
@@ -253,7 +261,8 @@ function UnifiedApp({
       route === 'clinic-admin' ||
       route === 'requirements' ||
       route === 'rotations' ||
-      route === 'wheel'
+      route === 'wheel' ||
+      route === 'feedback'
     ) {
       return 'clinic';
     }
@@ -282,7 +291,8 @@ function UnifiedApp({
       route === 'clinic-admin' ||
       route === 'requirements' ||
       route === 'rotations' ||
-      route === 'wheel'
+      route === 'wheel' ||
+      route === 'feedback'
     ) {
       setLastSection('clinic');
       try {
@@ -698,6 +708,13 @@ function UnifiedApp({
               onNavigate={navigate}
               routeHref={routeHref}
             />
+          ) : route === 'feedback' ? (
+            <ClinicFeedback
+              store={clinicStore}
+              playerSession={playerSession}
+              onNavigate={navigate}
+              routeHref={routeHref}
+            />
           ) : route === 'opengym' ? (
             <OpenGymSignup
               store={openGymStore}
@@ -819,9 +836,13 @@ function UnifiedApp({
                             id: 'promotions',
                             label: 'Feedback',
                             icon: ArrowUpCircle,
-                            badge: (clinicDashboard?.promotionRequests || []).filter(
-                              (r) => r.status === 'pending'
-                            ).length,
+                            badge:
+                              (clinicDashboard?.promotionRequests || []).filter(
+                                (r) => r.status === 'pending'
+                              ).length +
+                              (clinicDashboard?.feedbackSubmissions || []).filter(
+                                (f) => !f.is_reviewed
+                              ).length,
                           },
                           {
                             id: 'activity',
@@ -869,6 +890,7 @@ function UnifiedApp({
                   <ClinicAdminPromotionsTab
                     store={clinicStore}
                     requests={clinicDashboard.promotionRequests || []}
+                    feedbackSubmissions={clinicDashboard.feedbackSubmissions || []}
                     onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
                     onToast={showToast}
                   />

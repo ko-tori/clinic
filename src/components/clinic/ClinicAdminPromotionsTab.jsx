@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import {
-  ArrowUpCircle,
   CheckCircle2,
   MessageSquareText,
   Clock,
@@ -8,17 +7,55 @@ import {
   Award,
   Send,
   Calendar,
+  Inbox,
+  Star,
+  Search,
+  Trash2,
+  Check,
+  RotateCcw,
+  EyeOff,
+  User,
 } from 'lucide-react';
 import { formatDateTime, formatPhone } from '../../lib/clinicAlgorithms';
+import { confirmDialog } from '../../lib/confirmDialog';
+import { FEEDBACK_CATEGORIES } from './ClinicFeedback';
+
+const CATEGORY_META = {
+  general: {
+    label: 'General',
+    badge: 'bg-slate-500/15 border-slate-500/30 text-slate-200',
+  },
+  drills: {
+    label: 'Drills & Coaching',
+    badge: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300',
+  },
+  format: {
+    label: 'Sign-Up & Format',
+    badge: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300',
+  },
+  website: {
+    label: 'Website / App',
+    badge: 'bg-violet-500/15 border-violet-500/30 text-violet-300',
+  },
+  other: {
+    label: 'Other',
+    badge: 'bg-amber-500/15 border-amber-500/30 text-amber-300',
+  },
+};
 
 export default function ClinicAdminPromotionsTab({
   store,
   requests = [],
+  feedbackSubmissions = [],
   onRefresh,
   onToast,
 }) {
   const [noteDrafts, setNoteDrafts] = useState({});
-  const [busyId, setBusyId] = useState('');
+  const [busyState, setBusyState] = useState(null); // { id, action: 'respond' | 'approve' } | null
+  const [feedbackBusyId, setFeedbackBusyId] = useState('');
+  const [feedbackStatusFilter, setFeedbackStatusFilter] = useState('all'); // all | unread | reviewed
+  const [feedbackCategoryFilter, setFeedbackCategoryFilter] = useState('all');
+  const [feedbackSearch, setFeedbackSearch] = useState('');
 
   const { pending, reviewed } = useMemo(() => {
     return {
@@ -27,6 +64,99 @@ export default function ClinicAdminPromotionsTab({
     };
   }, [requests]);
 
+  const feedbackSummary = useMemo(() => {
+    const total = feedbackSubmissions.length;
+    let unread = 0;
+    let reviewedCount = 0;
+    let ratingSum = 0;
+    let ratingCount = 0;
+    const byCategory = {};
+    for (const cat of FEEDBACK_CATEGORIES) {
+      byCategory[cat.id] = 0;
+    }
+
+    for (const item of feedbackSubmissions) {
+      if (item.is_reviewed) reviewedCount += 1;
+      else unread += 1;
+
+      if (typeof item.rating === 'number' && item.rating >= 1 && item.rating <= 5) {
+        ratingSum += item.rating;
+        ratingCount += 1;
+      }
+
+      const catKey = CATEGORY_META[item.category] ? item.category : 'general';
+      byCategory[catKey] = (byCategory[catKey] || 0) + 1;
+    }
+
+    return {
+      total,
+      unread,
+      reviewedCount,
+      ratingCount,
+      avgRating: ratingCount > 0 ? (ratingSum / ratingCount).toFixed(1) : null,
+      byCategory,
+    };
+  }, [feedbackSubmissions]);
+
+  const filteredFeedback = useMemo(() => {
+    const q = feedbackSearch.trim().toLowerCase();
+    return feedbackSubmissions.filter((item) => {
+      if (feedbackStatusFilter === 'unread' && item.is_reviewed) return false;
+      if (feedbackStatusFilter === 'reviewed' && !item.is_reviewed) return false;
+      if (feedbackCategoryFilter !== 'all' && item.category !== feedbackCategoryFilter) {
+        return false;
+      }
+      if (q) {
+        const haystack = [
+          item.message,
+          item.submitter_name,
+          item.player?.name,
+          item.player_phone,
+          CATEGORY_META[item.category]?.label || item.category,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [feedbackSubmissions, feedbackStatusFilter, feedbackCategoryFilter, feedbackSearch]);
+
+  const handleToggleFeedbackReviewed = async (item) => {
+    setFeedbackBusyId(item.id);
+    try {
+      await store.toggleFeedbackReviewed(item.id, !item.is_reviewed);
+      await onRefresh();
+      onToast(!item.is_reviewed ? 'Feedback marked as reviewed.' : 'Feedback marked as unread.');
+    } catch (err) {
+      onToast(err.message || 'Could not update feedback status.', 'error');
+    } finally {
+      setFeedbackBusyId('');
+    }
+  };
+
+  const handleDeleteFeedback = async (item) => {
+    const ok = await confirmDialog({
+      title: 'Delete Feedback Submission?',
+      message: 'This will permanently remove this feedback submission from the summary.',
+      confirmLabel: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
+    setFeedbackBusyId(item.id);
+    try {
+      await store.deleteFeedbackSubmission(item.id);
+      await onRefresh();
+      onToast('Feedback submission deleted.');
+    } catch (err) {
+      onToast(err.message || 'Could not delete feedback.', 'error');
+    } finally {
+      setFeedbackBusyId('');
+    }
+  };
+
   const handleReview = async (req, action) => {
     const note = (noteDrafts[req.id] || '').trim();
     if (action === 'respond' && !note) {
@@ -34,7 +164,19 @@ export default function ClinicAdminPromotionsTab({
       return;
     }
 
-    setBusyId(req.id);
+    if (action === 'approve') {
+      const playerName = req.player?.name || 'this player';
+      const ok = await confirmDialog({
+        title: `Promote ${playerName} to Intermediate?`,
+        message: note
+          ? `This will promote ${playerName} to Intermediate and add your profile note to their profile.`
+          : `This will promote ${playerName} to Intermediate and notify them of their promotion.`,
+        confirmLabel: 'Promote to Intermediate',
+      });
+      if (!ok) return;
+    }
+
+    setBusyState({ id: req.id, action });
     try {
       const res = await store.reviewPromotionRequest(req.id, action, note);
       if (!res?.ok) {
@@ -54,12 +196,259 @@ export default function ClinicAdminPromotionsTab({
     } catch (err) {
       onToast(err.message || 'Action failed.', 'error');
     } finally {
-      setBusyId('');
+      setBusyState(null);
     }
   };
 
   return (
     <div className="space-y-6">
+      {/* Submitted Clinic Feedback Summary */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <Inbox className="w-5 h-5 text-cyan-400" />
+              Submitted Feedback Summary ({feedbackSummary.total})
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              General clinic feedback submitted by players through the Clinic Extras feedback form.
+            </p>
+          </div>
+        </div>
+
+        {/* KPI Summary Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Total
+            </div>
+            <div className="text-xl font-bold text-white mt-0.5">{feedbackSummary.total}</div>
+          </div>
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
+              Unread
+            </div>
+            <div className="text-xl font-bold text-amber-200 mt-0.5">{feedbackSummary.unread}</div>
+          </div>
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
+              Reviewed
+            </div>
+            <div className="text-xl font-bold text-emerald-200 mt-0.5">
+              {feedbackSummary.reviewedCount}
+            </div>
+          </div>
+          <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-violet-300/90">
+              Avg Rating
+            </div>
+            <div className="text-xl font-bold text-white mt-0.5 flex items-center gap-1.5">
+              {feedbackSummary.avgRating ? (
+                <>
+                  <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                  <span>{feedbackSummary.avgRating}</span>
+                  <span className="text-xs font-normal text-slate-400">
+                    ({feedbackSummary.ratingCount})
+                  </span>
+                </>
+              ) : (
+                <span className="text-slate-500">—</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Category Breakdown & Filters */}
+        {feedbackSummary.total > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFeedbackCategoryFilter('all')}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  feedbackCategoryFilter === 'all'
+                    ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
+                    : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                All Topics ({feedbackSummary.total})
+              </button>
+              {FEEDBACK_CATEGORIES.map((cat) => {
+                const count = feedbackSummary.byCategory[cat.id] || 0;
+                const active = feedbackCategoryFilter === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() =>
+                      setFeedbackCategoryFilter(active ? 'all' : cat.id)
+                    }
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? 'border-violet-400/60 bg-violet-500/20 text-violet-100'
+                        : 'border-slate-800 bg-slate-950/50 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                    }`}
+                  >
+                    {cat.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950/70 p-0.5 text-xs">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'unread', label: `Unread (${feedbackSummary.unread})` },
+                  { id: 'reviewed', label: `Reviewed (${feedbackSummary.reviewedCount})` },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setFeedbackStatusFilter(opt.id)}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                      feedbackStatusFilter === opt.id
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={feedbackSearch}
+                  onChange={(e) => setFeedbackSearch(e.target.value)}
+                  placeholder="Search feedback or submitter..."
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950/70 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Submissions List */}
+        {feedbackSummary.total === 0 ? (
+          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-8 text-center text-sm text-slate-500">
+            No clinic feedback submissions yet.
+          </div>
+        ) : filteredFeedback.length === 0 ? (
+          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-6 text-center text-xs text-slate-400">
+            No feedback matches your current filters.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredFeedback.map((item) => {
+              const catMeta = CATEGORY_META[item.category] || CATEGORY_META.general;
+              const isBusy = feedbackBusyId === item.id;
+              const displayName = item.is_anonymous
+                ? null
+                : item.submitter_name || item.player?.name || null;
+
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-4 space-y-2.5 transition ${
+                    item.is_reviewed
+                      ? 'border-slate-800/80 bg-slate-950/40'
+                      : 'border-cyan-500/30 bg-slate-950/80'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${catMeta.badge}`}
+                      >
+                        {catMeta.label}
+                      </span>
+
+                      {typeof item.rating === 'number' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                          <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                          {item.rating}/5
+                        </span>
+                      )}
+
+                      {displayName ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-white">
+                          <User className="w-3.5 h-3.5 text-slate-400" />
+                          {displayName}
+                          {item.player_phone && (
+                            <span className="font-normal text-slate-400">
+                              ({formatPhone(item.player_phone)})
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-slate-400">
+                          <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+                          Anonymous
+                        </span>
+                      )}
+
+                      <span className="text-slate-500">
+                        · {formatDateTime(item.created_at)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleFeedbackReviewed(item)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
+                          item.is_reviewed
+                            ? 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                            : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                        }`}
+                      >
+                        {item.is_reviewed ? (
+                          <>
+                            <RotateCcw className="w-3 h-3" />
+                            Mark Unread
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-3 h-3" />
+                            Mark Reviewed
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleDeleteFeedback(item)}
+                        title="Delete submission"
+                        aria-label="Delete submission"
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 hover:border-rose-500/40 disabled:opacity-40 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+                    {item.message}
+                  </p>
+
+                  {item.is_reviewed && item.reviewed_at && (
+                    <div className="text-[11px] text-slate-500">
+                      Reviewed {formatDateTime(item.reviewed_at)}
+                      {item.reviewed_by_name ? ` by ${item.reviewed_by_name}` : ''}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Pending Requests */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -83,7 +472,9 @@ export default function ClinicAdminPromotionsTab({
           <div className="space-y-4">
             {pending.map((req) => {
               const player = req.player || {};
-              const isBusy = busyId === req.id;
+              const isBusy = busyState?.id === req.id;
+              const isResponding = isBusy && busyState?.action === 'respond';
+              const isPromoting = isBusy && busyState?.action === 'approve';
               const draft = noteDrafts[req.id] || '';
               const recentNotes = (player.profile_notes || []).slice(0, 3);
 
@@ -190,7 +581,7 @@ export default function ClinicAdminPromotionsTab({
                         className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed transition"
                       >
                         <Send className="w-3.5 h-3.5" />
-                        {isBusy ? 'Saving...' : 'Respond with Profile Note'}
+                        {isResponding ? 'Saving...' : 'Respond with Profile Note'}
                       </button>
 
                       <button
@@ -200,7 +591,7 @@ export default function ClinicAdminPromotionsTab({
                         className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
                       >
                         <Award className="w-3.5 h-3.5" />
-                        {isBusy ? 'Promoting...' : 'Promote to Intermediate'}
+                        {isPromoting ? 'Promoting...' : 'Promote to Intermediate'}
                       </button>
                     </div>
                   </div>
