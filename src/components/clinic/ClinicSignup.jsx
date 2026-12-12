@@ -283,13 +283,15 @@ export default function PublicSignup({
     Boolean(loggedInPlayer) &&
     loggedInPlayer.skill_level !== 'Intermediate';
   const activeSignupForLoggedIn =
-    playerSession && session
+    playerSession && session && !isSessionHost
       ? state?.my_signup ||
         (loggedInProfile?.clinic_history || []).find(
           (h) =>
             h.session_date === session.session_date &&
             h.title === session.title &&
-            h.status !== 'withdrawn'
+            h.status !== 'withdrawn' &&
+            h.status !== 'host' &&
+            !h.is_host
         ) ||
         null
       : null;
@@ -912,7 +914,7 @@ export default function PublicSignup({
       )}
 
       {/* Withdraw from Clinic Option (logged-in players when sign-ups are closed) */}
-      {session && playerSession && !session.is_open && activeSignupForLoggedIn && (
+      {session && playerSession && !isSessionHost && !session.is_open && activeSignupForLoggedIn && (
         <div className="rounded-2xl border border-slate-800/90 bg-slate-900/50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-slate-400">
