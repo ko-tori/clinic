@@ -1,11 +1,14 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Compass,
   Eye,
+  GitBranch,
   HelpCircle,
   Lock,
+  Play,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -24,7 +27,17 @@ const ROLES = [
   { id: 'OPP', label: 'Opposite', short: 'OPP', color: '#fbbf24', bg: 'bg-amber-500/20 border-amber-400/50 text-amber-200' },
 ];
 
-const ROLE_BY_ID = Object.fromEntries(ROLES.map((r) => [r.id, r]));
+const LIBERO_ROLE = {
+  id: 'L',
+  label: 'Libero',
+  short: 'L',
+  color: '#f472b6',
+  bg: 'bg-pink-500/20 border-pink-400/50 text-pink-200',
+};
+
+const SELECTABLE_ROLES = [...ROLES, LIBERO_ROLE];
+
+const ROLE_BY_ID = Object.fromEntries(SELECTABLE_ROLES.map((r) => [r.id, r]));
 
 // Zone assignments for each 5-1 rotation (zone 1=RB, 2=RF, 3=MF, 4=LF, 5=LB, 6=MB)
 const ROTATIONS = {
@@ -179,12 +192,123 @@ const PHASES = [
   { id: 'outsideDefense', group: 'Defense', label: 'Outside Defense', description: 'Double block on our Right Pin against the opponent’s Outside; perimeter digs.' },
   { id: 'rightSideDefense', group: 'Defense', label: 'Right Side Defense', description: 'Double block on our Left Pin against the opponent’s Right Side; perimeter digs.' },
   { id: 'middleDefense', group: 'Defense', label: 'Middle Defense', description: 'Middle fronts the opponent’s quick while pins pinch and back row guards seams.' },
+  { id: 'freeBall', group: 'Defense', label: 'Free Ball', description: 'Libero and back-row OH split the back court to pass the free ball while everyone else transitions to their attack approach spots.' },
+  { id: 'playground', group: 'Sandbox', label: 'Playground', description: 'Drag any player around the court! Movement is clamped in real time so overlap rules can never be violated.', quizDisabled: true },
 ];
 
-const PHASE_GROUPS = ['Serve', 'Offense', 'Defense'];
+const PHASE_GROUPS = ['Serve', 'Offense', 'Defense', 'Sandbox'];
+const QUIZ_PHASES = PHASES.filter((p) => !p.quizDisabled);
+const QUIZ_PHASE_GROUPS = ['Serve', 'Offense', 'Defense'];
+const PLAYGROUND_OVERLAP_MARGIN = 2;
+
+const STANDARD_ROTATION_SPOTS = {
+  4: { x: 20, y: 24 },
+  3: { x: 50, y: 24 },
+  2: { x: 80, y: 24 },
+  5: { x: 20, y: 74 },
+  6: { x: 50, y: 74 },
+  1: { x: 80, y: 74 },
+};
+
+const GAME_SIM_TRANSITIONS = {
+  preServe: [
+    { to: 'baseDefense', label: 'Serve In → Base Defense', tone: 'blue' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  serveReceive: [
+    { to: 'attackTransition', label: 'Pass In System → Attack Transition', tone: 'cyan' },
+    { to: 'baseDefense', label: 'Ball Over → Base Defense', tone: 'blue' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  baseDefense: [
+    { to: 'outsideDefense', label: 'Opponent Sets Outside → Outside Defense', tone: 'emerald' },
+    { to: 'middleDefense', label: 'Opponent Sets Middle → Middle Defense', tone: 'violet' },
+    { to: 'rightSideDefense', label: 'Opponent Sets Right → Right Defense', tone: 'amber' },
+    { to: 'freeBall', label: 'Opponent Free Ball → Free Ball', tone: 'indigo' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+  ],
+  freeBall: [
+    { to: 'attackTransition', label: 'In System Pass → Attack Transition', tone: 'cyan' },
+    { to: 'baseDefense', label: 'Ball Over → Base Defense', tone: 'blue' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  outsideDefense: [
+    { to: 'attackTransition', label: 'Pass In System → Attack Transition', tone: 'cyan' },
+    { to: 'baseDefense', label: 'Ball Blocked / Over → Base Defense', tone: 'blue' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  middleDefense: [
+    { to: 'attackTransition', label: 'Pass In System → Attack Transition', tone: 'cyan' },
+    { to: 'baseDefense', label: 'Ball Blocked / Over → Base Defense', tone: 'blue' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  rightSideDefense: [
+    { to: 'attackTransition', label: 'Pass In System → Attack Transition', tone: 'cyan' },
+    { to: 'baseDefense', label: 'Ball Blocked / Over → Base Defense', tone: 'blue' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  attackTransition: [
+    { to: 'outsideAttack', label: 'Set Outside → Outside Attack', tone: 'emerald' },
+    { to: 'middlePipeAttack', label: 'Set Middle → Middle / Pipe Attack', tone: 'violet' },
+    { to: 'rightSideAttack', label: 'Set Right Side → Right Side Attack', tone: 'amber' },
+    { to: 'baseDefense', label: 'Ball Goes Over → Base Defense', tone: 'blue' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  outsideAttack: [
+    { to: 'baseDefense', label: 'Hit to Other Side → Base Defense', tone: 'blue' },
+    { to: 'attackTransition', label: 'Recycle → Attack Transition', tone: 'cyan' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  middlePipeAttack: [
+    { to: 'baseDefense', label: 'Hit to Other Side → Base Defense', tone: 'blue' },
+    { to: 'attackTransition', label: 'Recycle → Attack Transition', tone: 'cyan' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+  rightSideAttack: [
+    { to: 'baseDefense', label: 'Hit to Other Side → Base Defense', tone: 'blue' },
+    { to: 'attackTransition', label: 'Recycle → Attack Transition', tone: 'cyan' },
+    { to: 'preServe', action: 'win', label: 'Win Point → Pre-Serve', tone: 'lime' },
+    { to: 'serveReceive', action: 'lose', label: 'Lose Point → Serve Receive', tone: 'rose' },
+  ],
+};
+
+const SIM_TONE_CLASSES = {
+  emerald: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25',
+  cyan: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25',
+  blue: 'border-blue-500/40 bg-blue-500/15 text-blue-100 hover:bg-blue-500/25',
+  indigo: 'border-indigo-500/40 bg-indigo-500/15 text-indigo-100 hover:bg-indigo-500/25',
+  violet: 'border-violet-500/40 bg-violet-500/15 text-violet-100 hover:bg-violet-500/25',
+  amber: 'border-amber-500/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25',
+  lime: 'border-lime-500/40 bg-lime-500/15 text-lime-100 hover:bg-lime-500/25',
+  rose: 'border-rose-500/40 bg-rose-500/15 text-rose-100 hover:bg-rose-500/25',
+};
+
+const SIM_ANIM_DURATION_MS = 1100;
+
+const SIM_FLOWCHART_LABELS = {
+  preServe: 'Pre-Serve',
+  serveReceive: 'Serve Receive',
+  attackTransition: 'Attack Transition',
+  baseDefense: 'Base Defense',
+  outsideAttack: 'Outside',
+  middlePipeAttack: 'Mid / Pipe',
+  rightSideAttack: 'Right Side',
+  outsideDefense: 'vs Outside',
+  middleDefense: 'vs Middle',
+  rightSideDefense: 'vs Right',
+  freeBall: 'Free Ball',
+};
 
 function isOverlapPhase(phaseId) {
-  return phaseId === 'serveReceive' || phaseId === 'preServe';
+  return phaseId === 'serveReceive' || phaseId === 'preServe' || phaseId === 'playground';
 }
 
 function isDefensePhase(phaseId) {
@@ -211,8 +335,12 @@ function isBackRowZone(zone) {
   return zone === 1 || zone === 5 || zone === 6;
 }
 
-function getDisplayTag(roleId, zone) {
+function getDisplayTag(roleId, zone, phaseId) {
   if ((roleId === 'MB1' || roleId === 'MB2') && isBackRowZone(zone)) {
+    // In Pre-Serve, Zone 1 (R3: MB1, R6: MB2) can be served by MB or Libero
+    if (phaseId === 'preServe' && zone === 1) {
+      return 'MB/L';
+    }
     return 'L';
   }
   return roleId;
@@ -644,34 +772,119 @@ function getMiddleDefensePos(roleId, zone) {
       };
 }
 
-function getPositionsForPhase(rotationNum, phaseId) {
+function getBallPosition(phaseId, positions) {
+  if (phaseId === 'preServe') {
+    const server = positions?.[1];
+    return server ? { x: server.x + 6, y: server.y - 5 } : { x: 85, y: 103 };
+  }
+  if (phaseId === 'serveReceive') {
+    // Serve coming from across the opponent's side
+    return { x: 50, y: -14 };
+  }
+  if (phaseId === 'attackTransition') {
+    // Setter setting from target
+    const setter = Object.values(positions || {}).find((p) => p.roleId === 'S');
+    return setter ? { x: setter.x + 4, y: Math.max(4, setter.y - 4) } : { x: 68, y: 8 };
+  }
+  if (phaseId === 'outsideAttack') {
+    return { x: 10, y: 7 };
+  }
+  if (phaseId === 'rightSideAttack') {
+    const opp = Object.values(positions || {}).find((p) => p.roleId === 'OPP');
+    if (opp && isBackRowZone(opp.zone)) {
+      // Back-row (D) set closer to back-row OPP behind the 10-foot line
+      return { x: 90, y: 31 };
+    }
+    return { x: 90, y: 7 };
+  }
+  if (phaseId === 'middlePipeAttack') {
+    return { x: 50, y: 7 };
+  }
+  if (phaseId === 'baseDefense') {
+    // Opponent's side preparing to set
+    return { x: 50, y: -15 };
+  }
+  if (phaseId === 'outsideDefense') {
+    // Opponent Outside hitting on our Right Pin
+    return { x: 88, y: -11 };
+  }
+  if (phaseId === 'rightSideDefense') {
+    // Opponent Right Side hitting on our Left Pin
+    return { x: 12, y: -11 };
+  }
+  if (phaseId === 'middleDefense') {
+    // Opponent Middle hitting center net
+    return { x: 50, y: -11 };
+  }
+  if (phaseId === 'freeBall') {
+    // Easy high free ball crossing from opponent's side
+    return { x: 50, y: -6 };
+  }
+  return null;
+}
+
+function getFreeBallPos(roleId, zone) {
+  const front = !isBackRowZone(zone);
+  if (!front && (roleId === 'MB1' || roleId === 'MB2')) {
+    return {
+      x: 30,
+      y: 62,
+      tip: 'Libero splits the left half of the back court on the free ball and delivers a high pass to target.',
+    };
+  }
+  if (!front && (roleId === 'OH1' || roleId === 'OH2')) {
+    return {
+      x: 70,
+      y: 62,
+      tip: 'Back-row Outside splits the right half of the back court with the Libero on the free ball, then stays available for Pipe.',
+    };
+  }
+  return getAttackTransitionPos(roleId, zone);
+}
+
+function getPositionsForPhase(rotationNum, phaseId, { swapR1Pins = false } = {}) {
   const rot = ROTATIONS[rotationNum];
+  const shouldSwapPins =
+    swapR1Pins &&
+    rotationNum === 1 &&
+    phaseId !== 'preServe' &&
+    phaseId !== 'serveReceive' &&
+    phaseId !== 'playground';
   const result = {};
   for (const [zStr, roleId] of Object.entries(rot.zones)) {
     const zone = Number(zStr);
+    const calcRoleId = shouldSwapPins
+      ? roleId === 'OH1'
+        ? 'OPP'
+        : roleId === 'OPP'
+          ? 'OH1'
+          : roleId
+      : roleId;
     let pos;
     if (phaseId === 'preServe') {
       pos = rot.preServe[zone];
-    } else if (phaseId === 'serveReceive') {
+    } else if (phaseId === 'serveReceive' || phaseId === 'playground') {
       pos = rot.serveReceive[zone];
     } else if (phaseId === 'attackTransition') {
-      pos = getAttackTransitionPos(roleId, zone);
+      pos = getAttackTransitionPos(calcRoleId, zone);
     } else if (phaseId === 'outsideAttack') {
-      pos = getOutsideAttackPos(roleId, zone);
+      pos = getOutsideAttackPos(calcRoleId, zone);
     } else if (phaseId === 'rightSideAttack') {
-      pos = getRightSideAttackPos(roleId, zone);
+      pos = getRightSideAttackPos(calcRoleId, zone);
     } else if (phaseId === 'middlePipeAttack') {
-      pos = getMiddlePipeAttackPos(roleId, zone);
+      pos = getMiddlePipeAttackPos(calcRoleId, zone);
     } else if (phaseId === 'outsideDefense') {
-      pos = getOutsideDefensePos(roleId, zone);
+      pos = getOutsideDefensePos(calcRoleId, zone);
     } else if (phaseId === 'rightSideDefense') {
-      pos = getRightSideDefensePos(roleId, zone);
+      pos = getRightSideDefensePos(calcRoleId, zone);
     } else if (phaseId === 'middleDefense') {
-      pos = getMiddleDefensePos(roleId, zone);
+      pos = getMiddleDefensePos(calcRoleId, zone);
+    } else if (phaseId === 'freeBall') {
+      pos = getFreeBallPos(calcRoleId, zone);
     } else {
-      pos = getBaseDefensePos(roleId, zone);
+      pos = getBaseDefensePos(calcRoleId, zone);
     }
-    result[zone] = { ...pos, roleId, zone, tag: getDisplayTag(roleId, zone) };
+    result[zone] = { ...pos, roleId, zone, tag: getDisplayTag(roleId, zone, phaseId) };
   }
   return result;
 }
@@ -716,14 +929,22 @@ function checkOverlapsForZone(positions, targetZone, candidatePos, phaseId = 'se
   return faults;
 }
 
-function pickRandomQuizQuestion(focusRole) {
+function pickRandomQuizQuestion(focusRole, allowedPhases = ['serveReceive']) {
   const rotationNum = Math.floor(Math.random() * 6) + 1;
-  const phaseChoices = ['serveReceive', 'serveReceive', 'baseDefense'];
+  const phaseChoices =
+    Array.isArray(allowedPhases) && allowedPhases.length > 0
+      ? allowedPhases
+      : ['serveReceive'];
   const phaseId = phaseChoices[Math.floor(Math.random() * phaseChoices.length)];
   const rot = ROTATIONS[rotationNum];
   const entries = Object.entries(rot.zones);
   let targetEntry;
-  if (focusRole && focusRole !== 'ALL') {
+  if (focusRole === 'L') {
+    targetEntry =
+      entries.find(
+        ([zStr, rId]) => (rId === 'MB1' || rId === 'MB2') && isBackRowZone(Number(zStr))
+      ) || entries[0];
+  } else if (focusRole && focusRole !== 'ALL') {
     targetEntry = entries.find(([, rId]) => rId === focusRole) || entries[0];
   } else {
     targetEntry = entries[Math.floor(Math.random() * entries.length)];
@@ -737,12 +958,9 @@ function pickRandomQuizQuestion(focusRole) {
 }
 
 export default function RotationSimulator({
-  isClinicRunning = false,
-  clinicSession = null,
   onNavigate,
   routeHref,
 }) {
-  const readOnly = !isClinicRunning;
   const [mode, setMode] = useState('explore'); // 'explore' | 'quiz'
   const [rotationNum, setRotationNum] = useState(1);
   const [phaseId, setPhaseId] = useState('serveReceive');
@@ -750,28 +968,195 @@ export default function RotationSimulator({
   const [showOverlapLines, setShowOverlapLines] = useState(true);
   const [showCoverageAreas, setShowCoverageAreas] = useState(true);
 
-  // Quiz state (only interactive when !readOnly)
+  // Playground state (per-rotation custom dragged positions)
+  const svgRef = useRef(null);
+  const didDragRef = useRef(false);
+  const pointerDownOnPlayerRef = useRef(false);
+  const [playgroundCoordsByRot, setPlaygroundCoordsByRot] = useState({});
+  const [allowPlaygroundOverlap, setAllowPlaygroundOverlap] = useState(false);
+  const [draggingZone, setDraggingZone] = useState(null);
+  const [dragBlockMsg, setDragBlockMsg] = useState('');
+
+  // Game Simulator state
+  const [simRotation, setSimRotation] = useState(1);
+  const [simPhase, setSimPhase] = useState('preServe');
+  const [simServing, setSimServing] = useState('us'); // 'us' | 'them'
+  const [simScore, setSimScore] = useState({ us: 0, them: 0 });
+  const [simHistory, setSimHistory] = useState(['preServe']);
+  const [simBanner, setSimBanner] = useState('Rally started — our serve in R1.');
+  const [simPrevSnapshot, setSimPrevSnapshot] = useState(null); // { byRole, ball, phaseLabel }
+  const [simAnimProgress, setSimAnimProgress] = useState(1); // 0..1
+  const simRafRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (simRafRef.current) cancelAnimationFrame(simRafRef.current);
+    };
+  }, []);
+
+  // Quiz state
+  const [quizStyle, setQuizStyle] = useState('standard'); // 'standard' | 'hidden' | 'arrange'
   const [quizFocusRole, setQuizFocusRole] = useState('ALL');
-  const [quizQuestion, setQuizQuestion] = useState(() => pickRandomQuizQuestion('ALL'));
+  const [quizPhases, setQuizPhases] = useState(['serveReceive']);
+  const [quizQuestion, setQuizQuestion] = useState(() =>
+    pickRandomQuizQuestion('ALL', ['serveReceive'])
+  );
+  const [arrangeCoords, setArrangeCoords] = useState(() => ({ ...STANDARD_ROTATION_SPOTS }));
   const [placedPoint, setPlacedPoint] = useState(null);
   const [quizFeedback, setQuizFeedback] = useState(null);
   const [quizStats, setQuizStats] = useState({ correct: 0, total: 0, streak: 0, bestStreak: 0 });
 
-  const effectiveMode = readOnly ? 'explore' : mode;
-  const activeRotation = effectiveMode === 'quiz' ? quizQuestion.rotationNum : rotationNum;
-  const activePhase = effectiveMode === 'quiz' ? quizQuestion.phaseId : phaseId;
+  const effectiveMode = mode;
+  const isArrangeQuiz = effectiveMode === 'quiz' && quizStyle === 'arrange';
+  const activeRotation =
+    effectiveMode === 'quiz'
+      ? quizQuestion.rotationNum
+      : effectiveMode === 'sim'
+        ? simRotation
+        : rotationNum;
+  const activePhase =
+    effectiveMode === 'quiz'
+      ? isArrangeQuiz
+        ? 'serveReceive'
+        : quizQuestion.phaseId
+      : effectiveMode === 'sim'
+        ? simPhase
+        : phaseId;
+  const isPlayground = effectiveMode === 'explore' && activePhase === 'playground';
+  const canDragPlayers = isPlayground || (isArrangeQuiz && !quizFeedback);
 
-  const positions = useMemo(
-    () => getPositionsForPhase(activeRotation, activePhase),
-    [activeRotation, activePhase]
-  );
+  const swapR1Pins = effectiveMode === 'sim' && activeRotation === 1 && simServing === 'them';
+
+  const positions = useMemo(() => {
+    const base = getPositionsForPhase(activeRotation, activePhase, { swapR1Pins });
+    if (effectiveMode === 'sim' && simPrevSnapshot && simAnimProgress < 1) {
+      const split = 0.45;
+      const passerRoleId = simPrevSnapshot.ballVia?.roleId || null;
+      const interp = {};
+      for (const [zStr, info] of Object.entries(base)) {
+        const z = Number(zStr);
+        const prev = simPrevSnapshot.byRole[info.roleId];
+        if (prev) {
+          const holdThisPlayer =
+            Boolean(simPrevSnapshot.holdPlayersUntilPass) ||
+            (passerRoleId != null && info.roleId === passerRoleId) ||
+            Boolean(simPrevSnapshot.holdRoleIdsUntilPass?.includes(info.roleId));
+          const mid = !holdThisPlayer ? simPrevSnapshot.midByRole?.[info.roleId] : null;
+          let x;
+          let y;
+          if (mid) {
+            if (simAnimProgress <= split) {
+              const u = simAnimProgress / split;
+              x = prev.x + (mid.x - prev.x) * u;
+              y = prev.y + (mid.y - prev.y) * u;
+            } else {
+              const u = (simAnimProgress - split) / (1 - split);
+              const easedU = 1 - Math.pow(1 - u, 2);
+              x = mid.x + (info.x - mid.x) * easedU;
+              y = mid.y + (info.y - mid.y) * easedU;
+            }
+          } else {
+            let playerT = simAnimProgress;
+            if (holdThisPlayer) {
+              if (simAnimProgress <= split) {
+                playerT = 0;
+              } else {
+                const u = (simAnimProgress - split) / (1 - split);
+                playerT = 1 - Math.pow(1 - u, 2);
+              }
+            }
+            x = prev.x + (info.x - prev.x) * playerT;
+            y = prev.y + (info.y - prev.y) * playerT;
+          }
+          interp[z] = { ...info, x, y };
+        } else {
+          interp[z] = info;
+        }
+      }
+      return interp;
+    }
+    if (isArrangeQuiz) {
+      const merged = {};
+      for (const [zStr, info] of Object.entries(base)) {
+        const z = Number(zStr);
+        const custom = arrangeCoords[z];
+        merged[z] = custom ? { ...info, x: custom.x, y: custom.y } : info;
+      }
+      return merged;
+    }
+    if (!isPlayground) return base;
+    const overrides = playgroundCoordsByRot[activeRotation];
+    if (!overrides) return base;
+    const merged = {};
+    for (const [zStr, info] of Object.entries(base)) {
+      const z = Number(zStr);
+      const custom = overrides[z];
+      merged[z] = custom ? { ...info, x: custom.x, y: custom.y } : info;
+    }
+    return merged;
+  }, [activeRotation, activePhase, swapR1Pins, effectiveMode, simPrevSnapshot, simAnimProgress, isArrangeQuiz, arrangeCoords, isPlayground, playgroundCoordsByRot]);
 
   const selectedZone = useMemo(() => {
-    if (effectiveMode === 'quiz') return quizQuestion.targetZone;
+    if (effectiveMode === 'quiz' && !isArrangeQuiz) return quizQuestion.targetZone;
     if (!selectedRole) return null;
+    if (selectedRole === 'L') {
+      const found = Object.values(positions).find(
+        (p) => (p.roleId === 'MB1' || p.roleId === 'MB2') && isBackRowZone(p.zone)
+      );
+      return found ? found.zone : null;
+    }
     const found = Object.values(positions).find((p) => p.roleId === selectedRole);
     return found ? found.zone : null;
-  }, [effectiveMode, quizQuestion.targetZone, positions, selectedRole]);
+  }, [effectiveMode, isArrangeQuiz, quizQuestion.targetZone, positions, selectedRole]);
+
+  const ballPos = useMemo(() => {
+    if (effectiveMode !== 'sim') return null;
+    const targetPositions = getPositionsForPhase(activeRotation, activePhase, { swapR1Pins });
+    const targetBall = getBallPosition(activePhase, targetPositions);
+    if (simPrevSnapshot?.ball && targetBall && simAnimProgress < 1) {
+      const t = simAnimProgress;
+      const via = simPrevSnapshot.ballVia;
+      if (via) {
+        const split = 0.45;
+        if (t <= split) {
+          const touch = simPrevSnapshot.ballTouch;
+          if (touch) {
+            const midT = split * 0.52;
+            if (t <= midT) {
+              const u = t / midT;
+              return {
+                x: simPrevSnapshot.ball.x + (touch.x - simPrevSnapshot.ball.x) * u,
+                y: simPrevSnapshot.ball.y + (touch.y - simPrevSnapshot.ball.y) * u,
+              };
+            }
+            const u = (t - midT) / (split - midT);
+            return {
+              x: touch.x + (via.x - touch.x) * u,
+              y: touch.y + (via.y - touch.y) * u,
+            };
+          }
+          const u = t / split;
+          return {
+            x: simPrevSnapshot.ball.x + (via.x - simPrevSnapshot.ball.x) * u,
+            y: simPrevSnapshot.ball.y + (via.y - simPrevSnapshot.ball.y) * u,
+          };
+        }
+        if (simPrevSnapshot.hideBallAfterVia) {
+          return t >= 0.98 ? targetBall : null;
+        }
+        const u = (t - split) / (1 - split);
+        return {
+          x: via.x + (targetBall.x - via.x) * u,
+          y: via.y + (targetBall.y - via.y) * u,
+        };
+      }
+      return {
+        x: simPrevSnapshot.ball.x + (targetBall.x - simPrevSnapshot.ball.x) * t,
+        y: simPrevSnapshot.ball.y + (targetBall.y - simPrevSnapshot.ball.y) * t,
+      };
+    }
+    return targetBall;
+  }, [effectiveMode, activeRotation, activePhase, swapR1Pins, simPrevSnapshot, simAnimProgress]);
 
   const activePlayerInfo = selectedZone != null ? positions[selectedZone] : null;
   const rotationMeta = ROTATIONS[activeRotation];
@@ -784,32 +1169,643 @@ export default function RotationSimulator({
   };
 
   const handleStartNewQuestion = useCallback(
-    (nextFocus = quizFocusRole) => {
-      setQuizQuestion(pickRandomQuizQuestion(nextFocus));
+    (nextFocus = quizFocusRole, nextPhases = quizPhases, nextStyle = quizStyle) => {
+      const phasesToUse = nextStyle === 'arrange' ? ['serveReceive'] : nextPhases;
+      setQuizQuestion(pickRandomQuizQuestion(nextFocus, phasesToUse));
+      setArrangeCoords({ ...STANDARD_ROTATION_SPOTS });
       setPlacedPoint(null);
       setQuizFeedback(null);
+      setDragBlockMsg('');
     },
-    [quizFocusRole]
+    [quizFocusRole, quizPhases, quizStyle]
+  );
+
+  const handleToggleQuizPhase = (targetPhaseId) => {
+    setQuizPhases((prev) => {
+      const exists = prev.includes(targetPhaseId);
+      if (exists && prev.length === 1) return prev; // Keep at least one phase selected
+      const next = exists
+        ? prev.filter((id) => id !== targetPhaseId)
+        : [...prev, targetPhaseId];
+      if (!next.includes(quizQuestion.phaseId)) {
+        handleStartNewQuestion(quizFocusRole, next);
+      }
+      return next;
+    });
+  };
+
+  const startSimAnimation = useCallback((fromSnapshot) => {
+    if (simRafRef.current) cancelAnimationFrame(simRafRef.current);
+    setSimPrevSnapshot(fromSnapshot);
+    setSimAnimProgress(0);
+    const hasPass = Boolean(fromSnapshot?.ballVia);
+    const duration = hasPass ? SIM_ANIM_DURATION_MS * 2 : SIM_ANIM_DURATION_MS;
+    const startTime = performance.now();
+    const step = (now) => {
+      const elapsed = now - startTime;
+      const raw = Math.min(1, elapsed / duration);
+      // Use linear progress for 2-segment pass animations so both legs have balanced timing
+      const nextProgress = hasPass ? raw : 1 - Math.pow(1 - raw, 3);
+      setSimAnimProgress(nextProgress);
+      if (raw < 1) {
+        simRafRef.current = requestAnimationFrame(step);
+      } else {
+        simRafRef.current = null;
+      }
+    };
+    simRafRef.current = requestAnimationFrame(step);
+  }, []);
+
+  const captureCurrentSimSnapshot = () => {
+    const byRole = {};
+    for (const p of Object.values(positions)) {
+      byRole[p.roleId] = { x: p.x, y: p.y };
+    }
+    return {
+      byRole,
+      ball: ballPos ? { x: ballPos.x, y: ballPos.y } : null,
+      phaseLabel: SIM_FLOWCHART_LABELS[simPhase] || simPhase,
+      rotation: simRotation,
+    };
+  };
+
+  const handleSimTransition = (nextPhase, note = '') => {
+    const snap = captureCurrentSimSnapshot();
+    const PASS_INTO_ATTACK_PHASES = new Set([
+      'serveReceive',
+      'freeBall',
+      'baseDefense',
+      'outsideDefense',
+      'middleDefense',
+      'rightSideDefense',
+      'outsideAttack',
+      'middlePipeAttack',
+      'rightSideAttack',
+    ]);
+    const BALL_OVER_FROM_OTHER_SIDE_PHASES = new Set([
+      'serveReceive',
+      'freeBall',
+      'outsideDefense',
+      'middleDefense',
+      'rightSideDefense',
+    ]);
+    const needsPassVia =
+      (nextPhase === 'attackTransition' && PASS_INTO_ATTACK_PHASES.has(simPhase)) ||
+      (nextPhase === 'baseDefense' && BALL_OVER_FROM_OTHER_SIDE_PHASES.has(simPhase));
+
+    let passerTag = null;
+    if (needsPassVia) {
+      const allPlayers = Object.values(positions);
+      const isRecycleFromAttack =
+        simPhase === 'outsideAttack' ||
+        simPhase === 'middlePipeAttack' ||
+        simPhase === 'rightSideAttack';
+      const isBlockOrOverFromDefense =
+        nextPhase === 'baseDefense' &&
+        (simPhase === 'outsideDefense' ||
+          simPhase === 'middleDefense' ||
+          simPhase === 'rightSideDefense');
+      let candidates =
+        simPhase === 'serveReceive'
+          ? allPlayers.filter((p) => p.roleId !== 'S' && p.y >= 48 && p.y <= 80)
+          : isBlockOrOverFromDefense
+            ? allPlayers
+            : isRecycleFromAttack
+              ? allPlayers.filter((p) => p.roleId !== 'S' && p.y >= 16)
+              : allPlayers.filter((p) => p.roleId !== 'S' && p.y >= 42);
+      if (candidates.length === 0) {
+        candidates = allPlayers.filter((p) => p.roleId !== 'S');
+      }
+      if (candidates.length > 0) {
+        const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+        snap.ballVia = { x: chosen.x, y: chosen.y, tag: chosen.tag, roleId: chosen.roleId };
+        if (isRecycleFromAttack && snap.ball) {
+          // Ball moves forward into the opponent's block at the net before rebounding to our cover player
+          snap.ballTouch = { x: snap.ball.x, y: -1 };
+        }
+        if (simPhase === 'serveReceive' && nextPhase === 'attackTransition') {
+          // On serve receive, non-passing front-row players & setter release immediately on serve contact;
+          // the serve-receive passers wait until the pass is made before transitioning.
+          snap.holdRoleIdsUntilPass = candidates.map((p) => p.roleId);
+        } else if (simPhase === 'serveReceive' && nextPhase === 'baseDefense') {
+          // Overpass on serve receive: receivers wait until pass contact then go to base;
+          // non-receivers start moving toward attack transition until pass contact, then pivot to base defense.
+          const receiverRoleIds = candidates.map((p) => p.roleId);
+          snap.holdRoleIdsUntilPass = receiverRoleIds;
+          const attackTargets = getPositionsForPhase(simRotation, 'attackTransition', {
+            swapR1Pins: simRotation === 1,
+          });
+          const midByRole = {};
+          for (const target of Object.values(attackTargets)) {
+            if (receiverRoleIds.includes(target.roleId)) continue;
+            const start = snap.byRole[target.roleId];
+            if (start) {
+              midByRole[target.roleId] = {
+                x: start.x + (target.x - start.x) * 0.6,
+                y: start.y + (target.y - start.y) * 0.6,
+              };
+            }
+          }
+          snap.midByRole = midByRole;
+        }
+        passerTag = chosen.tag;
+      }
+    }
+
+    if (nextPhase === 'serveReceive') {
+      setSimServing('them');
+    } else if (nextPhase === 'preServe') {
+      setSimServing('us');
+    }
+    setSimPhase(nextPhase);
+    setSimHistory((prev) => [...prev.slice(-7), nextPhase]);
+    startSimAnimation(snap);
+    if (note) {
+      setSimBanner(note);
+    } else {
+      const meta = PHASES.find((p) => p.id === nextPhase);
+      if (passerTag && meta) {
+        setSimBanner(`${meta.label} (pass by ${passerTag}): ${meta.description}`);
+      } else {
+        setSimBanner(meta ? `${meta.label}: ${meta.description}` : '');
+      }
+    }
+  };
+
+  const handleSimPoint = (winner) => {
+    const snap = captureCurrentSimSnapshot();
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    const allPlayers = Object.values(positions);
+    const pickPasser = (filterFn) => {
+      const list = allPlayers.filter(filterFn);
+      return list.length > 0 ? pick(list) : pick(allPlayers);
+    };
+    let playDesc = '';
+    let landing = null;
+    let touchPt = null;
+
+    if (winner === 'us') {
+      if (simPhase === 'preServe') {
+        playDesc = 'Ace!';
+        landing = { x: 20 + Math.round(Math.random() * 60), y: -16 };
+      } else if (simPhase === 'serveReceive') {
+        const outcome = pick([
+          { desc: 'Opponent service error into the net!', pt: { x: 35 + Math.round(Math.random() * 30), y: -1 } },
+          { desc: 'Opponent serve sails long out of bounds!', pt: { x: 25 + Math.round(Math.random() * 50), y: 108 } },
+          { desc: 'Opponent serve sails wide out of bounds!', pt: Math.random() < 0.5 ? { x: -8, y: 65 } : { x: 108, y: 65 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'baseDefense') {
+        const outcome = pick([
+          { desc: 'Opponent error wide out of bounds!', pt: Math.random() < 0.5 ? { x: -8, y: 52 } : { x: 108, y: 52 } },
+          { desc: 'Opponent hit sails long out of bounds!', pt: { x: 25 + Math.round(Math.random() * 50), y: 108 } },
+          { desc: 'Opponent error into the net!', pt: { x: 50, y: -1 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'outsideDefense') {
+        const outcome = pick([
+          { desc: 'Stuff block on the right pin!', pt: { x: 86, y: -7 } },
+          { desc: 'Opponent outside hits wide out of bounds!', pt: { x: 108, y: 42 } },
+          { desc: 'Opponent outside hits long out of bounds!', pt: { x: 32, y: 108 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'middleDefense') {
+        const outcome = pick([
+          { desc: 'Stuff block in the middle!', pt: { x: 50, y: -7 } },
+          { desc: 'Opponent middle hits long out of bounds!', pt: { x: 50, y: 108 } },
+          { desc: 'Opponent middle hits wide out of bounds!', pt: Math.random() < 0.5 ? { x: -8, y: 55 } : { x: 108, y: 55 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'rightSideDefense') {
+        const outcome = pick([
+          { desc: 'Stuff block on the left pin!', pt: { x: 14, y: -7 } },
+          { desc: 'Opponent right side hits wide out of bounds!', pt: { x: -8, y: 42 } },
+          { desc: 'Opponent right side hits long out of bounds!', pt: { x: 68, y: 108 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'freeBall') {
+        const outcome = pick([
+          { desc: 'Opponent free ball into the net!', pt: { x: 50, y: -1 } },
+          { desc: 'Opponent free ball sails long out of bounds!', pt: { x: 45, y: 108 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'outsideAttack') {
+        const outcome = pick([
+          { desc: 'Outside kill!', pt: { x: 76, y: -16 } },
+          { desc: 'Tooled off the block out of bounds!', pt: { x: -8, y: -12 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'middlePipeAttack') {
+        const outcome = pick([
+          { desc: 'Middle / Pipe kill!', pt: { x: 50, y: -16 } },
+          { desc: 'Tooled off the block out of bounds!', pt: Math.random() < 0.5 ? { x: -8, y: -12 } : { x: 108, y: -12 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'rightSideAttack') {
+        const outcome = pick([
+          { desc: 'Right side kill!', pt: { x: 24, y: -16 } },
+          { desc: 'Tooled off the block out of bounds!', pt: { x: 108, y: -12 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else {
+        playDesc = 'Point won!';
+        landing = { x: 50, y: -15 };
+      }
+    } else {
+      if (simPhase === 'preServe') {
+        const outcome = pick([
+          { desc: 'Service error into the net.', pt: { x: 50, y: 1 } },
+          { desc: 'Serve sails long out of bounds.', pt: { x: 45, y: -17 } },
+          { desc: 'Serve sails wide out of bounds.', pt: Math.random() < 0.5 ? { x: -8, y: -12 } : { x: 108, y: -12 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'serveReceive') {
+        const shankPasser = pickPasser((p) => p.roleId !== 'S' && p.y >= 48 && p.y <= 80);
+        const outcome = pick([
+          { desc: 'Opponent ace!', pt: { x: 28 + Math.round(Math.random() * 44), y: 74 }, touch: null },
+          {
+            desc: `Shanked serve receive by ${shankPasser.tag} out of bounds.`,
+            pt: shankPasser.x < 50 ? { x: -10, y: 56 } : { x: 110, y: 56 },
+            touch: { x: shankPasser.x, y: shankPasser.y },
+          },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+        touchPt = outcome.touch;
+      } else if (simPhase === 'attackTransition') {
+        const outcome = pick([
+          { desc: 'Set drifts into the net.', pt: { x: 64, y: 0 } },
+          { desc: 'Out-of-system set sails out past the antenna.', pt: { x: 112, y: 6 } },
+          { desc: 'Bad set sails wide out of bounds.', pt: { x: -10, y: 8 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'outsideAttack') {
+        const outcome = pick([
+          { desc: 'Blocked on the left pin.', pt: { x: 18, y: 24 } },
+          { desc: 'Outside hit sails wide out of bounds.', pt: { x: -8, y: -12 } },
+          { desc: 'Outside hit sails long out of bounds.', pt: { x: 74, y: -17 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'middlePipeAttack') {
+        const outcome = pick([
+          { desc: 'Blocked in the middle.', pt: { x: 50, y: 24 } },
+          { desc: 'Middle / Pipe hit sails long out of bounds.', pt: { x: 50, y: -17 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'rightSideAttack') {
+        const outcome = pick([
+          { desc: 'Blocked on the right pin.', pt: { x: 82, y: 24 } },
+          { desc: 'Right side hit sails wide out of bounds.', pt: { x: 108, y: -12 } },
+          { desc: 'Right side hit sails long out of bounds.', pt: { x: 26, y: -17 } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+      } else if (simPhase === 'outsideDefense') {
+        const blocker = pickPasser((p) => !isBackRowZone(p.zone) && p.x >= 55);
+        const outcome = pick([
+          { desc: 'Opponent outside kill.', pt: { x: 26, y: 78 }, touch: null },
+          { desc: 'Tooled off our block out of bounds.', pt: { x: 110, y: 26 }, touch: { x: blocker.x, y: blocker.y } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+        touchPt = outcome.touch;
+      } else if (simPhase === 'middleDefense') {
+        const digger = pickPasser((p) => p.roleId !== 'S' && p.y >= 42);
+        const outcome = pick([
+          { desc: 'Opponent middle kill.', pt: { x: 64, y: 72 }, touch: null },
+          {
+            desc: `Shanked dig by ${digger.tag} out of bounds.`,
+            pt: digger.x < 50 ? { x: -10, y: 64 } : { x: 110, y: 64 },
+            touch: { x: digger.x, y: digger.y },
+          },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+        touchPt = outcome.touch;
+      } else if (simPhase === 'rightSideDefense') {
+        const blocker = pickPasser((p) => !isBackRowZone(p.zone) && p.x <= 45);
+        const outcome = pick([
+          { desc: 'Opponent right-side kill.', pt: { x: 74, y: 78 }, touch: null },
+          { desc: 'Tooled off our block out of bounds.', pt: { x: -10, y: 26 }, touch: { x: blocker.x, y: blocker.y } },
+        ]);
+        playDesc = outcome.desc;
+        landing = outcome.pt;
+        touchPt = outcome.touch;
+      } else if (simPhase === 'freeBall') {
+        const passer = pickPasser((p) => isBackRowZone(p.zone) && p.y >= 50);
+        playDesc = `Shanked free ball by ${passer.tag} out of bounds.`;
+        touchPt = { x: passer.x, y: passer.y };
+        landing = passer.x < 50 ? { x: -10, y: 58 } : { x: 110, y: 58 };
+      } else {
+        playDesc = 'Point lost.';
+        landing = { x: 50, y: 70 };
+      }
+    }
+
+    if (landing) {
+      snap.ballVia = landing;
+      if (touchPt) {
+        snap.ballTouch = touchPt;
+      }
+      if (winner === 'us' && simPhase === 'preServe') {
+        // On an ace, players release to Base Defense while the serve flies, then jog back to Pre-Serve
+        const baseTargets = getPositionsForPhase(simRotation, 'baseDefense');
+        const midByRole = {};
+        for (const target of Object.values(baseTargets)) {
+          midByRole[target.roleId] = { x: target.x, y: target.y };
+        }
+        snap.midByRole = midByRole;
+      } else {
+        snap.holdPlayersUntilPass = true;
+      }
+      snap.hideBallAfterVia = true;
+    }
+
+    if (winner === 'us') {
+      setSimScore((prev) => ({ ...prev, us: prev.us + 1 }));
+      if (simServing === 'them') {
+        const nextRot = (simRotation % 6) + 1;
+        setSimRotation(nextRot);
+        setSimServing('us');
+        setSimPhase('preServe');
+        setSimHistory(['preServe']);
+        setSimBanner(`${playDesc} Side-out — rotated to R${nextRot} (our serve).`);
+      } else {
+        setSimPhase('preServe');
+        setSimHistory(['preServe']);
+        setSimBanner(`${playDesc} Holding serve in R${simRotation}.`);
+      }
+    } else {
+      setSimScore((prev) => ({ ...prev, them: prev.them + 1 }));
+      setSimServing('them');
+      setSimPhase('serveReceive');
+      setSimHistory(['serveReceive']);
+      setSimBanner(`${playDesc} Back to Serve Receive in R${simRotation}.`);
+    }
+    startSimAnimation(snap);
+  };
+
+  const handleSimOptionClick = (option) => {
+    if (option.action === 'win') {
+      handleSimPoint('us');
+    } else if (option.action === 'lose') {
+      handleSimPoint('them');
+    } else {
+      handleSimTransition(option.to);
+    }
+  };
+
+  const handleSimReplay = () => {
+    if (!simPrevSnapshot) return;
+    startSimAnimation(simPrevSnapshot);
+  };
+
+  const handleSimScrub = (nextVal) => {
+    if (simRafRef.current) {
+      cancelAnimationFrame(simRafRef.current);
+      simRafRef.current = null;
+    }
+    setSimAnimProgress(nextVal);
+  };
+
+  const handleSimReset = () => {
+    if (simRafRef.current) {
+      cancelAnimationFrame(simRafRef.current);
+      simRafRef.current = null;
+    }
+    setSimRotation(1);
+    setSimPhase('preServe');
+    setSimServing('us');
+    setSimScore({ us: 0, them: 0 });
+    setSimHistory(['preServe']);
+    setSimPrevSnapshot(null);
+    setSimAnimProgress(1);
+    setSimBanner('Match reset — our serve in R1.');
+  };
+
+  const simNextTransitions = GAME_SIM_TRANSITIONS[simPhase] || [];
+  const simNextIds = useMemo(
+    () => new Set(simNextTransitions.map((t) => t.to)),
+    [simNextTransitions]
   );
 
   const handleCourtClick = (e) => {
-    if (effectiveMode === 'explore') {
+    if (didDragRef.current || pointerDownOnPlayerRef.current) {
+      didDragRef.current = false;
+      pointerDownOnPlayerRef.current = false;
+      return;
+    }
+    if (effectiveMode !== 'quiz' || isArrangeQuiz) {
       if (selectedRole) setSelectedRole(null);
       return;
     }
-    if (readOnly || effectiveMode !== 'quiz' || quizFeedback) return;
+    if (effectiveMode !== 'quiz' || quizFeedback) return;
     const svg = e.currentTarget;
     const rect = svg.getBoundingClientRect();
-    // Map click inside the court rectangle (viewBox -12 0 384 390, court is x:30..330, y:30..330)
+    // Map click inside the court rectangle (viewBox -12 -36 384 426, court is x:30..330, y:30..330)
     const svgX = -12 + ((e.clientX - rect.left) / rect.width) * 384;
-    const svgY = ((e.clientY - rect.top) / rect.height) * 390;
+    const svgY = -36 + ((e.clientY - rect.top) / rect.height) * 426;
+    const maxY = quizQuestion.phaseId === 'preServe' ? 112 : 94;
     const courtX = Math.max(4, Math.min(96, ((svgX - 30) / 300) * 100));
-    const courtY = Math.max(6, Math.min(94, ((svgY - 30) / 300) * 100));
+    const courtY = Math.max(6, Math.min(maxY, ((svgY - 30) / 300) * 100));
     setPlacedPoint({ x: Math.round(courtX), y: Math.round(courtY) });
   };
 
+  const handlePlayerPointerDown = (p) => (ev) => {
+    if (!canDragPlayers) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    didDragRef.current = false;
+    pointerDownOnPlayerRef.current = true;
+    setSelectedRole((prev) =>
+      prev === 'L' && (p.roleId === 'MB1' || p.roleId === 'MB2') && isBackRowZone(p.zone)
+        ? 'L'
+        : p.roleId
+    );
+    setDraggingZone(p.zone);
+    setDragBlockMsg('');
+    if (svgRef.current && svgRef.current.setPointerCapture) {
+      try {
+        svgRef.current.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore if pointer capture is unavailable
+      }
+    }
+  };
+
+  const handleCourtPointerMove = (ev) => {
+    if (!canDragPlayers || draggingZone == null || !svgRef.current) return;
+    ev.preventDefault();
+    const rect = svgRef.current.getBoundingClientRect();
+    const svgX = -12 + ((ev.clientX - rect.left) / rect.width) * 384;
+    const svgY = -36 + ((ev.clientY - rect.top) / rect.height) * 426;
+    const rawX = ((svgX - 30) / 300) * 100;
+    const rawY = ((svgY - 30) / 300) * 100;
+
+    let minX = 4;
+    let maxX = 96;
+    let minY = 6;
+    let maxY = 94;
+    let leftBlocker = null;
+    let rightBlocker = null;
+    let frontBlocker = null;
+    let backBlocker = null;
+
+    const enforceOverlap = isArrangeQuiz || !allowPlaygroundOverlap;
+    if (enforceOverlap) {
+      for (const pair of OVERLAP_PAIRS) {
+        if (pair.right === draggingZone && positions[pair.left]) {
+          const limit = positions[pair.left].x + PLAYGROUND_OVERLAP_MARGIN;
+          if (limit > minX) {
+            minX = limit;
+            leftBlocker = positions[pair.left];
+          }
+        }
+        if (pair.left === draggingZone && positions[pair.right]) {
+          const limit = positions[pair.right].x - PLAYGROUND_OVERLAP_MARGIN;
+          if (limit < maxX) {
+            maxX = limit;
+            rightBlocker = positions[pair.right];
+          }
+        }
+        if (pair.back === draggingZone && positions[pair.front]) {
+          const limit = positions[pair.front].y + PLAYGROUND_OVERLAP_MARGIN;
+          if (limit > minY) {
+            minY = limit;
+            frontBlocker = positions[pair.front];
+          }
+        }
+        if (pair.front === draggingZone && positions[pair.back]) {
+          const limit = positions[pair.back].y - PLAYGROUND_OVERLAP_MARGIN;
+          if (limit < maxY) {
+            maxY = limit;
+            backBlocker = positions[pair.back];
+          }
+        }
+      }
+    }
+
+    const current = positions[draggingZone];
+    const nextX = minX <= maxX ? Math.max(minX, Math.min(maxX, rawX)) : current.x;
+    const nextY = minY <= maxY ? Math.max(minY, Math.min(maxY, rawY)) : current.y;
+
+    if (enforceOverlap) {
+      const blocks = [];
+      if (rawX < minX && leftBlocker) {
+        blocks.push(`must stay right of ${leftBlocker.tag} (Z${leftBlocker.zone})`);
+      } else if (rawX > maxX && rightBlocker) {
+        blocks.push(`must stay left of ${rightBlocker.tag} (Z${rightBlocker.zone})`);
+      }
+      if (rawY < minY && frontBlocker) {
+        blocks.push(`must stay behind ${frontBlocker.tag} (Z${frontBlocker.zone})`);
+      } else if (rawY > maxY && backBlocker) {
+        blocks.push(`must stay in front of ${backBlocker.tag} (Z${backBlocker.zone})`);
+      }
+      setDragBlockMsg(blocks.length > 0 ? `Overlap limit: ${blocks.join(' · ')}` : '');
+    } else {
+      setDragBlockMsg('');
+    }
+
+    const roundedX = Math.round(nextX * 10) / 10;
+    const roundedY = Math.round(nextY * 10) / 10;
+    if (Math.abs(roundedX - current.x) > 0.2 || Math.abs(roundedY - current.y) > 0.2) {
+      didDragRef.current = true;
+    }
+
+    if (isArrangeQuiz) {
+      setArrangeCoords((prev) => ({
+        ...prev,
+        [draggingZone]: { x: roundedX, y: roundedY },
+      }));
+    } else {
+      setPlaygroundCoordsByRot((prev) => ({
+        ...prev,
+        [activeRotation]: {
+          ...(prev[activeRotation] || {}),
+          [draggingZone]: { x: roundedX, y: roundedY },
+        },
+      }));
+    }
+  };
+
+  const handleCourtPointerUp = (ev) => {
+    if (draggingZone == null) return;
+    setDraggingZone(null);
+    setDragBlockMsg('');
+    if (svgRef.current && svgRef.current.releasePointerCapture) {
+      try {
+        svgRef.current.releasePointerCapture(ev.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleResetPlayground = () => {
+    setPlaygroundCoordsByRot((prev) => {
+      if (!prev[activeRotation]) return prev;
+      const next = { ...prev };
+      delete next[activeRotation];
+      return next;
+    });
+    setDragBlockMsg('');
+  };
+
   const handleSubmitPlacement = () => {
-    if (readOnly || !placedPoint || quizFeedback) return;
+    if (quizFeedback) return;
+    if (isArrangeQuiz) {
+      const idealPositions = getPositionsForPhase(activeRotation, 'serveReceive');
+      const perZone = Object.values(idealPositions).map((target) => {
+        const placed = positions[target.zone];
+        const dist = Math.hypot(placed.x - target.x, placed.y - target.y);
+        const faults = checkOverlapsForZone(positions, target.zone, placed, 'serveReceive');
+        return {
+          zone: target.zone,
+          roleId: target.roleId,
+          tag: target.tag,
+          placed: { x: placed.x, y: placed.y },
+          target,
+          dist: Math.round(dist),
+          overlapFaults: faults,
+          isCorrect: faults.length === 0 && dist <= 22,
+        };
+      });
+      const correctCount = perZone.filter((r) => r.isCorrect).length;
+      const isCorrect = correctCount === perZone.length;
+      setQuizFeedback({
+        isArrange: true,
+        isCorrect,
+        correctCount,
+        totalCount: perZone.length,
+        perZone,
+        overlapFaults: perZone.flatMap((r) => r.overlapFaults),
+      });
+      setQuizStats((prev) => {
+        const nextStreak = isCorrect ? prev.streak + 1 : 0;
+        return {
+          correct: prev.correct + (isCorrect ? 1 : 0),
+          total: prev.total + 1,
+          streak: nextStreak,
+          bestStreak: Math.max(prev.bestStreak, nextStreak),
+        };
+      });
+      return;
+    }
+
+    if (!placedPoint) return;
     const target = positions[quizQuestion.targetZone];
     const dist = Math.hypot(placedPoint.x - target.x, placedPoint.y - target.y);
     const overlapFaults = isOverlapPhase(quizQuestion.phaseId)
@@ -834,9 +1830,46 @@ export default function RotationSimulator({
     });
   };
 
-  // Neighbor overlap lines & allowed zone boundaries for selected player in Explore Serve / Receive
+  // Active overlap violations in Playground mode (when free-drag is enabled)
+  const playgroundViolations = useMemo(() => {
+    if (!isPlayground) return [];
+    const list = [];
+    for (const pair of OVERLAP_PAIRS) {
+      if (pair.left && pair.right && positions[pair.left] && positions[pair.right]) {
+        const l = positions[pair.left];
+        const r = positions[pair.right];
+        if (l.x >= r.x) {
+          list.push({
+            a: l,
+            b: r,
+            message: `${l.tag} (Z${l.zone}) must stay left of ${r.tag} (Z${r.zone})`,
+          });
+        }
+      }
+      if (pair.front && pair.back && positions[pair.front] && positions[pair.back]) {
+        const f = positions[pair.front];
+        const b = positions[pair.back];
+        if (f.y >= b.y) {
+          list.push({
+            a: f,
+            b: b,
+            message: `${f.tag} (Z${f.zone}) must stay in front of ${b.tag} (Z${b.zone})`,
+          });
+        }
+      }
+    }
+    return list;
+  }, [isPlayground, positions]);
+
+  // Neighbor overlap lines & allowed zone boundaries for selected player in Explore / Sim / Arrange Quiz
+  const showQuizArrangeOverlays = isArrangeQuiz && !quizFeedback;
   const overlapLines = useMemo(() => {
-    if (!isOverlapPhase(activePhase) || !showOverlapLines || effectiveMode === 'quiz' || selectedZone == null) {
+    if (
+      !isOverlapPhase(activePhase) ||
+      !showOverlapLines ||
+      (effectiveMode === 'quiz' && !showQuizArrangeOverlays) ||
+      selectedZone == null
+    ) {
       return [];
     }
     const lines = [];
@@ -849,10 +1882,15 @@ export default function RotationSimulator({
       }
     }
     return lines;
-  }, [activePhase, showOverlapLines, effectiveMode, selectedZone, positions]);
+  }, [activePhase, showOverlapLines, effectiveMode, showQuizArrangeOverlays, selectedZone, positions]);
 
   const overlapBounds = useMemo(() => {
-    if (!isOverlapPhase(activePhase) || !showOverlapLines || effectiveMode === 'quiz' || selectedZone == null) {
+    if (
+      !isOverlapPhase(activePhase) ||
+      !showOverlapLines ||
+      (effectiveMode === 'quiz' && !showQuizArrangeOverlays) ||
+      selectedZone == null
+    ) {
       return null;
     }
     if (activePhase === 'preServe' && selectedZone === 1) return null;
@@ -881,11 +1919,11 @@ export default function RotationSimulator({
       }
     }
     return { minX, maxX, minY, maxY, vLines, hLines };
-  }, [activePhase, showOverlapLines, effectiveMode, selectedZone, positions]);
+  }, [activePhase, showOverlapLines, effectiveMode, showQuizArrangeOverlays, selectedZone, positions]);
 
   // Path arrows from Pre-Serve starting spots to Base Defense for all moving players
   const preServePaths = useMemo(() => {
-    if (activePhase !== 'preServe' || effectiveMode !== 'explore') return [];
+    if (activePhase !== 'preServe' || effectiveMode === 'quiz') return [];
     const list = [];
     for (const p of Object.values(positions)) {
       const dest = getBaseDefensePos(p.roleId, p.zone);
@@ -974,55 +2012,54 @@ export default function RotationSimulator({
           </a>
         </div>
 
-        {/* Read-Only / Live Status Banner */}
-        {readOnly ? (
-          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-100 flex items-start gap-2.5">
-            <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold text-amber-200">Read-Only Mode — Clinic is not currently running.</span>{' '}
-              You can browse all 6 rotations and overlap diagrams for reference, while interactive quiz challenges unlock during live clinic hours
-              {clinicSession
-                ? ` (${formatSessionDate(clinicSession.session_date)}${clinicSession.event_time ? ` · ${clinicSession.event_time}` : ''}).`
-                : '.'}
-            </div>
+        {/* Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-4 py-2.5">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200">
+            <Compass className="w-3.5 h-3.5 text-cyan-400" />
+            Explore diagrams, simulate live rallies, or test yourself in Quiz Mode
           </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-200">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              Clinic Live — Interactive Quiz Mode Unlocked
-            </div>
-            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 p-1">
-              <button
-                type="button"
-                onClick={() => setMode('explore')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  effectiveMode === 'explore'
-                    ? 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-200'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                Explore
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('quiz');
-                  handleStartNewQuestion();
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  effectiveMode === 'quiz'
-                    ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Target className="w-3.5 h-3.5" />
-                Quiz Mode
-              </button>
-            </div>
+          <div className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 p-1">
+            <button
+              type="button"
+              onClick={() => setMode('explore')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                effectiveMode === 'explore'
+                  ? 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-200'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Explore
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('sim')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                effectiveMode === 'sim'
+                  ? 'bg-violet-500/20 border border-violet-400/40 text-violet-200'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Play className="w-3.5 h-3.5" />
+              Game Sim
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('quiz');
+                handleStartNewQuestion();
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                effectiveMode === 'quiz'
+                  ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Target className="w-3.5 h-3.5" />
+              Quiz Mode
+            </button>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Main Content Grid */}
@@ -1041,16 +2078,36 @@ export default function RotationSimulator({
               </div>
             </div>
 
-            {effectiveMode === 'explore' && isOverlapPhase(activePhase) && (
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showOverlapLines}
-                  onChange={(e) => setShowOverlapLines(e.target.checked)}
-                  className="rounded border-slate-600 bg-slate-800 text-cyan-400 focus:ring-cyan-500"
-                />
-                Show Overlap Links
-              </label>
+            {(effectiveMode !== 'quiz' || isArrangeQuiz) && isOverlapPhase(activePhase) && (
+              <div className="flex items-center gap-3">
+                {(isPlayground || (isArrangeQuiz && !quizFeedback)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isArrangeQuiz) {
+                        setArrangeCoords({ ...STANDARD_ROTATION_SPOTS });
+                        setDragBlockMsg('');
+                      } else {
+                        handleResetPlayground();
+                      }
+                    }}
+                    disabled={!isArrangeQuiz && !playgroundCoordsByRot[activeRotation]}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset Spots
+                  </button>
+                )}
+                <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={showOverlapLines}
+                    onChange={(e) => setShowOverlapLines(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-800 text-cyan-400 focus:ring-cyan-500"
+                  />
+                  Show Overlap Links
+                </label>
+              </div>
             )}
 
             {effectiveMode === 'explore' && isDefensePhase(activePhase) && (
@@ -1069,10 +2126,20 @@ export default function RotationSimulator({
           {/* Half-Court SVG */}
           <div className="relative w-full max-w-[460px] mx-auto">
             <svg
-              viewBox="-12 0 384 390"
+              ref={svgRef}
+              viewBox="-12 -36 384 426"
               onClick={handleCourtClick}
+              onPointerMove={handleCourtPointerMove}
+              onPointerUp={handleCourtPointerUp}
+              onPointerCancel={handleCourtPointerUp}
               className={`w-full h-auto rounded-2xl border border-slate-800 bg-slate-950 select-none ${
-                effectiveMode === 'quiz' && !quizFeedback && !readOnly ? 'cursor-crosshair' : ''
+                canDragPlayers ? 'touch-none' : ''
+              } ${
+                draggingZone != null
+                  ? 'cursor-grabbing'
+                  : effectiveMode === 'quiz' && !isArrangeQuiz && !quizFeedback
+                    ? 'cursor-crosshair'
+                    : ''
               }`}
               role="img"
               aria-label={`Volleyball half-court diagram for ${rotationMeta.name} ${phaseMeta.label}`}
@@ -1099,7 +2166,7 @@ export default function RotationSimulator({
               </defs>
 
               {/* Out-of-bounds apron */}
-              <rect x="-12" y="0" width="384" height="390" fill="#0f172a" />
+              <rect x="-12" y="-36" width="384" height="426" fill="#0f172a" />
 
               {/* Playable court surface fill */}
               <rect x="30" y="30" width="300" height="300" rx="4" fill="#1e293b" />
@@ -1201,7 +2268,7 @@ export default function RotationSimulator({
               <rect x="30" y="30" width="300" height="300" rx="4" fill="none" stroke="#cbd5e1" strokeWidth="2.5" />
               <line x1="30" y1="130" x2="330" y2="130" stroke="#94a3b8" strokeWidth="2" />
               <line x1="20" y1="30" x2="340" y2="30" stroke="#38bdf8" strokeWidth="5" strokeLinecap="round" />
-              <text x="180" y="20" textAnchor="middle" fill="#38bdf8" fontSize="11" fontWeight="800" letterSpacing="2">
+              <text x="34" y="20" textAnchor="start" fill="#38bdf8" fontSize="10" fontWeight="800" letterSpacing="2" opacity="0.85">
                 NET
               </text>
 
@@ -1252,8 +2319,23 @@ export default function RotationSimulator({
                 />
               ))}
 
-              {/* Target Correct Radius in Quiz Feedback */}
-              {effectiveMode === 'quiz' && quizFeedback && (
+              {/* Playground Violated Overlap Lines */}
+              {playgroundViolations.map((v, i) => (
+                <line
+                  key={`violation-${i}`}
+                  x1={30 + (v.a.x / 100) * 300}
+                  y1={30 + (v.a.y / 100) * 300}
+                  x2={30 + (v.b.x / 100) * 300}
+                  y2={30 + (v.b.y / 100) * 300}
+                  stroke="#f43f5e"
+                  strokeWidth="3"
+                  strokeDasharray="5 3"
+                  opacity="0.95"
+                />
+              ))}
+
+              {/* Target Correct Radius in Quiz Feedback (Standard / All Hidden) */}
+              {effectiveMode === 'quiz' && quizFeedback && !quizFeedback.isArrange && (
                 <circle
                   cx={30 + (quizFeedback.target.x / 100) * 300}
                   cy={30 + (quizFeedback.target.y / 100) * 300}
@@ -1264,6 +2346,56 @@ export default function RotationSimulator({
                   strokeWidth="1.5"
                   strokeDasharray="4 4"
                 />
+              )}
+
+              {/* Arrange All 6 Quiz Feedback Overlays */}
+              {effectiveMode === 'quiz' && quizFeedback?.isArrange && (
+                <g pointerEvents="none">
+                  {quizFeedback.perZone.map((r) => {
+                    const px = 30 + (r.placed.x / 100) * 300;
+                    const py = 30 + (r.placed.y / 100) * 300;
+                    const tx = 30 + (r.target.x / 100) * 300;
+                    const ty = 30 + (r.target.y / 100) * 300;
+                    return (
+                      <g key={`arrange-fb-${r.zone}`}>
+                        {!r.isCorrect && (
+                          <>
+                            <line
+                              x1={px}
+                              y1={py}
+                              x2={tx}
+                              y2={ty}
+                              stroke="#f43f5e"
+                              strokeWidth="2"
+                              strokeDasharray="4 3"
+                              opacity="0.85"
+                            />
+                            <circle
+                              cx={tx}
+                              cy={ty}
+                              r="16"
+                              fill="#10b981"
+                              fillOpacity="0.18"
+                              stroke="#10b981"
+                              strokeWidth="2"
+                              strokeDasharray="3 2"
+                            />
+                            <text
+                              x={tx}
+                              y={ty + 3.5}
+                              textAnchor="middle"
+                              fill="#a7f3d0"
+                              fontSize="9"
+                              fontWeight="800"
+                            >
+                              {r.tag}
+                            </text>
+                          </>
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
               )}
 
               {/* Pre-Serve destination ghost rings & transition path arrows (rendered below players) */}
@@ -1305,29 +2437,69 @@ export default function RotationSimulator({
               {/* Players */}
               {Object.values(positions).map((p) => {
                 const isTargetQuizHidden =
-                  effectiveMode === 'quiz' && p.zone === quizQuestion.targetZone && !quizFeedback;
+                  effectiveMode === 'quiz' &&
+                  !quizFeedback &&
+                  (quizStyle === 'hidden' ||
+                    (quizStyle === 'standard' && p.zone === quizQuestion.targetZone));
                 if (isTargetQuizHidden) return null;
 
                 const cx = 30 + (p.x / 100) * 300;
                 const cy = 30 + (p.y / 100) * 300;
                 const role = ROLE_BY_ID[p.roleId] || ROLES[0];
                 const isSelected = p.zone === selectedZone;
+                const arrangeGrade =
+                  effectiveMode === 'quiz' && quizFeedback?.isArrange
+                    ? quizFeedback.perZone.find((r) => r.zone === p.zone)
+                    : null;
 
                 return (
                   <g
-                    key={p.zone}
+                    key={p.roleId}
+                    style={{
+                      transform: `translate(${cx}px, ${cy}px)`,
+                    }}
+                    onPointerDown={handlePlayerPointerDown(p)}
                     onClick={(ev) => {
-                      if (effectiveMode === 'explore') {
+                      if (effectiveMode !== 'quiz' || isArrangeQuiz) {
                         ev.stopPropagation();
-                        setSelectedRole((prev) => (prev === p.roleId ? null : p.roleId));
+                        didDragRef.current = false;
+                        pointerDownOnPlayerRef.current = false;
+                        if (canDragPlayers) {
+                          setSelectedRole((prev) =>
+                            prev === 'L' && isSelected ? 'L' : p.roleId
+                          );
+                        } else {
+                          setSelectedRole((prev) =>
+                            isSelected ? null : p.roleId
+                          );
+                        }
                       }
                     }}
-                    className={effectiveMode === 'explore' ? 'cursor-pointer' : ''}
+                    className={
+                      canDragPlayers
+                        ? draggingZone === p.zone
+                          ? 'cursor-grabbing'
+                          : 'cursor-grab'
+                        : effectiveMode !== 'quiz'
+                          ? 'cursor-pointer'
+                          : ''
+                    }
                   >
-                    {isSelected && (
+                    {arrangeGrade && (
                       <circle
-                        cx={cx}
-                        cy={cy}
+                        cx={0}
+                        cy={0}
+                        r="23"
+                        fill="none"
+                        stroke={arrangeGrade.isCorrect ? '#10b981' : '#f43f5e'}
+                        strokeWidth="2.5"
+                        opacity="0.9"
+                      />
+                    )}
+                    {isSelected && !arrangeGrade && (
+                      <circle
+                        cx={0}
+                        cy={0}
                         r="24"
                         fill="none"
                         stroke={role.color}
@@ -1336,26 +2508,26 @@ export default function RotationSimulator({
                       />
                     )}
                     <circle
-                      cx={cx}
-                      cy={cy}
+                      cx={0}
+                      cy={0}
                       r="18"
                       fill={isSelected ? role.color : '#0f172a'}
                       stroke={role.color}
                       strokeWidth="2.5"
                     />
                     <text
-                      x={cx}
-                      y={cy + 4}
+                      x={0}
+                      y={4}
                       textAnchor="middle"
                       fill={isSelected ? '#020617' : '#f8fafc'}
-                      fontSize="11"
+                      fontSize={p.tag.length >= 4 ? '9.5' : '11'}
                       fontWeight="800"
                     >
                       {p.tag}
                     </text>
                     <text
-                      x={cx}
-                      y={cy + 29}
+                      x={0}
+                      y={29}
                       textAnchor="middle"
                       fill="#94a3b8"
                       fontSize="8.5"
@@ -1367,8 +2539,28 @@ export default function RotationSimulator({
                 );
               })}
 
-              {/* User Placed Pin in Quiz Mode */}
-              {effectiveMode === 'quiz' && placedPoint && (
+              {/* Animated Volleyball Indicator (Game Sim only) */}
+              {ballPos && (
+                <g
+                  pointerEvents="none"
+                  style={{
+                    transform: `translate(${30 + (ballPos.x / 100) * 300}px, ${30 + (ballPos.y / 100) * 300}px)`,
+                  }}
+                >
+                  <circle cx={0} cy={0} r="13" fill="#facc15" fillOpacity="0.22" />
+                  <circle cx={0} cy={0} r="9.5" fill="#fef08a" stroke="#1d4ed8" strokeWidth="1.6" />
+                  <path
+                    d="M -6.5 -5.5 Q 0 0 6.5 -5.5 M -8 2.5 Q 0 -2 8 2.5 M 0 -9.5 Q 3 0 0 9.5"
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                  />
+                </g>
+              )}
+
+              {/* User Placed Pin in Quiz Mode (Standard / All Hidden) */}
+              {effectiveMode === 'quiz' && !isArrangeQuiz && placedPoint && (
                 <g>
                   <circle
                     cx={30 + (placedPoint.x / 100) * 300}
@@ -1400,13 +2592,99 @@ export default function RotationSimulator({
             </svg>
           </div>
 
-          <p className="text-xs text-slate-400 text-center">
-            {effectiveMode === 'explore'
-              ? 'Tap any player on the court to inspect their zone and overlap rules.'
-              : quizFeedback
-                ? 'Green ring shows the ideal target zone.'
-                : 'Tap on the court to place your player, then check your spot.'}
-          </p>
+          {isPlayground ? (
+            <div
+              className={`rounded-xl border px-3 py-2 min-h-[40px] text-xs flex flex-wrap items-center justify-between gap-2 transition ${
+                playgroundViolations.length > 0
+                  ? 'border-rose-500/50 bg-rose-500/10 text-rose-200'
+                  : dragBlockMsg
+                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                    : 'border-cyan-500/25 bg-cyan-500/5 text-slate-300'
+              }`}
+            >
+              <span className="min-w-0 flex-1">
+                {playgroundViolations.length > 0
+                  ? `Overlap Fault: ${playgroundViolations.map((v) => v.message).join(' · ')}`
+                  : dragBlockMsg
+                    ? dragBlockMsg
+                    : allowPlaygroundOverlap
+                      ? 'Overlap violations allowed — drag players freely to test legal vs. illegal positions.'
+                      : 'Drag any player on the court — overlap boundaries automatically prevent illegal positions.'}
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer select-none shrink-0">
+                <input
+                  type="checkbox"
+                  checked={allowPlaygroundOverlap}
+                  onChange={(e) => {
+                    setAllowPlaygroundOverlap(e.target.checked);
+                    setDragBlockMsg('');
+                  }}
+                  className="rounded border-slate-600 bg-slate-800 text-rose-400 focus:ring-rose-500"
+                />
+                Allow Overlap Violations
+              </label>
+            </div>
+          ) : effectiveMode === 'sim' ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-slate-300">
+                  {simPrevSnapshot
+                    ? `Transition: ${simPrevSnapshot.phaseLabel} → ${SIM_FLOWCHART_LABELS[simPhase] || simPhase}`
+                    : 'Transition Progress (pick a next state to animate)'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-cyan-300 font-semibold">
+                    {Math.round(simAnimProgress * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!simPrevSnapshot}
+                    onClick={handleSimReplay}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" />
+                    Replay
+                  </button>
+                </div>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                disabled={!simPrevSnapshot}
+                value={Math.round(simAnimProgress * 100)}
+                onChange={(e) => handleSimScrub(Number(e.target.value) / 100)}
+                aria-label="Animation transition progress"
+                className="w-full accent-violet-400 disabled:opacity-40 cursor-pointer"
+              />
+            </div>
+          ) : isArrangeQuiz ? (
+            <div
+              className={`rounded-xl border px-3 py-2 min-h-[40px] text-xs flex items-center justify-between gap-2 transition ${
+                dragBlockMsg
+                  ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                  : 'border-emerald-500/25 bg-emerald-500/5 text-slate-300'
+              }`}
+            >
+              <span>
+                {dragBlockMsg ||
+                  (quizFeedback
+                    ? 'Green rings mark correct players; dashed green circles show ideal spots for off-target players.'
+                    : 'Drag all 6 players from their rotation spots into Serve Receive formation (overlaps are enforced).')}
+              </span>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400 text-center">
+              {effectiveMode === 'explore'
+                ? 'Tap any player on the court to inspect their zone and overlap rules.'
+                : quizFeedback
+                  ? 'Green ring shows the ideal target zone.'
+                  : quizStyle === 'hidden'
+                    ? 'All teammates are hidden — tap where this player stands, then check your spot.'
+                    : 'Tap on the court to place your player, then check your spot.'}
+            </p>
+          )}
         </div>
 
         {/* Right: Controls & Coaching Notes */}
@@ -1492,7 +2770,7 @@ export default function RotationSimulator({
                   )}
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {ROLES.map((r) => {
+                  {SELECTABLE_ROLES.map((r) => {
                     const isSelected = selectedRole === r.id;
                     return (
                       <button
@@ -1531,8 +2809,318 @@ export default function RotationSimulator({
                 )}
               </div>
             </>
+          ) : effectiveMode === 'sim' ? (
+            /* Game Simulator Panel */
+            <div className="space-y-4">
+              {/* Scoreboard & Rotation Bar */}
+              <div className="rounded-2xl border border-violet-500/30 bg-slate-900/80 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-300">
+                    <GitBranch className="w-3.5 h-3.5" />
+                    Game Simulator
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1 font-bold">
+                      <span className="text-emerald-300">Us {simScore.us}</span>
+                      <span className="text-slate-600">–</span>
+                      <span className="text-rose-300">{simScore.them} Them</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleSimReset}
+                      title="Reset match"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-slate-700 transition cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                {/* Rotation Selector */}
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-slate-400">
+                    Rotation ·{' '}
+                    <span className={simServing === 'us' ? 'text-emerald-300' : 'text-amber-300'}>
+                      {simServing === 'us' ? 'Our Serve' : 'Receiving'}
+                    </span>
+                  </span>
+                  <span className="text-cyan-300 font-semibold">
+                    Setter in Z{rotationMeta.setterZone}
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {[1, 2, 3, 4, 5, 6].map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => {
+                        const snap = captureCurrentSimSnapshot();
+                        setSimRotation(num);
+                        setSimBanner(`Switched to Rotation ${num}.`);
+                        startSimAnimation(snap);
+                      }}
+                      className={`rounded-lg py-1.5 text-xs font-bold border transition cursor-pointer ${
+                        simRotation === num
+                          ? 'bg-violet-500/20 border-violet-400 text-violet-100 shadow'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                      }`}
+                    >
+                      R{num}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Next State Controls (above Flowchart) */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Next Game State
+                  </div>
+                  {simBanner && (
+                    <p className="text-xs text-slate-300 leading-relaxed">{simBanner}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  {simNextTransitions.map((tr, idx) => {
+                    const rotateHint =
+                      tr.action === 'win' && simServing === 'them'
+                        ? ` (Rotate → R${(simRotation % 6) + 1})`
+                        : '';
+                    return (
+                      <button
+                        key={`${simPhase}-${tr.to}-${tr.action || 'move'}-${idx}`}
+                        type="button"
+                        onClick={() => handleSimOptionClick(tr)}
+                        className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                          SIM_TONE_CLASSES[tr.tone] || SIM_TONE_CLASSES.cyan
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-left">
+                          {tr.action === 'win' && (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-lime-300" />
+                          )}
+                          {tr.action === 'lose' && (
+                            <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-300" />
+                          )}
+                          <span>
+                            {tr.label}
+                            {rotateHint}
+                          </span>
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Interactive Rally State Flowchart */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Rally Flowchart
+                  </h2>
+                  <div className="flex items-center gap-2 text-[10px]">
+                    <span className="inline-flex items-center gap-1 text-violet-300 font-semibold">
+                      <span className="h-2 w-2 rounded-full bg-violet-400 animate-pulse" />
+                      Current
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
+                      <span className="h-2 w-2 rounded-full border border-emerald-400 bg-emerald-500/30" />
+                      Next
+                    </span>
+                  </div>
+                </div>
+
+                {/* Two-column Rally Flow: Offense (Left) <-> Defense (Right) */}
+                {(() => {
+                  const renderNode = (id, extraClass = '') => {
+                    const isCurrent = simPhase === id;
+                    const isNext = !isCurrent && simNextIds.has(id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => handleSimTransition(id)}
+                        className={`relative rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer text-center leading-tight ${extraClass} ${
+                          isCurrent
+                            ? 'border-violet-400 bg-violet-500/25 text-white ring-2 ring-violet-400/40 shadow-md shadow-violet-500/20'
+                            : isNext
+                              ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25'
+                              : 'border-slate-800 bg-slate-950/80 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                        }`}
+                      >
+                        <span className="inline-flex items-center justify-center gap-1">
+                          {isCurrent && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-violet-300 animate-pulse shrink-0" />
+                          )}
+                          <span>{SIM_FLOWCHART_LABELS[id]}</span>
+                        </span>
+                      </button>
+                    );
+                  };
+
+                  return (
+                    <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 space-y-2">
+                      {/* Row 1: Serve Start (Serving Left, Receiving Right) */}
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <div className="text-[9px] font-bold uppercase tracking-wider text-cyan-400/80 text-center">
+                            Serving Start
+                          </div>
+                          {renderNode('preServe', 'w-full')}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="text-[9px] font-bold uppercase tracking-wider text-emerald-400/80 text-center">
+                            Receiving Start
+                          </div>
+                          {renderNode('serveReceive', 'w-full')}
+                        </div>
+                      </div>
+
+                      {/* Vertical connectors Row 1 -> Row 2 */}
+                      <div className="grid grid-cols-2 gap-3 text-center text-[10px] text-slate-500 leading-none select-none">
+                        <div className={simPhase === 'preServe' ? 'text-cyan-400 font-bold' : ''}>
+                          ↓ serve in
+                        </div>
+                        <div className={simPhase === 'serveReceive' ? 'text-emerald-400 font-bold' : ''}>
+                          ↓ pass in system
+                        </div>
+                      </div>
+
+                      {/* Row 2: Rally Hubs (Base Defense <-> Attack Transition) */}
+                      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                        {renderNode('baseDefense', 'w-full py-2')}
+                        <span
+                          className={`text-xs font-bold select-none ${
+                            simPhase === 'attackTransition' || simPhase === 'baseDefense'
+                              ? 'text-cyan-300'
+                              : 'text-slate-600'
+                          }`}
+                          title="Free ball / ball over"
+                        >
+                          ⇄
+                        </span>
+                        {renderNode('attackTransition', 'w-full py-2')}
+                      </div>
+
+                      {/* Vertical connectors Row 2 -> Row 3 */}
+                      <div className="grid grid-cols-2 gap-3 text-center text-[10px] text-slate-500 leading-none select-none">
+                        <div className={simPhase === 'baseDefense' ? 'text-amber-400 font-bold' : ''}>
+                          ↓ opponent sets
+                        </div>
+                        <div className={simPhase === 'attackTransition' ? 'text-emerald-400 font-bold' : ''}>
+                          ↓ set hitter
+                        </div>
+                      </div>
+
+                      {/* Row 3: Defense (Left) & Attack (Right) Branches */}
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500 text-center">
+                            Our Defense
+                          </div>
+                          <div className="grid grid-cols-1 gap-1">
+                            {renderNode('outsideDefense', 'w-full')}
+                            {renderNode('middleDefense', 'w-full')}
+                            {renderNode('rightSideDefense', 'w-full')}
+                            {renderNode('freeBall', 'w-full')}
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500 text-center">
+                            Our Attack
+                          </div>
+                          <div className="grid grid-cols-1 gap-1">
+                            {renderNode('outsideAttack', 'w-full')}
+                            {renderNode('middlePipeAttack', 'w-full')}
+                            {renderNode('rightSideAttack', 'w-full')}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Return Loop Legend */}
+                      <div className="pt-1.5 border-t border-slate-800/80 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10px] text-slate-500">
+                        <span>Defense → Attack Transition / Base</span>
+                        <span>·</span>
+                        <span>Attacks → Base Defense / Recycle</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Rally Trail */}
+                {simHistory.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
+                    <span className="font-semibold text-slate-500 mr-0.5">Rally:</span>
+                    {simHistory.map((stepId, idx) => (
+                      <React.Fragment key={`${stepId}-${idx}`}>
+                        {idx > 0 && <span className="text-slate-600">→</span>}
+                        <span
+                          className={
+                            idx === simHistory.length - 1
+                              ? 'text-violet-200 font-semibold'
+                              : 'text-slate-400'
+                          }
+                        >
+                          {SIM_FLOWCHART_LABELS[stepId] || stepId}
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Track a Player Through the Rally */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Track Position
+                  </h2>
+                  {selectedRole && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRole(null)}
+                      className="text-[11px] font-semibold text-slate-400 hover:text-white transition cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SELECTABLE_ROLES.map((r) => {
+                    const isSelected = selectedRole === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setSelectedRole((prev) => (prev === r.id ? null : r.id))}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold border transition cursor-pointer ${
+                          isSelected
+                            ? r.bg
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {r.short}
+                      </button>
+                    );
+                  })}
+                </div>
+                {activePlayerInfo && (
+                  <p className="text-xs text-slate-300 leading-relaxed pt-1">
+                    <span className="font-semibold text-white">
+                      {ROLE_BY_ID[activePlayerInfo.roleId]?.label} (Z{activePlayerInfo.zone}):
+                    </span>{' '}
+                    {activePlayerInfo.tip}
+                  </p>
+                )}
+              </div>
+            </div>
           ) : (
-            /* Interactive Quiz Panel (only when clinic is running) */
+            /* Interactive Quiz Panel */
             <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
@@ -1550,63 +3138,177 @@ export default function RotationSimulator({
                 </div>
               </div>
 
-              {/* Filter by Position */}
+              {/* Quiz Style Picker */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Practice Position
+                  Quiz Style
                 </label>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuizFocusRole('ALL');
-                      handleStartNewQuestion('ALL');
-                    }}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
-                      quizFocusRole === 'ALL'
-                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    All
-                  </button>
-                  {ROLES.map((r) => (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'standard', label: 'Standard', sub: '1 missing' },
+                    { id: 'hidden', label: 'All Hidden', sub: 'Solo recall' },
+                    { id: 'arrange', label: 'Arrange All 6', sub: 'Serve Receive' },
+                  ].map((opt) => (
                     <button
-                      key={r.id}
+                      key={opt.id}
                       type="button"
                       onClick={() => {
-                        setQuizFocusRole(r.id);
-                        handleStartNewQuestion(r.id);
+                        setQuizStyle(opt.id);
+                        handleStartNewQuestion(quizFocusRole, quizPhases, opt.id);
                       }}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
-                        quizFocusRole === r.id
-                          ? r.bg
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      className={`rounded-xl border px-2 py-1.5 text-center transition cursor-pointer ${
+                        quizStyle === opt.id
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
                       }`}
                     >
-                      {r.short}
+                      <div className="text-xs font-bold leading-tight">{opt.label}</div>
+                      <div className="text-[10px] opacity-75">{opt.sub}</div>
                     </button>
                   ))}
                 </div>
               </div>
+
+              {/* Filter by Position & Game Phases (for Standard & All Hidden) */}
+              {!isArrangeQuiz && (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Practice Position
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuizFocusRole('ALL');
+                          handleStartNewQuestion('ALL');
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
+                          quizFocusRole === 'ALL'
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        All
+                      </button>
+                      {SELECTABLE_ROLES.map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => {
+                            setQuizFocusRole(r.id);
+                            handleStartNewQuestion(r.id);
+                          }}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
+                            quizFocusRole === r.id
+                              ? r.bg
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {r.short}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Filter by Game Phases */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Game Phases ({quizPhases.length}/{QUIZ_PHASES.length})
+                      </label>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allIds = QUIZ_PHASES.map((p) => p.id);
+                            setQuizPhases(allIds);
+                          }}
+                          disabled={quizPhases.length === QUIZ_PHASES.length}
+                          className="text-cyan-300 hover:text-cyan-200 disabled:opacity-40 disabled:cursor-not-allowed font-semibold cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-slate-600">·</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = ['serveReceive'];
+                            setQuizPhases(next);
+                            if (quizQuestion.phaseId !== 'serveReceive') {
+                              handleStartNewQuestion(quizFocusRole, next);
+                            }
+                          }}
+                          disabled={quizPhases.length === 1 && quizPhases[0] === 'serveReceive'}
+                          className="text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed font-semibold cursor-pointer"
+                        >
+                          Serve Receive Only
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {QUIZ_PHASE_GROUPS.map((groupName) => (
+                        <div key={groupName} className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 w-12 shrink-0">
+                            {groupName}
+                          </span>
+                          {QUIZ_PHASES.filter((p) => p.group === groupName).map((p) => {
+                            const active = quizPhases.includes(p.id);
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => handleToggleQuizPhase(p.id)}
+                                className={`rounded-lg px-2 py-1 text-[11px] font-semibold border transition cursor-pointer ${
+                                  active
+                                    ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100'
+                                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                                }`}
+                              >
+                                {p.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Prompt */}
               <div className="rounded-xl border border-slate-700 bg-slate-950 p-4 space-y-1">
                 <div className="text-xs text-slate-400">
                   {rotationMeta.name} · {phaseMeta.label}
                 </div>
-                <div className="text-base font-bold text-white">
-                  Where does{' '}
-                  <span className="text-cyan-300">
-                    {ROLE_BY_ID[quizQuestion.targetRoleId]?.label} (
-                    {positions[quizQuestion.targetZone]?.tag})
-                  </span>{' '}
-                  stand?
-                </div>
-                <div className="text-xs text-slate-400">
-                  Starting Zone: Zone {quizQuestion.targetZone} (
-                  {isBackRowZone(quizQuestion.targetZone) ? 'Back Row' : 'Front Row'})
-                </div>
+                {isArrangeQuiz ? (
+                  <>
+                    <div className="text-base font-bold text-white">
+                      Arrange all 6 players for{' '}
+                      <span className="text-cyan-300">{rotationMeta.name} Serve Receive</span>
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Setter starts in Zone {rotationMeta.setterZone}. Drag players from their 6 rotation spots without violating overlaps.
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-base font-bold text-white">
+                      Where does{' '}
+                      <span className="text-cyan-300">
+                        {ROLE_BY_ID[quizQuestion.targetRoleId]?.label} (
+                        {positions[quizQuestion.targetZone]?.tag})
+                      </span>{' '}
+                      stand?
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Starting Zone: Zone {quizQuestion.targetZone} (
+                      {isBackRowZone(quizQuestion.targetZone) ? 'Back Row' : 'Front Row'})
+                      {quizStyle === 'hidden' ? ' · All other players hidden' : ''}
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Feedback */}
@@ -1622,23 +3324,49 @@ export default function RotationSimulator({
                     {quizFeedback.isCorrect ? (
                       <>
                         <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        Spot on!
+                        {quizFeedback.isArrange ? 'Spot on! All 6 players in formation!' : 'Spot on!'}
                       </>
                     ) : (
                       <>
                         <XCircle className="w-4 h-4 text-rose-400" />
-                        {quizFeedback.overlapFaults.length > 0 ? 'Overlap Fault!' : 'Slightly off position'}
+                        {quizFeedback.isArrange
+                          ? `${quizFeedback.correctCount}/${quizFeedback.totalCount} players in position`
+                          : quizFeedback.overlapFaults.length > 0
+                            ? 'Overlap Fault!'
+                            : 'Slightly off position'}
                       </>
                     )}
                   </div>
-                  {quizFeedback.overlapFaults.length > 0 && (
-                    <ul className="list-disc pl-5 text-xs space-y-1 text-rose-200">
-                      {quizFeedback.overlapFaults.map((f, i) => (
-                        <li key={i}>{f}</li>
-                      ))}
-                    </ul>
+                  {quizFeedback.isArrange ? (
+                    <div className="space-y-1.5">
+                      {quizFeedback.perZone
+                        .filter((r) => !r.isCorrect)
+                        .map((r) => (
+                          <div key={r.zone} className="text-xs text-slate-200 leading-relaxed">
+                            <span className="font-semibold text-rose-200">
+                              {r.tag} (Z{r.zone}):
+                            </span>{' '}
+                            {r.target.tip}
+                          </div>
+                        ))}
+                      {quizFeedback.isCorrect && (
+                        <p className="text-xs text-slate-200 leading-relaxed">
+                          {rotationMeta.summary}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {quizFeedback.overlapFaults.length > 0 && (
+                        <ul className="list-disc pl-5 text-xs space-y-1 text-rose-200">
+                          {quizFeedback.overlapFaults.map((f, i) => (
+                            <li key={i}>{f}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="text-xs text-slate-200 leading-relaxed">{quizFeedback.target.tip}</p>
+                    </>
                   )}
-                  <p className="text-xs text-slate-200 leading-relaxed">{quizFeedback.target.tip}</p>
                   <button
                     type="button"
                     onClick={() => handleStartNewQuestion()}
@@ -1652,19 +3380,26 @@ export default function RotationSimulator({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={!placedPoint}
+                    disabled={!isArrangeQuiz && !placedPoint}
                     onClick={handleSubmitPlacement}
                     className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold py-2.5 text-xs transition cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    Check My Spot
+                    {isArrangeQuiz ? 'Check Formation' : 'Check My Spot'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPlacedPoint(null)}
-                    disabled={!placedPoint}
+                    onClick={() => {
+                      if (isArrangeQuiz) {
+                        setArrangeCoords({ ...STANDARD_ROTATION_SPOTS });
+                        setDragBlockMsg('');
+                      } else {
+                        setPlacedPoint(null);
+                      }
+                    }}
+                    disabled={!isArrangeQuiz && !placedPoint}
                     className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
-                    title="Clear pin"
+                    title={isArrangeQuiz ? 'Reset spots' : 'Clear pin'}
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
@@ -1674,7 +3409,7 @@ export default function RotationSimulator({
               <div className="flex items-start gap-2 text-[11px] text-slate-400 pt-1">
                 <HelpCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-500" />
                 <span>
-                  In Serve Receive, your spot is checked for both accuracy and legal overlap against adjacent teammates.
+                  In Serve Receive and Pre-Serve, your spot is checked for both accuracy and legal overlap against adjacent teammates.
                 </span>
               </div>
             </div>

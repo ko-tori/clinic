@@ -136,10 +136,13 @@ function getSessionEndTime(sessionDateStr, eventTimeStr) {
 
 /**
  * Returns true if the given clinic session is currently running right now
- * based on its session_date and event_time window.
+ * based on its session_date and event_time window, or if an admin manually
+ * activated clinic extras for the session.
  */
 export function isClinicSessionRunning(session, now = new Date()) {
-  if (!session || !session.session_date) return false;
+  if (!session) return false;
+  if (session.extras_active) return true;
+  if (!session.session_date) return false;
   const dateOnly = String(session.session_date).slice(0, 10);
   const range = getSessionTimeRange(dateOnly, session.event_time);
   if (range) {

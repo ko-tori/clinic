@@ -12,6 +12,7 @@ import {
   MessageSquareText,
   Plus,
   Calendar,
+  Bell,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -75,6 +76,7 @@ function historyStatusBadge(status, waitlistOrder) {
 export default function AdminPlayersTab({ store, players = [], onRefresh, onToast }) {
   const [query, setQuery] = useState('');
   const [levelFilter, setLevelFilter] = useState('all'); // all | Beginner | Intermediate
+  const [pushOnly, setPushOnly] = useState(false);
   const [sortBy, setSortBy] = useState('name'); // name | level | tickets | attendance
   const [expandedPhone, setExpandedPhone] = useState(null);
 
@@ -94,11 +96,13 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
   const counts = useMemo(() => {
     let beginners = 0;
     let intermediates = 0;
+    let pushEnabled = 0;
     for (const p of players) {
       if (p.skill_level === 'Intermediate') intermediates++;
       else beginners++;
+      if ((p.push_subscription_count || 0) > 0) pushEnabled++;
     }
-    return { beginners, intermediates };
+    return { beginners, intermediates, pushEnabled };
   }, [players]);
 
   const filteredPlayers = useMemo(() => {
@@ -106,6 +110,7 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
     return players
       .filter((p) => {
         if (levelFilter !== 'all' && p.skill_level !== levelFilter) return false;
+        if (pushOnly && !(p.push_subscription_count > 0)) return false;
         if (!q) return true;
         return (
           p.name.toLowerCase().includes(q) ||
@@ -128,7 +133,7 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
         }
         return a.name.localeCompare(b.name);
       });
-  }, [players, query, levelFilter, sortBy]);
+  }, [players, query, levelFilter, pushOnly, sortBy]);
 
   const toggleExpand = (player) => {
     if (expandedPhone === player.phone) {
@@ -307,6 +312,20 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
               <option value="Intermediate">Intermediate ({counts.intermediates})</option>
             </select>
 
+            <button
+              type="button"
+              onClick={() => setPushOnly((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                pushOnly
+                  ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
+              }`}
+              title="Filter to players with push notifications enabled"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              Push ({counts.pushEnabled})
+            </button>
+
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
@@ -421,6 +440,18 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] text-amber-300">
                           <StickyNote className="w-3 h-3" />
                           Note
+                        </span>
+                      )}
+                      {(player.push_subscription_count || 0) > 0 && (
+                        <span
+                          title={`Push notifications enabled: ${(player.push_devices || []).join(', ')}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
+                        >
+                          <Bell className="w-3 h-3" />
+                          Push
+                          {player.push_subscription_count > 1
+                            ? ` (${player.push_subscription_count})`
+                            : ''}
                         </span>
                       )}
                     </div>

@@ -217,7 +217,7 @@ export function createStore() {
         // ignore and continue loading dashboard
       }
 
-      const [sessRes, basePlayersRes, profilesRes, attendedRes] = await Promise.all([
+      const [sessRes, basePlayersRes, profilesRes, attendedRes, pushSubsRes] = await Promise.all([
         supabase
           .from('opengym_sessions')
           .select('*')
@@ -233,12 +233,18 @@ export function createStore() {
           .eq('status', 'selected')
           .is('withdrawn_at', null)
           .range(0, 9999),
+        supabase
+          .from('push_subscriptions')
+          .select('player_phone, user_agent, updated_at'),
       ]);
 
       if (sessRes.error) throw sessRes.error;
       if (basePlayersRes.error) throw basePlayersRes.error;
       if (profilesRes.error) throw profilesRes.error;
       if (attendedRes.error) throw attendedRes.error;
+      if (pushSubsRes.error) {
+        console.warn('[opengymStore] Could not load push_subscriptions:', pushSubsRes.error.message);
+      }
 
       const sessions = sessRes.data || [];
       const sessionsById = Object.fromEntries(sessions.map((s) => [s.id, s]));
@@ -252,13 +258,36 @@ export function createStore() {
 
       const activeSession = sessions.find((s) => s.is_active) || sessions[0] || null;
 
+      const pushDevicesByPhone = {};
+      for (const sub of pushSubsRes.data || []) {
+        if (!pushDevicesByPhone[sub.player_phone]) pushDevicesByPhone[sub.player_phone] = [];
+        const ua = sub.user_agent || '';
+        const label = /iPhone/i.test(ua)
+          ? 'iPhone'
+          : /iPad/i.test(ua)
+            ? 'iPad'
+            : /Android/i.test(ua)
+              ? 'Android'
+              : /Macintosh/i.test(ua)
+                ? 'Mac'
+                : /Windows/i.test(ua)
+                  ? 'Windows'
+                  : 'Device';
+        pushDevicesByPhone[sub.player_phone].push(label);
+      }
+
       const profilesByPhone = Object.fromEntries(
         (profilesRes.data || []).map((pr) => [pr.player_phone, pr])
       );
-      const players = (basePlayersRes.data || []).map((bp) => ({
-        ...mergePlayerWithProfile(bp, profilesByPhone[bp.phone]),
-        attendance_count: attendanceCounts[bp.phone] || 0,
-      }));
+      const players = (basePlayersRes.data || []).map((bp) => {
+        const pushDevices = pushDevicesByPhone[bp.phone] || [];
+        return {
+          ...mergePlayerWithProfile(bp, profilesByPhone[bp.phone]),
+          attendance_count: attendanceCounts[bp.phone] || 0,
+          push_subscription_count: pushDevices.length,
+          push_devices: pushDevices,
+        };
+      });
       const playersByPhone = Object.fromEntries(players.map((p) => [p.phone, p]));
 
       let signups = [];

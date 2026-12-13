@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowLeft,
   Award,
   CheckCircle2,
   Shield,
@@ -71,16 +72,27 @@ export default function IntermediateRequirements({ playerSession, onNavigate, ro
             CCUC Clinic
           </div>
 
-          {playerSession && (
+          <div className="flex flex-wrap items-center gap-2">
             <a
-              href={routeHref ? routeHref('profile') : '../profile/'}
-              onClick={handleLinkClick('profile')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition"
+              href={routeHref ? routeHref('clinic') : '../'}
+              onClick={handleLinkClick('clinic')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
             >
-              <User className="w-3.5 h-3.5" />
-              Back to My Profile
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Clinic
             </a>
-          )}
+
+            {playerSession && (
+              <a
+                href={routeHref ? routeHref('profile') : '../profile/'}
+                onClick={handleLinkClick('profile')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition"
+              >
+                <User className="w-3.5 h-3.5" />
+                My Profile
+              </a>
+            )}
+          </div>
         </div>
 
         <h1 className="text-2xl sm:text-3xl font-bold text-white">

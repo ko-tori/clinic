@@ -477,9 +477,9 @@ function UnifiedApp({
   const isSignedIn = Boolean(playerSession || clinicAdminSession || openGymAdminSession);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col pb-safe">
       {/* Unified Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur pt-safe px-safe">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-6 min-w-0">
             <a
@@ -639,7 +639,7 @@ function UnifiedApp({
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-50 sm:max-w-sm pointer-events-none">
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-50 sm:max-w-sm pointer-events-none pb-safe">
           <div
             className={`pointer-events-auto rounded-xl border px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm shadow-2xl flex items-start gap-2.5 ${
               toast.type === 'error'
@@ -659,7 +659,7 @@ function UnifiedApp({
 
       {/* Main Route Content */}
       <main
-        className={`flex-1 max-w-6xl w-full mx-auto px-4 ${
+        className={`flex-1 max-w-6xl w-full mx-auto px-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] ${
           isAnyAdminRoute ? 'pt-0 pb-8' : 'py-8'
         }`}
       >
@@ -695,8 +695,6 @@ function UnifiedApp({
             />
           ) : route === 'rotations' ? (
             <RotationSimulator
-              isClinicRunning={isClinicRunning}
-              clinicSession={activeClinicSession}
               onNavigate={navigate}
               routeHref={routeHref}
             />

@@ -436,6 +436,7 @@ function createSupabaseStore() {
         profileNotesRes,
         promoReqRes,
         feedbackRes,
+        pushSubsRes,
       ] = await Promise.all([
           supabase
             .from('clinic_sessions')
@@ -471,6 +472,11 @@ function createSupabaseStore() {
                 .from('clinic_feedback')
                 .select('*')
                 .order('created_at', { ascending: false }),
+          isHostOnly
+            ? Promise.resolve({ data: [], error: null })
+            : supabase
+                .from('push_subscriptions')
+                .select('player_phone, user_agent, updated_at'),
         ]);
 
       if (sessionsRes.error) throw sessionsRes.error;
@@ -481,6 +487,9 @@ function createSupabaseStore() {
       if (promoReqRes.error) throw promoReqRes.error;
       if (feedbackRes.error) {
         console.warn('[clinicStore] Could not load clinic_feedback:', feedbackRes.error.message);
+      }
+      if (pushSubsRes.error) {
+        console.warn('[clinicStore] Could not load push_subscriptions:', pushSubsRes.error.message);
       }
 
       const rawSessions = sessionsRes.data || [];
@@ -580,8 +589,27 @@ function createSupabaseStore() {
         );
       }
 
+      const pushDevicesByPhone = {};
+      for (const sub of pushSubsRes.data || []) {
+        if (!pushDevicesByPhone[sub.player_phone]) pushDevicesByPhone[sub.player_phone] = [];
+        const ua = sub.user_agent || '';
+        const label = /iPhone/i.test(ua)
+          ? 'iPhone'
+          : /iPad/i.test(ua)
+            ? 'iPad'
+            : /Android/i.test(ua)
+              ? 'Android'
+              : /Macintosh/i.test(ua)
+                ? 'Mac'
+                : /Windows/i.test(ua)
+                  ? 'Windows'
+                  : 'Device';
+        pushDevicesByPhone[sub.player_phone].push(label);
+      }
+
       const players = (playersRes.data || []).map((p) => {
         const prof = profilesByPhone[p.phone] || {};
+        const pushDevices = pushDevicesByPhone[p.phone] || [];
         return {
           phone: p.phone,
           name: p.name,
@@ -595,6 +623,8 @@ function createSupabaseStore() {
           attendance_count: attendanceByPhone[p.phone] || 0,
           clinic_history: historyByPhone[p.phone] || [],
           profile_notes: notesByPhone[p.phone] || [],
+          push_subscription_count: pushDevices.length,
+          push_devices: pushDevices,
         };
       });
 
@@ -777,7 +807,7 @@ function createSupabaseStore() {
     async updateSession(sessionId, patch) {
       const { data: before } = await supabase
         .from('clinic_sessions')
-        .select('title, session_date, event_time, location, level, is_open, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone')
+        .select('title, session_date, event_time, location, level, is_open, extras_active, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -794,6 +824,8 @@ function createSupabaseStore() {
       let summary = `Updated session "${label}" (${changedKeys.join(', ')})`;
       if (changedKeys.length === 1 && changedKeys[0] === 'is_open') {
         summary = `${patch.is_open ? 'Opened' : 'Closed'} sign-ups for "${label}"`;
+      } else if (changedKeys.length === 1 && changedKeys[0] === 'extras_active') {
+        summary = `${patch.extras_active ? 'Activated' : 'Deactivated'} clinic extras for "${label}"`;
       } else if (changedKeys.length === 1 && changedKeys[0] === 'host_phone') {
         summary = patch.host_phone
           ? `Assigned host (${patch.host_phone}) to "${label}"`

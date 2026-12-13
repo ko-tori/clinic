@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   Trash2,
+  Bell,
 } from 'lucide-react';
 import {
   blacklistDaysRemaining,
@@ -29,12 +30,18 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
   const [warningDrafts, setWarningDrafts] = useState({});
   const [busyId, setBusyId] = useState(null);
 
+  const pushEnabledCount = useMemo(
+    () => players.filter((p) => (p.push_subscription_count || 0) > 0).length,
+    [players]
+  );
+
   const filteredPlayers = useMemo(() => {
     const q = query.trim().toLowerCase();
     return players
       .filter((p) => {
         if (filter === 'blacklisted' && !isPlayerBlacklisted(p)) return false;
         if (filter === 'noted' && !p.notes?.trim()) return false;
+        if (filter === 'push' && !(p.push_subscription_count > 0)) return false;
         if (!q) return true;
         return (
           p.name.toLowerCase().includes(q) ||
@@ -190,6 +197,7 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 focus:border-cyan-500 focus:outline-none"
           >
             <option value="all">All Players ({players.length})</option>
+            <option value="push">Push Enabled ({pushEnabledCount})</option>
             <option value="blacklisted">Blacklisted Only</option>
             <option value="noted">With Notes</option>
           </select>
@@ -256,6 +264,18 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-xs text-amber-300">
                           <StickyNote className="w-3 h-3" />
                           Note
+                        </span>
+                      )}
+                      {(player.push_subscription_count || 0) > 0 && (
+                        <span
+                          title={`Push notifications enabled: ${(player.push_devices || []).join(', ')}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
+                        >
+                          <Bell className="w-3 h-3" />
+                          Push
+                          {player.push_subscription_count > 1
+                            ? ` (${player.push_subscription_count})`
+                            : ''}
                         </span>
                       )}
                     </div>

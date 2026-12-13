@@ -325,6 +325,10 @@ export default function OpenGymLiveScoreboard({
         height: '100dvw',
         transform: 'translate(-50%, -50%) rotate(90deg)',
         transformOrigin: 'center center',
+        paddingTop: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-right, 0px)',
+        paddingLeft: 'env(safe-area-inset-bottom, 0px)',
       }
     : undefined;
 
@@ -332,7 +336,9 @@ export default function OpenGymLiveScoreboard({
     <div
       style={containerStyle}
       className={`${
-        forceLandscapeRotate ? 'z-50' : 'fixed inset-0 z-50 h-[100dvh] w-screen'
+        forceLandscapeRotate
+          ? 'z-50'
+          : 'fixed inset-0 z-50 h-[100dvh] w-screen pt-safe pb-safe px-safe'
       } bg-slate-950 text-white select-none overscroll-none overflow-hidden flex flex-col`}
       role="dialog"
       aria-modal="true"
