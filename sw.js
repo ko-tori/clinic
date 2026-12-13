@@ -1,4 +1,28 @@
-/* CCUC Volleyball Push Notification Service Worker */
+/* CCUC Volleyball Push Notification & Offline Fallback Service Worker */
+
+const OFFLINE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#020617" />
+  <title>Offline · CCUC Volleyball</title>
+  <style>
+    body { margin: 0; min-height: 100dvh; background: #020617; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+    .card { max-width: 360px; background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; padding: 28px 24px; }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    p { margin: 0 0 20px; font-size: 14px; color: #94a3b8; line-height: 1.5; }
+    button { background: #10b981; color: #020617; border: 0; border-radius: 12px; padding: 12px 20px; font-size: 15px; font-weight: 700; cursor: pointer; width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>You're offline</h1>
+    <p>Check your gym Wi-Fi or cellular connection, then tap below to reload CCUC Volleyball.</p>
+    <button onclick="location.reload()">Try Again</button>
+  </div>
+</body>
+</html>`;
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -6,6 +30,19 @@ self.addEventListener('install', () => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.mode !== 'navigate') return;
+  event.respondWith(
+    fetch(event.request).catch(
+      () =>
+        new Response(OFFLINE_HTML, {
+          status: 503,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+    )
+  );
 });
 
 self.addEventListener('push', (event) => {
