@@ -2706,13 +2706,13 @@ export default function RotationSimulator({
                     Setter in Zone {rotationMeta.setterZone}
                   </span>
                 </div>
-                <div className="grid grid-cols-6 gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {[1, 2, 3, 4, 5, 6].map((num) => (
                     <button
                       key={num}
                       type="button"
                       onClick={() => setRotationNum(num)}
-                      className={`rounded-xl py-2 text-xs font-bold border transition cursor-pointer ${
+                      className={`rounded-xl min-h-[42px] sm:min-h-0 py-2 text-xs font-bold border active:scale-[0.97] transition cursor-pointer ${
                         rotationNum === num
                           ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow'
                           : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
@@ -2892,7 +2892,7 @@ export default function RotationSimulator({
                     Setter in Z{rotationMeta.setterZone}
                   </span>
                 </div>
-                <div className="grid grid-cols-6 gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {[1, 2, 3, 4, 5, 6].map((num) => (
                     <button
                       key={num}
@@ -2903,7 +2903,7 @@ export default function RotationSimulator({
                         setSimBanner(`Switched to Rotation ${num}.`);
                         startSimAnimation(snap);
                       }}
-                      className={`rounded-lg py-2 sm:py-1.5 text-xs font-bold border transition cursor-pointer ${
+                      className={`rounded-lg min-h-[42px] sm:min-h-0 py-2 sm:py-1.5 text-xs font-bold border active:scale-[0.97] transition cursor-pointer ${
                         simRotation === num
                           ? 'bg-violet-500/20 border-violet-400 text-violet-100 shadow'
                           : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'

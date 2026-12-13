@@ -15,6 +15,7 @@ import {
   Activity,
   FileText,
   Bell,
+  WifiOff,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -336,6 +337,20 @@ function UnifiedApp({
   const [loadingOpenGymDash, setLoadingOpenGymDash] = useState(false);
 
   const [toast, setToast] = useState(null);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -480,9 +495,12 @@ function UnifiedApp({
   };
 
   const isSignedIn = Boolean(playerSession || clinicAdminSession || openGymAdminSession);
+  const hasAdminForCurrentSection = Boolean(
+    authChecked && (isOpenGymSection ? openGymAdminSession : clinicAdminSession)
+  );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col pb-safe">
+    <div className="min-h-dvh bg-slate-950 text-slate-100 flex flex-col pb-safe">
       {/* Unified Top Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur pt-safe px-safe">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2 sm:gap-4">
@@ -490,19 +508,19 @@ function UnifiedApp({
             <a
               href={routeHref(isOpenGymSection ? 'opengym' : 'clinic')}
               onClick={onNavClick(isOpenGymSection ? 'opengym' : 'clinic')}
-              className="flex items-center gap-3 hover:opacity-90 transition shrink-0"
+              className="flex items-center gap-3 hover:opacity-90 active:scale-[0.98] transition shrink-0"
             >
               <CcucLogo className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 shadow-md rounded-full" />
-              <div className="hidden sm:block font-bold text-white leading-tight">
+              <div className="font-bold text-sm sm:text-base text-white leading-tight truncate">
                 {isOpenGymSection ? 'CCUC Open Gym' : 'CCUC Clinic'}
               </div>
             </a>
 
-            <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 p-1 shrink-0">
+            <nav className="hidden sm:flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/90 p-1 shrink-0">
               <a
                 href={routeHref('clinic')}
                 onClick={onNavClick('clinic')}
-                className={`rounded-lg px-2.5 sm:px-3 py-1 text-xs font-semibold whitespace-nowrap transition ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
                   !isOpenGymSection
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -513,7 +531,7 @@ function UnifiedApp({
               <a
                 href={routeHref('opengym')}
                 onClick={onNavClick('opengym')}
-                className={`rounded-lg px-2.5 sm:px-3 py-1 text-xs font-semibold whitespace-nowrap transition ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
                   isOpenGymSection
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
@@ -534,10 +552,10 @@ function UnifiedApp({
                     onClick={onNavClick('opengym-admin')}
                     title="Open Gym Admin"
                     aria-label="Open Gym Admin"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                    className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
                   >
-                    <ShieldCheck className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                    <span className="hidden sm:inline">Admin</span>
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Admin</span>
                   </a>
                 )
               ) : (
@@ -547,10 +565,10 @@ function UnifiedApp({
                     onClick={onNavClick('clinic-admin')}
                     title={isClinicHostOnly ? 'Manage Hosted Clinic' : 'Clinic Admin'}
                     aria-label={isClinicHostOnly ? 'Manage Hosted Clinic' : 'Clinic Admin'}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 p-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                    className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
                   >
-                    <ShieldCheck className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                    <span className="hidden sm:inline">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>
                       {isClinicHostOnly ? 'Host' : 'Admin'}
                     </span>
                   </a>
@@ -579,7 +597,7 @@ function UnifiedApp({
                           ? 'My Profile (action needed)'
                           : 'My Profile'
                     }
-                    className={`relative inline-flex items-center gap-1.5 rounded-lg p-2 sm:px-3 sm:py-1.5 text-xs font-semibold transition ${
+                    className={`hidden sm:inline-flex relative items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                       hasUnseenPromotion
                         ? 'border border-violet-400/60 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30'
                         : needsFullName
@@ -587,11 +605,11 @@ function UnifiedApp({
                           : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                     }`}
                   >
-                    <User className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                    <span className="hidden sm:inline">My Profile</span>
+                    <User className="w-3.5 h-3.5" />
+                    <span>My Profile</span>
                     {(hasUnseenPromotion || needsFullName) && (
                       <span
-                        className="absolute -top-0.5 -right-0.5 sm:static sm:ml-0.5 flex h-2 w-2"
+                        className="ml-0.5 flex h-2 w-2"
                         aria-label={
                           hasUnseenPromotion
                             ? 'New promotion notice on your profile'
@@ -599,7 +617,7 @@ function UnifiedApp({
                         }
                       >
                         <span
-                          className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          className={`animate-ping absolute inline-flex h-2 w-2 rounded-full opacity-75 ${
                             hasUnseenPromotion ? 'bg-violet-400' : 'bg-amber-400'
                           }`}
                         />
@@ -618,7 +636,7 @@ function UnifiedApp({
                   <a
                     href={routeHref('login')}
                     onClick={onNavClick('login')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap transition"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 min-h-[40px] sm:min-h-0 sm:py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 active:scale-[0.98] whitespace-nowrap transition"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     Log In
@@ -632,7 +650,7 @@ function UnifiedApp({
                 onClick={handleSignOut}
                 title="Sign Out"
                 aria-label="Sign Out"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 sm:px-3 sm:py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 sm:px-3 sm:py-1.5 text-xs font-medium text-slate-300 hover:text-rose-300 hover:border-rose-500/40 active:scale-[0.98] transition"
               >
                 <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 <span className="hidden sm:inline">Sign Out</span>
@@ -642,9 +660,17 @@ function UnifiedApp({
         </div>
       </header>
 
+      {/* Offline Banner */}
+      {!isOnline && (
+        <div className="border-b border-amber-500/40 bg-amber-950/90 px-4 py-2 text-xs text-amber-100 flex items-center justify-center gap-2 text-center">
+          <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>You&apos;re offline — reconnect to Wi-Fi or cellular to submit sign-ups or updates.</span>
+        </div>
+      )}
+
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-50 sm:max-w-sm pointer-events-none pb-safe">
+        <div className="fixed bottom-20 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 z-50 sm:max-w-sm pointer-events-none pb-safe">
           <div
             className={`pointer-events-auto rounded-xl border px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm shadow-2xl flex items-start gap-2.5 ${
               toast.type === 'error'
@@ -665,7 +691,7 @@ function UnifiedApp({
       {/* Main Route Content */}
       <main
         className={`flex-1 max-w-6xl w-full mx-auto px-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] ${
-          isAnyAdminRoute ? 'pt-0 pb-8' : 'pt-3 pb-8 sm:py-8'
+          isAnyAdminRoute ? 'pt-0 pb-24 sm:pb-8' : 'pt-3 pb-24 sm:py-8'
         }`}
       >
         {needsFullName && !isAnyAdminRoute && route !== 'profile' && route !== 'login' && (
@@ -1054,6 +1080,101 @@ function UnifiedApp({
           )}
         </Suspense>
       </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Primary mobile navigation"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur pb-safe px-safe"
+      >
+        <div
+          className={`grid ${
+            hasAdminForCurrentSection ? 'grid-cols-4' : 'grid-cols-3'
+          } max-w-md mx-auto`}
+        >
+          <a
+            href={routeHref('clinic')}
+            onClick={onNavClick('clinic')}
+            className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+              !isOpenGymSection && route !== 'profile' && route !== 'login' && !isAnyAdminRoute
+                ? 'text-emerald-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Calendar className="w-5 h-5" />
+            <span>Clinic</span>
+          </a>
+
+          <a
+            href={routeHref('opengym')}
+            onClick={onNavClick('opengym')}
+            className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+              isOpenGymSection && route !== 'profile' && route !== 'login' && !isAnyAdminRoute
+                ? 'text-emerald-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="w-5 h-5" />
+            <span>Open Gym</span>
+          </a>
+
+          {playerSession ? (
+            <a
+              href={routeHref('profile', isOpenGymSection ? '?from=opengym' : '')}
+              onClick={onNavClick('profile', isOpenGymSection ? '?from=opengym' : '')}
+              className={`relative flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+                route === 'profile'
+                  ? 'text-emerald-300'
+                  : hasUnseenPromotion
+                    ? 'text-violet-300'
+                    : needsFullName
+                      ? 'text-amber-300'
+                      : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span className="relative">
+                <User className="w-5 h-5" />
+                {(hasUnseenPromotion || needsFullName) && (
+                  <span
+                    className={`absolute -top-0.5 -right-1 flex h-2 w-2 rounded-full ${
+                      hasUnseenPromotion ? 'bg-violet-400' : 'bg-amber-400'
+                    }`}
+                  />
+                )}
+              </span>
+              <span>Profile</span>
+            </a>
+          ) : (
+            <a
+              href={routeHref('login')}
+              onClick={onNavClick('login')}
+              className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+                route === 'login'
+                  ? 'text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <LogIn className="w-5 h-5" />
+              <span>Log In</span>
+            </a>
+          )}
+
+          {hasAdminForCurrentSection && (
+            <a
+              href={routeHref(isOpenGymSection ? 'opengym-admin' : 'clinic-admin')}
+              onClick={onNavClick(isOpenGymSection ? 'opengym-admin' : 'clinic-admin')}
+              className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+                isAnyAdminRoute
+                  ? 'text-cyan-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ShieldCheck className="w-5 h-5" />
+              <span>{!isOpenGymSection && isClinicHostOnly ? 'Host' : 'Admin'}</span>
+            </a>
+          )}
+        </div>
+      </nav>
+
       <ConfirmDialogHost />
     </div>
   );

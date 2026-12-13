@@ -511,6 +511,19 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                 {/* Expanded Editor */}
                 {isExpanded && (
                   <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="md:col-span-3 flex flex-wrap items-center gap-2 text-xs text-slate-400 border-b border-slate-800/80 pb-3">
+                      <Bell className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="font-medium text-slate-300">Push Notifications:</span>
+                      {(player.push_subscription_count || 0) > 0 ? (
+                        <span className="text-emerald-300">
+                          Enabled on {player.push_subscription_count}{' '}
+                          {player.push_subscription_count === 1 ? 'device' : 'devices'} (
+                          {(player.push_devices || []).join(', ')})
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">Not enabled</span>
+                      )}
+                    </div>
                     <div className="md:col-span-2 space-y-3">
                       <div className="space-y-1.5">
                         <label className="block text-xs font-medium text-slate-400">

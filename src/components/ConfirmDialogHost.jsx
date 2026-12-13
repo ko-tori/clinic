@@ -103,14 +103,14 @@ export default function ConfirmDialogHost() {
       style={overlayStyle}
       className={`${
         rotateLandscape ? 'z-[70]' : 'fixed inset-0 z-[70]'
-      } flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4`}
+      } flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-4 pt-safe pb-safe`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
       onClick={() => finish(false)}
     >
       <div
-        className={`w-full max-w-md rounded-2xl border bg-slate-900 p-5 sm:p-6 shadow-2xl space-y-4 ${style.cardBorder}`}
+        className={`w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border bg-slate-900 p-5 sm:p-6 shadow-2xl space-y-4 ${style.cardBorder}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-3">

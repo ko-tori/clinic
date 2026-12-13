@@ -984,7 +984,7 @@ export default function App({
   }, [actions, actionsSearch, actionsLevelFilter]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pb-safe flex flex-col">
+    <div className="min-h-dvh bg-slate-950 text-slate-100 font-sans pb-safe flex flex-col">
       {/* Top Breadcrumb Navigation */}
       <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur sticky top-0 z-30 pt-safe px-safe">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -1446,7 +1446,85 @@ export default function App({
                       </div>
                     </div>
 
-                    <div className="overflow-x-auto">
+                    {/* Mobile Stacked Cards */}
+                    <div className="sm:hidden space-y-2.5">
+                      {paginatedRoster.length === 0 ? (
+                        <div className="py-8 text-center text-slate-500 text-xs">
+                          No players match your filter.
+                        </div>
+                      ) : (
+                        paginatedRoster.map((p) => {
+                          const markedCount = Array.isArray(p.active_card)
+                            ? p.active_card.filter((s) => s.marked).length
+                            : 0;
+                          return (
+                            <div
+                              key={p.phone}
+                              className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-white truncate">{p.name}</div>
+                                  <div className="text-xs text-slate-400 font-mono">{p.phone}</div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <div className="text-sm font-bold text-emerald-300">
+                                    {p.total_points || 0} pts
+                                  </div>
+                                  <div className="text-[11px] text-slate-400">
+                                    {p.active_card ? `${markedCount}/25 marked` : 'Not dealt'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
+                                <div className="flex items-center gap-2 text-xs text-slate-400">
+                                  <span>
+                                    Bingos: <strong className="text-slate-200">{p.bingos || 0}</strong>
+                                  </span>
+                                  <span>•</span>
+                                  <span>
+                                    Coveralls:{' '}
+                                    <strong className="text-slate-200">{p.coveralls || 0}</strong>
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <select
+                                    aria-label={`Skill level for ${p.name}`}
+                                    disabled={savingLevelFor === p.phone}
+                                    value={p.skill_level}
+                                    onChange={(e) => handleUpdatePlayerLevel(p.phone, e.target.value)}
+                                    className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${p.skill_level === 'Intermediate'
+                                      ? 'bg-violet-950/80 text-violet-300 border-violet-500/40'
+                                      : 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
+                                      }`}
+                                  >
+                                    <option value="Beginner" className="bg-slate-900 text-emerald-300">
+                                      Beginner
+                                    </option>
+                                    <option value="Intermediate" className="bg-slate-900 text-violet-300">
+                                      Intermediate
+                                    </option>
+                                  </select>
+                                  {p.active_card && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setInspectedPlayer(p)}
+                                      className="text-xs font-semibold bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg cursor-pointer"
+                                    >
+                                      Card
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {/* Desktop Table */}
+                    <div className="hidden sm:block overflow-x-auto">
                       <table className="w-full text-left text-sm border-collapse">
                         <thead>
                           <tr className="border-b border-slate-800 text-xs uppercase text-slate-400">
@@ -1987,11 +2065,11 @@ export default function App({
       {selectedSquare && (
         <div
           onClick={() => setSelectedSquare(null)}
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 pt-safe pb-safe"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 shadow-2xl space-y-4"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-3">
@@ -2134,11 +2212,11 @@ export default function App({
       {inspectedPlayer && (
         <div
           onClick={() => setInspectedPlayer(null)}
-          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 pt-safe pb-safe"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-5 shadow-2xl"
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full max-h-[90dvh] overflow-y-auto overscroll-contain p-4 sm:p-5 shadow-2xl"
           >
             <div className="flex items-center justify-between mb-4">
               <div>

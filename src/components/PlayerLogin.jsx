@@ -95,7 +95,7 @@ export default function PlayerLogin({ store, onSuccess }) {
                 setChannel('whatsapp');
                 setError('');
               }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 text-xs font-semibold active:scale-[0.98] transition ${
                 channel === 'whatsapp'
                   ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-200'
                   : 'text-slate-400 hover:text-slate-200'
@@ -110,7 +110,7 @@ export default function PlayerLogin({ store, onSuccess }) {
                 setChannel('sms');
                 setError('');
               }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 text-xs font-semibold active:scale-[0.98] transition ${
                 channel === 'sms'
                   ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-200'
                   : 'text-slate-400 hover:text-slate-200'

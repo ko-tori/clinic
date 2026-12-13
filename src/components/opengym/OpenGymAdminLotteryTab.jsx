@@ -1984,12 +1984,12 @@ export default function AdminLotteryTab({
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-4 pt-safe pb-safe"
             role="dialog"
             aria-modal="true"
           >
             <div
-              className={`w-full max-w-md rounded-2xl border bg-slate-900 p-6 shadow-2xl space-y-4 ${
+              className={`w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border bg-slate-900 p-5 sm:p-6 shadow-2xl space-y-4 ${
                 willBlacklist ? 'border-rose-500/50' : 'border-amber-500/40'
               }`}
             >
