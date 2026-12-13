@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Trophy, ShieldCheck, Info, X, CheckCircle2,
-  RefreshCw, UserPlus, Download, Sparkles, Lock,
-  Award, Phone, User, Plus, Search, Flame, AlertCircle,
-  Activity, RotateCcw, Clock, Users, Filter, ArrowLeft
+  RefreshCw, Download, Sparkles, Lock,
+  Award, User, Plus, Search, Flame, AlertCircle,
+  Activity, RotateCcw, Clock, Users, Filter, ArrowLeft,
+  ChevronRight, ChevronLeft, ListChecks, Trash2
 } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
 import { formatSessionDate } from '../../lib/clinicAlgorithms';
+import { confirmDialog } from '../../lib/confirmDialog';
+import CcucLogo from '../CcucLogo';
 
 const WINNING_LINES = [
   [0, 1, 2, 3, 4], [5, 6, 7, 8, 9], [10, 11, 12, 13, 14], [15, 16, 17, 18, 19], [20, 21, 22, 23, 24],
@@ -115,7 +118,13 @@ export default function App({
 } = {}) {
   const isReadOnly = !isClinicRunning;
   const [view, setView] = useState('player'); // 'player' | 'admin'
-  const [adminTab, setAdminTab] = useState('roster'); // 'roster' | 'feed'
+  const [adminTab, setAdminTab] = useState('roster'); // 'roster' | 'feed' | 'actions'
+  const [rosterPage, setRosterPage] = useState(1);
+  const [feedPage, setFeedPage] = useState(1);
+  const [actionsSearch, setActionsSearch] = useState('');
+  const [actionsLevelFilter, setActionsLevelFilter] = useState('all'); // 'all' | 'Beginner' | 'Intermediate'
+  const [deletingActionId, setDeletingActionId] = useState(null);
+  const PAGE_SIZE = 20;
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
@@ -179,12 +188,22 @@ export default function App({
       const sess = data?.session || null;
       setAuthSession(sess);
       if (sess?.user) {
-        const [{ data: adminRow }, { data: bingoRow }] = await Promise.all([
+        const [
+          { data: bingoAdminRow },
+          { data: clinicAdminRow },
+          { data: hostedRows },
+          { data: bingoRow },
+        ] = await Promise.all([
           supabase.from('bingo_admins').select('user_id').limit(1).maybeSingle(),
+          supabase.from('clinic_admins').select('user_id').limit(1).maybeSingle(),
+          supabase.from('clinic_sessions').select('id').limit(1),
           supabase.rpc('bingo_player_login', { p_phone: '' }),
         ]);
         if (!mounted) return;
-        if (adminRow) setAdminUnlocked(true);
+        const isHost = Array.isArray(hostedRows) && hostedRows.length > 0;
+        if (bingoAdminRow || clinicAdminRow || isHost) {
+          setAdminUnlocked(true);
+        }
         if (bingoRow) {
           setActivePlayerRecord(bingoRow);
           setActivePlayerPhone(bingoRow.phone);
@@ -454,16 +473,18 @@ export default function App({
       });
       if (error) throw error;
 
-      const { data: adminRow, error: adminErr } = await supabase
-        .from('bingo_admins')
-        .select('user_id')
-        .eq('user_id', data.user.id)
-        .maybeSingle();
+      const [{ data: bingoAdminRow }, { data: clinicAdminRow }, { data: hostedRows }] =
+        await Promise.all([
+          supabase.from('bingo_admins').select('user_id').limit(1).maybeSingle(),
+          supabase.from('clinic_admins').select('user_id').limit(1).maybeSingle(),
+          supabase.from('clinic_sessions').select('id').limit(1),
+        ]);
 
-      if (adminErr || !adminRow) {
+      const isHost = Array.isArray(hostedRows) && hostedRows.length > 0;
+      if (!bingoAdminRow && !clinicAdminRow && !isHost) {
         await supabase.auth.signOut();
         throw new Error(
-          'This account is not authorized as a Bingo admin. Add your user_id to public.bingo_admins.'
+          'This account is not authorized as a Bingo/Clinic admin or host.'
         );
       }
       setAdminUnlocked(true);
@@ -732,6 +753,25 @@ export default function App({
     }
   };
 
+  // Admin: Delete Bingo Action
+  const handleDeleteAction = async (act) => {
+    const ok = await confirmDialog({
+      title: 'Delete Bingo Action?',
+      message: `Remove "${act.title}" (${act.level}) from the Bingo actions pool?`,
+      confirmLabel: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setDeletingActionId(act.id);
+    const { error } = await supabase.from('actions').delete().eq('id', act.id);
+    if (error) {
+      setDbError(error.message);
+    } else {
+      setActions((prev) => prev.filter((a) => a.id !== act.id));
+    }
+    setDeletingActionId(null);
+  };
+
   // Admin: Export CSV
   const handleExportCSV = () => {
     const headers = ['Name', 'Phone', 'Skill Level', 'Bingos', 'Coveralls', 'Total Points', 'Squares Marked'];
@@ -908,63 +948,105 @@ export default function App({
       .sort((a, b) => (b.total_points || 0) - (a.total_points || 0));
   }, [players, searchQuery]);
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pb-safe">
-      {/* Top Navigation */}
-      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30 pt-safe px-safe">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            {onNavigate && (
-              <a
-                href={routeHref ? routeHref('clinic') : '../'}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  e.preventDefault();
-                  onNavigate('clinic');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
-                title="Back to Clinic"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Clinic</span>
-              </a>
-            )}
-            <div className="w-9 h-9 rounded-xl bg-slate-700 text-slate-950 flex items-center justify-center font-black shadow-lg shadow-slate-700/20">
-              &#x1F3D0;
-            </div>
-            <div>
-              <h1 className="font-bold text-base sm:text-lg leading-tight tracking-tight">
-                Clinic Bingo
-              </h1>
-            </div>
-          </div>
+  // Reset pagination when filters change
+  useEffect(() => {
+    setRosterPage(1);
+  }, [searchQuery]);
 
-          <div className="flex items-center gap-2 bg-slate-800 p-1 rounded-xl">
-            <button
-              onClick={() => setView('player')}
-              className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer ${view === 'player'
-                ? 'bg-mauve-300 text-slate-950 font-semibold shadow'
-                : 'text-slate-300 hover:text-white'
-                }`}
+  useEffect(() => {
+    setFeedPage(1);
+  }, [feedSearch, feedActionFilter, feedLevelFilter]);
+
+  const rosterTotalPages = Math.max(1, Math.ceil(sortedLeaderboard.length / PAGE_SIZE));
+  const safeRosterPage = Math.min(rosterPage, rosterTotalPages);
+  const paginatedRoster = useMemo(() => {
+    const start = (safeRosterPage - 1) * PAGE_SIZE;
+    return sortedLeaderboard.slice(start, start + PAGE_SIZE);
+  }, [sortedLeaderboard, safeRosterPage]);
+
+  const feedTotalPages = Math.max(1, Math.ceil(filteredFeed.length / PAGE_SIZE));
+  const safeFeedPage = Math.min(feedPage, feedTotalPages);
+  const paginatedFeed = useMemo(() => {
+    const start = (safeFeedPage - 1) * PAGE_SIZE;
+    return filteredFeed.slice(start, start + PAGE_SIZE);
+  }, [filteredFeed, safeFeedPage]);
+
+  const filteredActions = useMemo(() => {
+    const q = actionsSearch.trim().toLowerCase();
+    return actions.filter((a) => {
+      if (actionsLevelFilter !== 'all' && a.level !== actionsLevelFilter) return false;
+      if (q) {
+        const hay = `${a.title || ''} ${a.description || ''} ${a.category || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [actions, actionsSearch, actionsLevelFilter]);
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pb-safe flex flex-col">
+      {/* Top Breadcrumb Navigation */}
+      <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur sticky top-0 z-30 pt-safe px-safe">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <nav aria-label="Breadcrumb" className="flex items-center gap-2 min-w-0 text-sm">
+            <a
+              href={routeHref ? routeHref('clinic') : '../'}
+              onClick={(e) => {
+                if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onNavigate('clinic');
+              }}
+              className="inline-flex items-center gap-2 text-slate-300 hover:text-white transition shrink-0"
             >
-              Player Arena
-            </button>
-            <button
-              onClick={() => setView('admin')}
-              className={`px-3.5 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition cursor-pointer ${view === 'admin'
-                ? 'bg-mauve-300 text-slate-950 font-semibold shadow'
-                : 'text-slate-300 hover:text-white'
-                }`}
-            >
-              <ShieldCheck className="w-4 h-4" />
-              Coach Dashboard
-            </button>
-          </div>
+              <CcucLogo className="w-7 h-7" />
+              <span className="font-semibold">Clinic</span>
+            </a>
+            <ChevronRight className="w-4 h-4 text-slate-600 shrink-0" />
+            {view === 'admin' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setView('player')}
+                  className="font-semibold text-slate-300 hover:text-white transition cursor-pointer shrink-0"
+                >
+                  Bingo
+                </button>
+                <ChevronRight className="w-4 h-4 text-slate-600 shrink-0" />
+                <span className="font-bold text-white truncate">Coach Dashboard</span>
+              </>
+            ) : (
+              <span className="font-bold text-white truncate">Bingo</span>
+            )}
+          </nav>
+
+          {adminUnlocked && (
+            <div className="flex items-center gap-2 shrink-0">
+              {view === 'player' ? (
+                <button
+                  type="button"
+                  onClick={() => setView('admin')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Coach Dashboard</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setView('player')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Bingo</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
-      {isReadOnly && (
-        <div className="max-w-6xl mx-auto px-4 pt-4">
+      {view === 'player' && isReadOnly && (
+        <div className="max-w-6xl w-full mx-auto px-4 pt-4">
           <div className="bg-amber-500/10 border border-amber-500/35 text-amber-100 px-4 py-3 rounded-xl text-xs sm:text-sm flex items-start gap-2.5">
             <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <span>
@@ -996,7 +1078,7 @@ export default function App({
             <div className="text-center py-20 text-slate-400">Connecting to live court roster...</div>
           ) : !authSession ? (
             <div className="max-w-md mx-auto mt-8 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl text-center space-y-5">
-              <div className="w-12 h-12 rounded-2xl bg-mauve-300/15 text-mauve-200 flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 text-cyan-300 flex items-center justify-center mx-auto">
                 <Trophy className="w-6 h-6" />
               </div>
               <div>
@@ -1007,7 +1089,7 @@ export default function App({
               </div>
               <a
                 href="../login/?next=../bingo/"
-                className="w-full inline-flex items-center justify-center gap-2 bg-mauve-300 hover:bg-mauve-200 text-slate-950 font-bold py-2.5 px-5 rounded-xl transition shadow-lg shadow-mauve-300/20"
+                className="w-full inline-flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 px-5 rounded-xl transition shadow-lg shadow-emerald-500/20"
               >
                 <Phone className="w-4 h-4" />
                 Log In with Phone
@@ -1049,7 +1131,7 @@ export default function App({
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Score: <strong className="text-mauve-200">{currentPlayer.total_points || 0} pts</strong> •{' '}
+                    Score: <strong className="text-cyan-300">{currentPlayer.total_points || 0} pts</strong> •{' '}
                     Bingos: <strong className="text-white">{currentPlayer.bingos || 0}</strong> •{' '}
                     Coveralls: <strong className="text-white">{currentPlayer.coveralls || 0}</strong>
                   </p>
@@ -1078,7 +1160,7 @@ export default function App({
                       title="You can only request a new card after completing a Bingo (5-in-a-row) or Coverall."
                       className="bg-slate-800/80 border border-slate-700 text-slate-400 text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 select-none"
                     >
-                      <Lock className="w-3.5 h-3.5 text-mauve-200" />
+                      <Lock className="w-3.5 h-3.5 text-cyan-300" />
                       <span>Card Locked Until Bingo / Coverall</span>
                     </div>
                   )}
@@ -1113,11 +1195,11 @@ export default function App({
 
               {/* Win Banner */}
               {currentPlayer.active_card && (cardStatus.bingoCount > 0 || cardStatus.isCoverall) && (
-                <div className="bg-gradient-to-r from-mauve-300/20 via-emerald-500/20 to-mauve-300/20 border border-mauve-200/50 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="bg-gradient-to-r from-emerald-500/20 via-cyan-500/20 to-emerald-500/20 border border-emerald-400/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <Flame className="w-6 h-6 text-mauve-200 shrink-0" />
+                    <Flame className="w-6 h-6 text-cyan-300 shrink-0" />
                     <div>
-                      <h3 className="font-bold text-mauve-300">
+                      <h3 className="font-bold text-emerald-300">
                         {cardStatus.isCoverall
                           ? 'COVERALL COMPLETE! All 25 Squares Marked!'
                           : `BINGO! (${cardStatus.bingoCount} line${cardStatus.bingoCount > 1 ? 's' : ''} completed)`}
@@ -1135,7 +1217,7 @@ export default function App({
               {/* 5x5 Bingo Grid */}
               {!currentPlayer.active_card ? (
                 <div className="bg-slate-900 border border-dashed border-slate-700 rounded-2xl p-12 text-center">
-                  <Trophy className="w-10 h-10 text-mauve-200 mx-auto mb-3" />
+                  <Trophy className="w-10 h-10 text-cyan-300 mx-auto mb-3" />
                   <h3 className="text-lg font-bold">Ready to Take the Court?</h3>
                   <p className="text-sm text-slate-400 max-w-md mx-auto mt-1 mb-5">
                     Click below to generate your personalized 5×5{' '}
@@ -1145,7 +1227,7 @@ export default function App({
                   <button
                     onClick={handleDealOrClaimCard}
                     disabled={isReadOnly}
-                    className="bg-mauve-300 hover:bg-mauve-200 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold px-6 py-3 rounded-xl inline-flex items-center gap-2 shadow-lg shadow-mauve-300/20 cursor-pointer"
+                    className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold px-6 py-3 rounded-xl inline-flex items-center gap-2 shadow-lg shadow-emerald-500/20 cursor-pointer"
                   >
                     <RefreshCw className="w-4 h-4" />
                     {isReadOnly ? 'Card Dealing Locked (Clinic Not Running)' : 'Deal My 5×5 Card'}
@@ -1165,8 +1247,8 @@ export default function App({
                         <div
                           key={idx}
                           onClick={() => setSelectedSquare({ ...sq, index: idx, playerPhone: currentPlayer.phone })}
-                          className={`relative aspect-square rounded-xl sm:rounded-2xl p-1.5 sm:p-3 flex flex-col justify-between border transition cursor-pointer select-none hover:ring-2 hover:ring-mauve-300/40 hover:scale-[1.01] active:scale-[0.98] ${sq.isFree
-                            ? 'bg-mauve-300/20 border-mauve-200 text-mauve-200 shadow-sm'
+                          className={`relative aspect-square rounded-xl sm:rounded-2xl p-1.5 sm:p-3 flex flex-col justify-between border transition cursor-pointer select-none hover:ring-2 hover:ring-cyan-400/40 hover:scale-[1.01] active:scale-[0.98] ${sq.isFree
+                            ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200 shadow-sm'
                             : sq.marked
                               ? isWinning
                                 ? 'bg-emerald-500/30 border-emerald-400 text-white shadow-lg shadow-emerald-500/15'
@@ -1191,7 +1273,7 @@ export default function App({
                             {sq.marked ? (
                               <span
                                 className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full ${sq.isFree
-                                  ? 'bg-mauve-300/30 text-mauve-200'
+                                  ? 'bg-cyan-500/25 text-cyan-200'
                                   : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                                   }`}
                               >
@@ -1220,7 +1302,7 @@ export default function App({
         <main className="max-w-6xl mx-auto px-4 py-6">
           {!adminUnlocked ? (
             <div className="max-w-sm mx-auto mt-10 bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center">
-              <ShieldCheck className="w-10 h-10 text-mauve-200 mx-auto mb-2" />
+              <ShieldCheck className="w-10 h-10 text-cyan-300 mx-auto mb-2" />
               <h2 className="text-lg font-bold">Coach / Organizer Access</h2>
               <p className="text-xs text-slate-400 mt-1 mb-4">
                 Sign in with your Supabase Bingo admin credentials
@@ -1232,7 +1314,7 @@ export default function App({
                   placeholder="Admin Email"
                   value={adminEmail}
                   onChange={(e) => setAdminEmail(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-mauve-300"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-cyan-500"
                 />
                 <input
                   type="password"
@@ -1240,7 +1322,7 @@ export default function App({
                   placeholder="Password"
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-mauve-300"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-cyan-500"
                 />
                 {adminAuthError && (
                   <p className="text-xs text-rose-400 text-center">{adminAuthError}</p>
@@ -1248,7 +1330,7 @@ export default function App({
                 <button
                   type="submit"
                   disabled={adminAuthLoading}
-                  className="w-full bg-mauve-300 hover:bg-mauve-200 disabled:opacity-50 text-slate-950 font-bold py-2.5 rounded-xl text-sm cursor-pointer"
+                  className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold py-2.5 rounded-xl text-sm cursor-pointer"
                 >
                   {adminAuthLoading ? 'Signing In...' : 'Sign In to Dashboard'}
                 </button>
@@ -1258,25 +1340,30 @@ export default function App({
             <div className="space-y-6">
               {/* Admin Navigation Tabs */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-                <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
                   <button
                     onClick={() => setAdminTab('roster')}
-                    className={`px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${adminTab === 'roster'
-                      ? 'bg-mauve-300 text-slate-950 shadow-md font-bold'
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${adminTab === 'roster'
+                      ? 'bg-emerald-500 text-slate-950 shadow-md font-bold'
                       : 'text-slate-400 hover:text-white'
                       }`}
                   >
                     <Users className="w-4 h-4" />
-                    <span>Roster & Scoreboard</span>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
+                    <span>Roster &amp; Scoreboard</span>
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full font-mono ${adminTab === 'roster'
+                        ? 'bg-slate-950/20 text-slate-950 font-bold'
+                        : 'bg-slate-800 text-slate-300'
+                        }`}
+                    >
                       {players.length}
                     </span>
                   </button>
 
                   <button
                     onClick={() => setAdminTab('feed')}
-                    className={`px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition cursor-pointer relative ${adminTab === 'feed'
-                      ? 'bg-mauve-300 text-slate-950 shadow-md font-bold'
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${adminTab === 'feed'
+                      ? 'bg-emerald-500 text-slate-950 shadow-md font-bold'
                       : 'text-slate-400 hover:text-white'
                       }`}
                   >
@@ -1284,11 +1371,30 @@ export default function App({
                     <span>Action Feed</span>
                     <span
                       className={`text-xs px-2 py-0.5 rounded-full font-mono font-bold ${adminTab === 'feed'
-                        ? 'bg-slate-950 text-mauve-200'
+                        ? 'bg-slate-950/20 text-slate-950'
                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                         }`}
                     >
                       {actionFeed.length}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => setAdminTab('actions')}
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition cursor-pointer ${adminTab === 'actions'
+                      ? 'bg-emerald-500 text-slate-950 shadow-md font-bold'
+                      : 'text-slate-400 hover:text-white'
+                      }`}
+                  >
+                    <ListChecks className="w-4 h-4" />
+                    <span>Manage Actions</span>
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full font-mono ${adminTab === 'actions'
+                        ? 'bg-slate-950/20 text-slate-950 font-bold'
+                        : 'bg-slate-800 text-slate-300'
+                        }`}
+                    >
+                      {actions.length}
                     </span>
                   </button>
                 </div>
@@ -1311,138 +1417,15 @@ export default function App({
               {/* TAB 1: ROSTER & SCOREBOARD */}
               {adminTab === 'roster' && (
                 <div className="space-y-6">
-                  {/* Registration & Custom Action Row */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {/* Preregister Players */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-                      <div className="flex items-center gap-2">
-                        <UserPlus className="w-5 h-5 text-mauve-200" />
-                        <h3 className="font-bold">Preregister Players & Assign Skill Level</h3>
-                      </div>
-
-                      <form onSubmit={handleRegisterPlayer} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <input
-                          type="text"
-                          required
-                          placeholder="Player Name"
-                          value={newName}
-                          onChange={(e) => setNewName(e.target.value)}
-                          className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                        />
-                        <input
-                          type="tel"
-                          required
-                          placeholder="Phone Number"
-                          value={newPhone}
-                          onChange={(e) => setNewPhone(e.target.value)}
-                          className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                        />
-                        <div className="flex gap-2">
-                          <select
-                            value={newLevel}
-                            onChange={(e) => setNewLevel(e.target.value)}
-                            className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-sm flex-1"
-                          >
-                            <option value="Beginner">Beginner</option>
-                            <option value="Intermediate">Intermediate</option>
-                          </select>
-                          <button
-                            type="submit"
-                            className="bg-mauve-300 hover:bg-mauve-200 text-slate-950 font-bold px-3.5 py-2 rounded-xl text-sm cursor-pointer"
-                          >
-                            Add
-                          </button>
-                        </div>
-                      </form>
-
-                      <div className="pt-2 border-t border-slate-800">
-                        <label className="block text-xs text-slate-400 mb-1.5">
-                          Bulk Import (one per line:{' '}
-                          <code className="text-slate-300">Name, Phone, Beginner/Intermediate</code>)
-                        </label>
-                        <textarea
-                          rows={3}
-                          placeholder={'Alex Rivera, 3125550101, Beginner\nSam Chen, 3125550102, Intermediate'}
-                          value={bulkInput}
-                          onChange={(e) => setBulkInput(e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs font-mono"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleBulkImport}
-                          className="mt-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer"
-                        >
-                          Import Roster Lines
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Add Custom Skill Action */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Plus className="w-5 h-5 text-emerald-400" />
-                          <h3 className="font-bold">Add Custom Bingo Action</h3>
-                        </div>
-                        <span className="text-xs text-slate-400">
-                          DB Pool: {actions.filter((a) => a.level === 'Beginner').length} Beg /{' '}
-                          {actions.filter((a) => a.level === 'Intermediate').length} Int
-                        </span>
-                      </div>
-
-                      <form onSubmit={handleAddCustomAction} className="space-y-2.5">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <select
-                            value={actLevel}
-                            onChange={(e) => setActLevel(e.target.value)}
-                            className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                          >
-                            <option value="Beginner">Beginner Pool</option>
-                            <option value="Intermediate">Intermediate Pool</option>
-                          </select>
-                          <input
-                            type="text"
-                            placeholder="Category (e.g. Serving)"
-                            value={actCategory}
-                            onChange={(e) => setActCategory(e.target.value)}
-                            className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                          />
-                        </div>
-                        <input
-                          type="text"
-                          required
-                          placeholder="Short Square Title (e.g. Jump Topspin Ace)"
-                          value={actTitle}
-                          onChange={(e) => setActTitle(e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                        />
-                        <input
-                          type="text"
-                          required
-                          placeholder="Full Modal Description..."
-                          value={actDesc}
-                          onChange={(e) => setActDesc(e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                        />
-                        <button
-                          type="submit"
-                          className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
-                        >
-                          Save Action to Database
-                        </button>
-                      </form>
-                    </div>
-                  </div>
-
                   {/* Live Scoreboard & Progress Tracker */}
-                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                  <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                       <div className="flex items-center gap-2">
-                        <Award className="w-5 h-5 text-mauve-200" />
-                        <h3 className="font-bold text-base">Live Player Leaderboard & Card Progress</h3>
+                        <Award className="w-5 h-5 text-emerald-400" />
+                        <h3 className="font-bold text-base">Live Player Leaderboard &amp; Card Progress</h3>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <div className="relative">
                           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
                           <input
@@ -1450,7 +1433,7 @@ export default function App({
                             placeholder="Filter player..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs"
+                            className="bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:border-cyan-500"
                           />
                         </div>
                         <button
@@ -1478,14 +1461,14 @@ export default function App({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/70">
-                          {sortedLeaderboard.length === 0 ? (
+                          {paginatedRoster.length === 0 ? (
                             <tr>
                               <td colSpan={8} className="py-8 text-center text-slate-500 text-xs">
-                                No players registered yet. Add players above to begin.
+                                No players match your filter.
                               </td>
                             </tr>
                           ) : (
-                            sortedLeaderboard.map((p) => {
+                            paginatedRoster.map((p) => {
                               const markedCount = Array.isArray(p.active_card)
                                 ? p.active_card.filter((s) => s.marked).length
                                 : 0;
@@ -1500,14 +1483,14 @@ export default function App({
                                       value={p.skill_level}
                                       onChange={(e) => handleUpdatePlayerLevel(p.phone, e.target.value)}
                                       className={`text-xs font-semibold px-2.5 py-1 rounded-lg border cursor-pointer focus:outline-none ${p.skill_level === 'Intermediate'
-                                        ? 'bg-indigo-950/80 text-indigo-300 border-indigo-500/40'
+                                        ? 'bg-violet-950/80 text-violet-300 border-violet-500/40'
                                         : 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
                                         }`}
                                     >
                                       <option value="Beginner" className="bg-slate-900 text-emerald-300">
                                         Beginner
                                       </option>
-                                      <option value="Intermediate" className="bg-slate-900 text-indigo-300">
+                                      <option value="Intermediate" className="bg-slate-900 text-violet-300">
                                         Intermediate
                                       </option>
                                     </select>
@@ -1517,7 +1500,7 @@ export default function App({
                                   </td>
                                   <td className="py-2.5 px-3 text-center font-semibold">{p.bingos || 0}</td>
                                   <td className="py-2.5 px-3 text-center font-semibold">{p.coveralls || 0}</td>
-                                  <td className="py-2.5 px-3 text-right font-bold text-mauve-200">
+                                  <td className="py-2.5 px-3 text-right font-bold text-emerald-300">
                                     {p.total_points || 0}
                                   </td>
                                   <td className="py-2.5 px-3 text-right">
@@ -1537,6 +1520,40 @@ export default function App({
                         </tbody>
                       </table>
                     </div>
+
+                    {/* Roster Pagination */}
+                    {sortedLeaderboard.length > PAGE_SIZE && (
+                      <div className="mt-4 pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                        <span>
+                          Showing {(safeRosterPage - 1) * PAGE_SIZE + 1}–
+                          {Math.min(safeRosterPage * PAGE_SIZE, sortedLeaderboard.length)} of{' '}
+                          {sortedLeaderboard.length} players
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={safeRosterPage <= 1}
+                            onClick={() => setRosterPage((p) => Math.max(1, p - 1))}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                            Prev
+                          </button>
+                          <span className="px-2 font-mono text-slate-300">
+                            {safeRosterPage} / {rosterTotalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeRosterPage >= rosterTotalPages}
+                            onClick={() => setRosterPage((p) => Math.min(rosterTotalPages, p + 1))}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            Next
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1549,7 +1566,7 @@ export default function App({
                     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
                       <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
                         <span>Total Actions</span>
-                        <Activity className="w-4 h-4 text-mauve-200" />
+                        <Activity className="w-4 h-4 text-cyan-300" />
                       </div>
                       <div className="text-2xl font-black text-white">{feedStats.total}</div>
                       <p className="text-[11px] text-slate-500 mt-1">Logged mark & unmark events</p>
@@ -1587,7 +1604,7 @@ export default function App({
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
-                        <Filter className="w-4 h-4 text-mauve-200" />
+                        <Filter className="w-4 h-4 text-cyan-300" />
                         <h4 className="font-bold text-sm text-white">Filter Court Activity Feed</h4>
                       </div>
 
@@ -1610,7 +1627,7 @@ export default function App({
                           placeholder="Search player, phone, or square title..."
                           value={feedSearch}
                           onChange={(e) => setFeedSearch(e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-4 py-2 text-xs focus:outline-none focus:border-mauve-300"
+                          className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-4 py-2 text-xs focus:outline-none focus:border-cyan-500"
                         />
                         {feedSearch && (
                           <button
@@ -1658,7 +1675,7 @@ export default function App({
                         <select
                           value={feedLevelFilter}
                           onChange={(e) => setFeedLevelFilter(e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-mauve-300"
+                          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-cyan-500"
                         >
                           <option value="all">All Skill Levels</option>
                           <option value="Beginner">Beginner Only</option>
@@ -1670,8 +1687,8 @@ export default function App({
 
                   {/* Feed Stream */}
                   <div className="space-y-2.5">
-                    {filteredFeed.length === 0 ? (
-                      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center">
+                    {paginatedFeed.length === 0 ? (
+                      <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-12 text-center">
                         <Activity className="w-10 h-10 text-slate-600 mx-auto mb-3" />
                         <h4 className="text-base font-bold text-slate-300">No actions to show</h4>
                         <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
@@ -1686,14 +1703,14 @@ export default function App({
                               setFeedActionFilter('all');
                               setFeedLevelFilter('all');
                             }}
-                            className="mt-4 text-xs text-mauve-200 hover:underline cursor-pointer"
+                            className="mt-4 text-xs text-cyan-300 hover:underline cursor-pointer"
                           >
                             Reset filters
                           </button>
                         )}
                       </div>
                     ) : (
-                      filteredFeed.map((item) => {
+                      paginatedFeed.map((item) => {
                         const isMarked = item.action === 'marked';
                         const playerForCard = players.find((p) => p.phone === item.playerPhone);
                         return (
@@ -1732,7 +1749,7 @@ export default function App({
                                   </h5>
 
                                   {item.category && (
-                                    <span className="text-[10px] bg-slate-800 border border-slate-700 text-mauve-200 px-2 py-0.5 rounded-md font-medium">
+                                    <span className="text-[10px] bg-slate-800 border border-slate-700 text-cyan-300 px-2 py-0.5 rounded-md font-medium">
                                       {item.category}
                                     </span>
                                   )}
@@ -1778,6 +1795,187 @@ export default function App({
                       })
                     )}
                   </div>
+
+                  {/* Action Feed Pagination */}
+                  {filteredFeed.length > PAGE_SIZE && (
+                    <div className="rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                      <span>
+                        Showing {(safeFeedPage - 1) * PAGE_SIZE + 1}–
+                        {Math.min(safeFeedPage * PAGE_SIZE, filteredFeed.length)} of{' '}
+                        {filteredFeed.length} events
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeFeedPage <= 1}
+                          onClick={() => setFeedPage((p) => Math.max(1, p - 1))}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                          Prev
+                        </button>
+                        <span className="px-2 font-mono text-slate-300">
+                          {safeFeedPage} / {feedTotalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeFeedPage >= feedTotalPages}
+                          onClick={() => setFeedPage((p) => Math.min(feedTotalPages, p + 1))}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Next
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: MANAGE BINGO ACTIONS */}
+              {adminTab === 'actions' && (
+                <div className="space-y-6">
+                  {/* Add Custom Bingo Action */}
+                  <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Plus className="w-5 h-5 text-emerald-400" />
+                        <h3 className="font-bold">Add Custom Bingo Action</h3>
+                      </div>
+                      <span className="text-xs text-slate-400">
+                        DB Pool: {actions.filter((a) => a.level === 'Beginner').length} Beg /{' '}
+                        {actions.filter((a) => a.level === 'Intermediate').length} Int
+                      </span>
+                    </div>
+
+                    <form onSubmit={handleAddCustomAction} className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <select
+                          value={actLevel}
+                          onChange={(e) => setActLevel(e.target.value)}
+                          className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-cyan-500"
+                        >
+                          <option value="Beginner">Beginner Pool</option>
+                          <option value="Intermediate">Intermediate Pool</option>
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="Category (e.g. Serving)"
+                          value={actCategory}
+                          onChange={(e) => setActCategory(e.target.value)}
+                          className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-cyan-500"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Short Square Title (e.g. Jump Topspin Ace)"
+                        value={actTitle}
+                        onChange={(e) => setActTitle(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-cyan-500"
+                      />
+                      <input
+                        type="text"
+                        required
+                        placeholder="Full Modal Description..."
+                        value={actDesc}
+                        onChange={(e) => setActDesc(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-cyan-500"
+                      />
+                      <button
+                        type="submit"
+                        className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl cursor-pointer transition"
+                      >
+                        Save Action to Database
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Existing Bingo Actions Pool */}
+                  <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <ListChecks className="w-5 h-5 text-cyan-400" />
+                        <h3 className="font-bold text-base">
+                          Bingo Actions Pool ({filteredActions.length})
+                        </h3>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                          <input
+                            type="text"
+                            placeholder="Search actions..."
+                            value={actionsSearch}
+                            onChange={(e) => setActionsSearch(e.target.value)}
+                            className="bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:border-cyan-500"
+                          />
+                        </div>
+                        <select
+                          value={actionsLevelFilter}
+                          onChange={(e) => setActionsLevelFilter(e.target.value)}
+                          className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-cyan-500"
+                        >
+                          <option value="all">All Levels</option>
+                          <option value="Beginner">Beginner</option>
+                          <option value="Intermediate">Intermediate</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {filteredActions.length === 0 ? (
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-8 text-center text-xs text-slate-500">
+                        No bingo actions match your filter.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/50 overflow-hidden">
+                        {filteredActions.map((act) => (
+                          <div
+                            key={act.id}
+                            className="p-3.5 flex items-start justify-between gap-3 hover:bg-slate-900/60 transition"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-sm text-white">
+                                  {act.title}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                    act.level === 'Intermediate'
+                                      ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                                      : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                  }`}
+                                >
+                                  {act.level}
+                                </span>
+                                {act.category && (
+                                  <span className="text-[10px] bg-slate-800 border border-slate-700 text-cyan-200 px-2 py-0.5 rounded-full font-medium">
+                                    {act.category}
+                                  </span>
+                                )}
+                              </div>
+                              {act.description && (
+                                <p className="text-xs text-slate-400 leading-relaxed">
+                                  {act.description}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={deletingActionId === act.id}
+                              onClick={() => handleDeleteAction(act)}
+                              title="Delete action"
+                              aria-label={`Delete ${act.title}`}
+                              className="inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-300 hover:border-rose-500/40 disabled:opacity-40 transition shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1799,11 +1997,11 @@ export default function App({
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-mauve-200 bg-mauve-300/10 px-2.5 py-0.5 rounded-lg border border-mauve-300/20">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-cyan-200 bg-cyan-500/10 px-2.5 py-0.5 rounded-lg border border-cyan-500/25">
                     {selectedSquare.category}
                   </span>
                   {selectedSquare.isFree ? (
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-mauve-300/20 text-mauve-200 border border-mauve-300/30">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-200 border border-emerald-500/30">
                       Center Free Space
                     </span>
                   ) : selectedSquare.marked ? (
@@ -1848,7 +2046,7 @@ export default function App({
                   : 'bg-emerald-950/50 border-emerald-500/30 text-emerald-200'
                   }`}
               >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-mauve-200" />
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-cyan-300" />
                 <div>
                   <strong className="block mb-0.5">{activeSkillRule.headline}:</strong>
                   <span>{activeSkillRule.instruction}</span>
@@ -1871,12 +2069,12 @@ export default function App({
               </div>
             ) : selectedSquare.isFree ? (
               <div className="space-y-3 pt-2">
-                <div className="bg-mauve-300/10 border border-mauve-300/20 text-mauve-200 p-3 rounded-xl text-xs text-center">
+                <div className="bg-cyan-500/10 border border-cyan-500/25 text-cyan-200 p-3 rounded-xl text-xs text-center">
                   Free Space is automatically unlocked and cannot be unmarked.
                 </div>
                 <button
                   onClick={() => setSelectedSquare(null)}
-                  className="w-full bg-mauve-300 hover:bg-mauve-200 text-slate-950 font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
+                  className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
                 >
                   Close
                 </button>

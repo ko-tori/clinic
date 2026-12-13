@@ -1984,19 +1984,19 @@ export default function RotationSimulator({
   }, [activePhase, effectiveMode, positions, selectedZone]);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-3 sm:space-y-6">
       {/* Header Card */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6 shadow-xl space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-300">
-              <Compass className="w-5 h-5" />
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-6 shadow-xl space-y-3 sm:space-y-4">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-300 shrink-0">
+              <Compass className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-white leading-tight">
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-2xl font-bold text-white leading-tight truncate">
                 5-1 Rotation Simulator
               </h1>
-              <p className="text-xs sm:text-sm text-slate-400">
+              <p className="hidden sm:block text-xs sm:text-sm text-slate-400">
                 Visualize all 6 rotations, overlap rules, and base defense spots.
               </p>
             </div>
@@ -2005,43 +2005,44 @@ export default function RotationSimulator({
           <a
             href={routeHref ? routeHref('clinic') : '../'}
             onClick={handleNavClinic}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Back to Clinic
+            <span className="hidden sm:inline">Back to Clinic</span>
+            <span className="sm:hidden">Back</span>
           </a>
         </div>
 
         {/* Mode Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-4 py-2.5">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 sm:rounded-xl sm:border sm:border-cyan-500/25 sm:bg-cyan-500/5 sm:px-4 sm:py-2.5">
+          <div className="hidden sm:inline-flex items-center gap-2 text-xs font-semibold text-cyan-200">
             <Compass className="w-3.5 h-3.5 text-cyan-400" />
             Explore diagrams, simulate live rallies, or test yourself in Quiz Mode
           </div>
-          <div className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 p-1">
+          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-950/90 sm:bg-slate-900 p-1 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setMode('explore')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3 py-2 sm:py-1.5 text-xs font-semibold transition cursor-pointer ${
                 effectiveMode === 'explore'
                   ? 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-200'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Eye className="w-3.5 h-3.5" />
-              Explore
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span>Explore</span>
             </button>
             <button
               type="button"
               onClick={() => setMode('sim')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3 py-2 sm:py-1.5 text-xs font-semibold transition cursor-pointer ${
                 effectiveMode === 'sim'
                   ? 'bg-violet-500/20 border border-violet-400/40 text-violet-200'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Play className="w-3.5 h-3.5" />
-              Game Sim
+              <Play className="w-3.5 h-3.5 shrink-0" />
+              <span>Game Sim</span>
             </button>
             <button
               type="button"
@@ -2049,23 +2050,24 @@ export default function RotationSimulator({
                 setMode('quiz');
                 handleStartNewQuestion();
               }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3 py-2 sm:py-1.5 text-xs font-semibold transition cursor-pointer ${
                 effectiveMode === 'quiz'
                   ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Target className="w-3.5 h-3.5" />
-              Quiz Mode
+              <Target className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Quiz</span>
+              <span className="hidden sm:inline">Quiz Mode</span>
             </button>
           </div>
         </div>
       </div>
 
       {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-6 items-start">
         {/* Left: Interactive SVG Half-Court */}
-        <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-4">
+        <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/80 p-3 sm:p-5 space-y-2.5 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -2124,7 +2126,7 @@ export default function RotationSimulator({
           </div>
 
           {/* Half-Court SVG */}
-          <div className="relative w-full max-w-[460px] mx-auto">
+          <div className="relative w-full max-w-[340px] sm:max-w-[430px] lg:max-w-[460px] mx-auto">
             <svg
               ref={svgRef}
               viewBox="-12 -36 384 426"
@@ -2485,6 +2487,9 @@ export default function RotationSimulator({
                           : ''
                     }
                   >
+                    {canDragPlayers && (
+                      <circle cx={0} cy={0} r="26" fill="transparent" />
+                    )}
                     {arrangeGrade && (
                       <circle
                         cx={0}
@@ -2688,7 +2693,7 @@ export default function RotationSimulator({
         </div>
 
         {/* Right: Controls & Coaching Notes */}
-        <div className="lg:col-span-5 space-y-4">
+        <div className="lg:col-span-5 space-y-3 sm:space-y-4">
           {effectiveMode === 'explore' ? (
             <>
               {/* Rotation Picker */}
@@ -2812,15 +2817,15 @@ export default function RotationSimulator({
           ) : effectiveMode === 'sim' ? (
             /* Game Simulator Panel */
             <div className="space-y-4">
-              {/* Scoreboard & Rotation Bar */}
-              <div className="rounded-2xl border border-violet-500/30 bg-slate-900/80 p-4 space-y-3">
+              {/* Next State Controls (top of Game Sim controls on mobile for immediate access right below court) */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-300">
                     <GitBranch className="w-3.5 h-3.5" />
-                    Game Simulator
+                    Next Game State
                   </div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1 font-bold">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 border border-slate-800 px-2 py-0.5 font-bold">
                       <span className="text-emerald-300">Us {simScore.us}</span>
                       <span className="text-slate-600">–</span>
                       <span className="text-rose-300">{simScore.them} Them</span>
@@ -2829,15 +2834,53 @@ export default function RotationSimulator({
                       type="button"
                       onClick={handleSimReset}
                       title="Reset match"
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-slate-700 transition cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-slate-700 transition cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" />
                       Reset
                     </button>
                   </div>
                 </div>
+                {simBanner && (
+                  <p className="text-xs text-slate-300 leading-relaxed">{simBanner}</p>
+                )}
 
-                {/* Rotation Selector */}
+                <div className="space-y-1.5">
+                  {simNextTransitions.map((tr, idx) => {
+                    const rotateHint =
+                      tr.action === 'win' && simServing === 'them'
+                        ? ` (Rotate → R${(simRotation % 6) + 1})`
+                        : '';
+                    return (
+                      <button
+                        key={`${simPhase}-${tr.to}-${tr.action || 'move'}-${idx}`}
+                        type="button"
+                        onClick={() => handleSimOptionClick(tr)}
+                        className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 sm:py-2 text-xs font-semibold transition cursor-pointer ${
+                          SIM_TONE_CLASSES[tr.tone] || SIM_TONE_CLASSES.cyan
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-left">
+                          {tr.action === 'win' && (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-lime-300" />
+                          )}
+                          {tr.action === 'lose' && (
+                            <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-300" />
+                          )}
+                          <span>
+                            {tr.label}
+                            {rotateHint}
+                          </span>
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Rotation Bar */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-semibold text-slate-400">
                     Rotation ·{' '}
@@ -2860,7 +2903,7 @@ export default function RotationSimulator({
                         setSimBanner(`Switched to Rotation ${num}.`);
                         startSimAnimation(snap);
                       }}
-                      className={`rounded-lg py-1.5 text-xs font-bold border transition cursor-pointer ${
+                      className={`rounded-lg py-2 sm:py-1.5 text-xs font-bold border transition cursor-pointer ${
                         simRotation === num
                           ? 'bg-violet-500/20 border-violet-400 text-violet-100 shadow'
                           : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
@@ -2869,51 +2912,6 @@ export default function RotationSimulator({
                       R{num}
                     </button>
                   ))}
-                </div>
-              </div>
-
-              {/* Next State Controls (above Flowchart) */}
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
-                <div className="space-y-1">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Next Game State
-                  </div>
-                  {simBanner && (
-                    <p className="text-xs text-slate-300 leading-relaxed">{simBanner}</p>
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  {simNextTransitions.map((tr, idx) => {
-                    const rotateHint =
-                      tr.action === 'win' && simServing === 'them'
-                        ? ` (Rotate → R${(simRotation % 6) + 1})`
-                        : '';
-                    return (
-                      <button
-                        key={`${simPhase}-${tr.to}-${tr.action || 'move'}-${idx}`}
-                        type="button"
-                        onClick={() => handleSimOptionClick(tr)}
-                        className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                          SIM_TONE_CLASSES[tr.tone] || SIM_TONE_CLASSES.cyan
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-left">
-                          {tr.action === 'win' && (
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-lime-300" />
-                          )}
-                          {tr.action === 'lose' && (
-                            <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-300" />
-                          )}
-                          <span>
-                            {tr.label}
-                            {rotateHint}
-                          </span>
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                      </button>
-                    );
-                  })}
                 </div>
               </div>
 
@@ -3121,7 +3119,7 @@ export default function RotationSimulator({
             </div>
           ) : (
             /* Interactive Quiz Panel */
-            <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-5 space-y-4">
+            <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
               <div className="flex items-center justify-between">
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
                   <Sparkles className="w-3.5 h-3.5" />
@@ -3138,153 +3136,14 @@ export default function RotationSimulator({
                 </div>
               </div>
 
-              {/* Quiz Style Picker */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Quiz Style
-                </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { id: 'standard', label: 'Standard', sub: '1 missing' },
-                    { id: 'hidden', label: 'All Hidden', sub: 'Solo recall' },
-                    { id: 'arrange', label: 'Arrange All 6', sub: 'Serve Receive' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setQuizStyle(opt.id);
-                        handleStartNewQuestion(quizFocusRole, quizPhases, opt.id);
-                      }}
-                      className={`rounded-xl border px-2 py-1.5 text-center transition cursor-pointer ${
-                        quizStyle === opt.id
-                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="text-xs font-bold leading-tight">{opt.label}</div>
-                      <div className="text-[10px] opacity-75">{opt.sub}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Filter by Position & Game Phases (for Standard & All Hidden) */}
-              {!isArrangeQuiz && (
-                <>
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Practice Position
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuizFocusRole('ALL');
-                          handleStartNewQuestion('ALL');
-                        }}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
-                          quizFocusRole === 'ALL'
-                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        All
-                      </button>
-                      {SELECTABLE_ROLES.map((r) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => {
-                            setQuizFocusRole(r.id);
-                            handleStartNewQuestion(r.id);
-                          }}
-                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
-                            quizFocusRole === r.id
-                              ? r.bg
-                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {r.short}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Filter by Game Phases */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                        Game Phases ({quizPhases.length}/{QUIZ_PHASES.length})
-                      </label>
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const allIds = QUIZ_PHASES.map((p) => p.id);
-                            setQuizPhases(allIds);
-                          }}
-                          disabled={quizPhases.length === QUIZ_PHASES.length}
-                          className="text-cyan-300 hover:text-cyan-200 disabled:opacity-40 disabled:cursor-not-allowed font-semibold cursor-pointer"
-                        >
-                          Select All
-                        </button>
-                        <span className="text-slate-600">·</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = ['serveReceive'];
-                            setQuizPhases(next);
-                            if (quizQuestion.phaseId !== 'serveReceive') {
-                              handleStartNewQuestion(quizFocusRole, next);
-                            }
-                          }}
-                          disabled={quizPhases.length === 1 && quizPhases[0] === 'serveReceive'}
-                          className="text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed font-semibold cursor-pointer"
-                        >
-                          Serve Receive Only
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {QUIZ_PHASE_GROUPS.map((groupName) => (
-                        <div key={groupName} className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 w-12 shrink-0">
-                            {groupName}
-                          </span>
-                          {QUIZ_PHASES.filter((p) => p.group === groupName).map((p) => {
-                            const active = quizPhases.includes(p.id);
-                            return (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => handleToggleQuizPhase(p.id)}
-                                className={`rounded-lg px-2 py-1 text-[11px] font-semibold border transition cursor-pointer ${
-                                  active
-                                    ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100'
-                                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
-                                }`}
-                              >
-                                {p.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* Prompt */}
-              <div className="rounded-xl border border-slate-700 bg-slate-950 p-4 space-y-1">
+              {/* Prompt (placed at top so mobile users see prompt + Check button right below the court without scrolling) */}
+              <div className="rounded-xl border border-slate-700 bg-slate-950 p-3.5 sm:p-4 space-y-1">
                 <div className="text-xs text-slate-400">
                   {rotationMeta.name} · {phaseMeta.label}
                 </div>
                 {isArrangeQuiz ? (
                   <>
-                    <div className="text-base font-bold text-white">
+                    <div className="text-sm sm:text-base font-bold text-white">
                       Arrange all 6 players for{' '}
                       <span className="text-cyan-300">{rotationMeta.name} Serve Receive</span>
                     </div>
@@ -3294,7 +3153,7 @@ export default function RotationSimulator({
                   </>
                 ) : (
                   <>
-                    <div className="text-base font-bold text-white">
+                    <div className="text-sm sm:text-base font-bold text-white">
                       Where does{' '}
                       <span className="text-cyan-300">
                         {ROLE_BY_ID[quizQuestion.targetRoleId]?.label} (
@@ -3311,10 +3170,10 @@ export default function RotationSimulator({
                 )}
               </div>
 
-              {/* Feedback */}
+              {/* Feedback or Check Button */}
               {quizFeedback ? (
                 <div
-                  className={`rounded-xl border p-4 space-y-2 ${
+                  className={`rounded-xl border p-3.5 sm:p-4 space-y-2 ${
                     quizFeedback.isCorrect
                       ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
                       : 'border-rose-500/40 bg-rose-500/10 text-rose-100'
@@ -3405,6 +3264,148 @@ export default function RotationSimulator({
                   </button>
                 </div>
               )}
+
+              {/* Quiz Settings (Style, Position, Phases) */}
+              <div className="pt-3 border-t border-slate-800/80 space-y-3.5">
+                {/* Quiz Style Picker */}
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Quiz Style
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'standard', label: 'Standard', sub: '1 missing' },
+                      { id: 'hidden', label: 'All Hidden', sub: 'Solo recall' },
+                      { id: 'arrange', label: 'Arrange All 6', sub: 'Serve Receive' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setQuizStyle(opt.id);
+                          handleStartNewQuestion(quizFocusRole, quizPhases, opt.id);
+                        }}
+                        className={`rounded-xl border px-1.5 sm:px-2 py-2 sm:py-1.5 text-center transition cursor-pointer ${
+                          quizStyle === opt.id
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="text-[11px] sm:text-xs font-bold leading-tight">{opt.label}</div>
+                        <div className="text-[10px] opacity-75">{opt.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Filter by Position & Game Phases (for Standard & All Hidden) */}
+                {!isArrangeQuiz && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Practice Position
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuizFocusRole('ALL');
+                            handleStartNewQuestion('ALL');
+                          }}
+                          className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold border cursor-pointer ${
+                            quizFocusRole === 'ALL'
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          All
+                        </button>
+                        {SELECTABLE_ROLES.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              setQuizFocusRole(r.id);
+                              handleStartNewQuestion(r.id);
+                            }}
+                            className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold border cursor-pointer ${
+                              quizFocusRole === r.id
+                                ? r.bg
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {r.short}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Filter by Game Phases */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Game Phases ({quizPhases.length}/{QUIZ_PHASES.length})
+                        </label>
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const allIds = QUIZ_PHASES.map((p) => p.id);
+                              setQuizPhases(allIds);
+                            }}
+                            disabled={quizPhases.length === QUIZ_PHASES.length}
+                            className="text-cyan-300 hover:text-cyan-200 disabled:opacity-40 disabled:cursor-not-allowed font-semibold cursor-pointer"
+                          >
+                            Select All
+                          </button>
+                          <span className="text-slate-600">·</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = ['serveReceive'];
+                              setQuizPhases(next);
+                              if (quizQuestion.phaseId !== 'serveReceive') {
+                                handleStartNewQuestion(quizFocusRole, next);
+                              }
+                            }}
+                            disabled={quizPhases.length === 1 && quizPhases[0] === 'serveReceive'}
+                            className="text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed font-semibold cursor-pointer"
+                          >
+                            Serve Receive Only
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {QUIZ_PHASE_GROUPS.map((groupName) => (
+                          <div key={groupName} className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 w-12 shrink-0">
+                              {groupName}
+                            </span>
+                            {QUIZ_PHASES.filter((p) => p.group === groupName).map((p) => {
+                              const active = quizPhases.includes(p.id);
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => handleToggleQuizPhase(p.id)}
+                                  className={`rounded-lg px-2 py-1.5 sm:py-1 text-[11px] font-semibold border transition cursor-pointer ${
+                                    active
+                                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100'
+                                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                                  }`}
+                                >
+                                  {p.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
 
               <div className="flex items-start gap-2 text-[11px] text-slate-400 pt-1">
                 <HelpCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-500" />

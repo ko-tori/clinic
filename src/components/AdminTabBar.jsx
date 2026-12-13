@@ -1,12 +1,33 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
-import { MoreHorizontal, RefreshCw } from 'lucide-react';
+import { MoreHorizontal, RefreshCw, ChevronDown } from 'lucide-react';
+
+function isTabActive(tab, activeTab) {
+  if (Array.isArray(tab.children) && tab.children.length > 0) {
+    return tab.children.some((c) => c.id === activeTab);
+  }
+  return tab.id === activeTab;
+}
+
+function getTabBadge(tab) {
+  if (Array.isArray(tab.children) && tab.children.length > 0) {
+    return tab.children.reduce((sum, c) => sum + (c.badge || 0), 0);
+  }
+  return tab.badge || 0;
+}
 
 /**
- * Single-row admin tab bar that automatically overflows tabs that don't fit
- * into a dropdown menu (along with the Refresh action when overflowing).
+ * Single-row admin tab bar that supports grouped dropdown menus and
+ * automatically overflows tabs that don't fit into an overflow menu.
  *
  * @param {{
- *   tabs: Array<{ id: string, label: string, mobileLabel?: string, icon?: React.ComponentType<any>, badge?: number }>,
+ *   tabs: Array<{
+ *     id: string,
+ *     label: string,
+ *     mobileLabel?: string,
+ *     icon?: React.ComponentType<any>,
+ *     badge?: number,
+ *     children?: Array<{ id: string, label: string, icon?: React.ComponentType<any>, badge?: number }>,
+ *   }>,
  *   activeTab: string,
  *   onSelectTab: (id: string) => void,
  *   onRefresh?: () => void,
@@ -24,10 +45,12 @@ export default function AdminTabBar({
   const measureRefs = useRef([]);
   const refreshMeasureRef = useRef(null);
   const menuRef = useRef(null);
+  const groupRefs = useRef({});
 
   const [visibleCount, setVisibleCount] = useState(tabs.length);
   const [refreshInMenu, setRefreshInMenu] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [openGroupId, setOpenGroupId] = useState(null);
 
   const recompute = () => {
     const container = containerRef.current;
@@ -82,14 +105,23 @@ export default function AdminTabBar({
   }, [tabs.length, Boolean(onRefresh)]);
 
   useEffect(() => {
-    if (!menuOpen) return undefined;
+    if (!menuOpen && !openGroupId) return undefined;
     const onPointerDown = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
+      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target)) {
         setMenuOpen(false);
+      }
+      if (openGroupId) {
+        const grpEl = groupRefs.current[openGroupId];
+        if (!grpEl || !grpEl.contains(e.target)) {
+          setOpenGroupId(null);
+        }
       }
     };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setOpenGroupId(null);
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -97,13 +129,13 @@ export default function AdminTabBar({
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, openGroupId]);
 
   const visibleTabs = tabs.slice(0, visibleCount);
   const overflowTabs = tabs.slice(visibleCount);
   const hasOverflow = overflowTabs.length > 0 || refreshInMenu;
-  const activeInOverflow = overflowTabs.some((t) => t.id === activeTab);
-  const overflowBadgeTotal = overflowTabs.reduce((sum, t) => sum + (t.badge || 0), 0);
+  const activeInOverflow = overflowTabs.some((t) => isTabActive(t, activeTab));
+  const overflowBadgeTotal = overflowTabs.reduce((sum, t) => sum + getTabBadge(t), 0);
 
   return (
     <div
@@ -118,6 +150,8 @@ export default function AdminTabBar({
         <div className="inline-flex items-center gap-2 whitespace-nowrap">
           {tabs.map((tab, idx) => {
             const Icon = tab.icon;
+            const hasChildren = Array.isArray(tab.children) && tab.children.length > 0;
+            const badge = getTabBadge(tab);
             return (
               <span
                 key={tab.id}
@@ -129,11 +163,12 @@ export default function AdminTabBar({
                 {Icon && <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
                 <span className="sm:hidden">{tab.mobileLabel || tab.label}</span>
                 <span className="hidden sm:inline">{tab.label}</span>
-                {tab.badge > 0 && (
+                {badge > 0 && (
                   <span className="rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none">
-                    {tab.badge}
+                    {badge}
                   </span>
                 )}
+                {hasChildren && <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
               </span>
             );
           })}
@@ -152,12 +187,98 @@ export default function AdminTabBar({
       <div className="flex items-center gap-2 min-w-0">
         {visibleTabs.map((tab) => {
           const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
+          const hasChildren = Array.isArray(tab.children) && tab.children.length > 0;
+          const isActive = isTabActive(tab, activeTab);
+          const badge = getTabBadge(tab);
+          const isOpen = openGroupId === tab.id;
+
+          if (hasChildren) {
+            return (
+              <div
+                key={tab.id}
+                ref={(el) => {
+                  groupRefs.current[tab.id] = el;
+                }}
+                className="relative shrink-0"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setOpenGroupId((prev) => (prev === tab.id ? null : tab.id));
+                  }}
+                  aria-expanded={isOpen}
+                  aria-haspopup="menu"
+                  className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition ${
+                    isActive || isOpen
+                      ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                      : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {Icon && <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                  <span className="sm:hidden">{tab.mobileLabel || tab.label}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                  {badge > 0 && (
+                    <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none">
+                      {badge}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                      isOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {isOpen && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 mt-2 w-56 rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl z-40 space-y-1"
+                  >
+                    {tab.children.map((child) => {
+                      const ChildIcon = child.icon;
+                      const childActive = activeTab === child.id;
+                      return (
+                        <button
+                          key={child.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onSelectTab(child.id);
+                            setOpenGroupId(null);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs sm:text-sm font-semibold transition ${
+                            childActive
+                              ? 'bg-cyan-500/20 text-cyan-200'
+                              : 'text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            {ChildIcon && <ChildIcon className="w-4 h-4 shrink-0" />}
+                            <span className="truncate">{child.label}</span>
+                          </span>
+                          {child.badge > 0 && (
+                            <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none shrink-0">
+                              {child.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => onSelectTab(tab.id)}
+              onClick={() => {
+                setOpenGroupId(null);
+                onSelectTab(tab.id);
+              }}
               className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition ${
                 isActive
                   ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
@@ -167,9 +288,9 @@ export default function AdminTabBar({
               {Icon && <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
               <span className="sm:hidden">{tab.mobileLabel || tab.label}</span>
               <span className="hidden sm:inline">{tab.label}</span>
-              {tab.badge > 0 && (
+              {badge > 0 && (
                 <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none">
-                  {tab.badge}
+                  {badge}
                 </span>
               )}
             </button>
@@ -182,7 +303,10 @@ export default function AdminTabBar({
         <div ref={menuRef} className="relative shrink-0">
           <button
             type="button"
-            onClick={() => setMenuOpen((o) => !o)}
+            onClick={() => {
+              setOpenGroupId(null);
+              setMenuOpen((o) => !o);
+            }}
             aria-expanded={menuOpen}
             aria-haspopup="menu"
             title="More tabs & actions"
@@ -206,6 +330,46 @@ export default function AdminTabBar({
               className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl z-40 space-y-1"
             >
               {overflowTabs.map((tab) => {
+                if (Array.isArray(tab.children) && tab.children.length > 0) {
+                  return (
+                    <div key={tab.id} className="pt-1 first:pt-0 space-y-0.5">
+                      <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        {tab.label}
+                      </div>
+                      {tab.children.map((child) => {
+                        const ChildIcon = child.icon;
+                        const childActive = activeTab === child.id;
+                        return (
+                          <button
+                            key={child.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              onSelectTab(child.id);
+                              setMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs sm:text-sm font-semibold transition ${
+                              childActive
+                                ? 'bg-cyan-500/20 text-cyan-200'
+                                : 'text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              {ChildIcon && <ChildIcon className="w-4 h-4 shrink-0" />}
+                              <span className="truncate">{child.label}</span>
+                            </span>
+                            {child.badge > 0 && (
+                              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 leading-none shrink-0">
+                                {child.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                }
+
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
                 return (

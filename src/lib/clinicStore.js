@@ -1556,6 +1556,21 @@ function createSupabaseStore() {
       return data || [];
     },
 
+    async listPushNotificationHistory({ days = 30 } = {}) {
+      let query = supabase
+        .from('notification_dispatch_log')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (days && Number(days) > 0) {
+        const sinceISO = new Date(Date.now() - Number(days) * 24 * 60 * 60 * 1000).toISOString();
+        query = query.gte('created_at', sinceISO);
+      }
+      const { data, error } = await query;
+      if (error) throw error;
+      return data || [];
+    },
+
     async listActivityLogs({ scope = 'clinic', days = 7 } = {}) {
       const sinceISO = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
       const [logsRes, promoRes] = await Promise.all([

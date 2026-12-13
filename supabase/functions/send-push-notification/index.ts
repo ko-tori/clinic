@@ -141,6 +141,8 @@ Deno.serve(async (req: Request) => {
 
     const cronToken = req.headers.get("x-cron-token") || "";
     let isAuthorized = false;
+    let triggerSource: "cron" | "admin" = "admin";
+    let triggeredBy: string | null = null;
 
     if (cronToken) {
       const { data: cronOk, error: cronErr } = await serviceClient.rpc(
@@ -149,6 +151,8 @@ Deno.serve(async (req: Request) => {
       );
       if (!cronErr && cronOk === true) {
         isAuthorized = true;
+        triggerSource = "cron";
+        triggeredBy = "Scheduled (pg_cron)";
       }
     }
 
@@ -177,6 +181,13 @@ Deno.serve(async (req: Request) => {
       if (!clinicAdminRes.data && !ogAdminRes.data) {
         return jsonResponse({ ok: false, error: "Admin access required" }, 403);
       }
+
+      triggerSource = "admin";
+      triggeredBy =
+        userData.user.user_metadata?.name ||
+        userData.user.email ||
+        userData.user.phone ||
+        "Admin";
     }
 
     const body = await req.json();
@@ -243,7 +254,22 @@ Deno.serve(async (req: Request) => {
     webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
 
     let sentCount = 0;
+    let failedCount = 0;
     const staleIds: string[] = [];
+    const recipientResults: Array<{
+      player_phone: string | null;
+      player_name: string | null;
+      status: "sent" | "stale" | "failed";
+      status_code?: number;
+      signup_status?: string | null;
+      waitlist_order?: number | null;
+    }> = [];
+
+    const summaryPayload = buildPayload(type, {
+      sessionTitle,
+      sessionDate,
+      action,
+    });
 
     await Promise.allSettled(
       rows.map(async (row) => {
@@ -267,6 +293,13 @@ Deno.serve(async (req: Request) => {
             JSON.stringify(payload)
           );
           sentCount += 1;
+          recipientResults.push({
+            player_phone: row.player_phone || null,
+            player_name: row.player_name || null,
+            status: "sent",
+            signup_status: row.signup_status ?? null,
+            waitlist_order: row.waitlist_order ?? null,
+          });
         } catch (err: unknown) {
           const statusCode =
             typeof err === "object" && err !== null && "statusCode" in err
@@ -274,7 +307,24 @@ Deno.serve(async (req: Request) => {
               : 0;
           if (statusCode === 404 || statusCode === 410) {
             staleIds.push(row.subscription_id);
+            recipientResults.push({
+              player_phone: row.player_phone || null,
+              player_name: row.player_name || null,
+              status: "stale",
+              status_code: statusCode,
+              signup_status: row.signup_status ?? null,
+              waitlist_order: row.waitlist_order ?? null,
+            });
           } else {
+            failedCount += 1;
+            recipientResults.push({
+              player_phone: row.player_phone || null,
+              player_name: row.player_name || null,
+              status: "failed",
+              status_code: statusCode || undefined,
+              signup_status: row.signup_status ?? null,
+              waitlist_order: row.waitlist_order ?? null,
+            });
             console.error("Web push send failed:", statusCode, err);
           }
         }
@@ -285,22 +335,33 @@ Deno.serve(async (req: Request) => {
       await serviceClient.from("push_subscriptions").delete().in("id", staleIds);
     }
 
-    if (eventKey) {
-      await serviceClient.from("notification_dispatch_log").upsert(
-        {
-          event_key: eventKey,
-          event_type: type,
-          recipient_count: rows.length,
-          sent_count: sentCount,
-        },
-        { onConflict: "event_key" }
-      );
-    }
+    const logEventKey = eventKey || `manual:${type}:${crypto.randomUUID()}`;
+    await serviceClient.from("notification_dispatch_log").upsert(
+      {
+        event_key: logEventKey,
+        event_type: type,
+        title: summaryPayload.title,
+        body: summaryPayload.body,
+        session_id: sessionId || null,
+        session_title: sessionTitle || null,
+        session_date: sessionDate || null,
+        player_phone: playerPhone || null,
+        recipient_count: rows.length,
+        sent_count: sentCount,
+        failed_count: failedCount,
+        removed_stale: staleIds.length,
+        trigger_source: triggerSource,
+        triggered_by: triggeredBy,
+        recipients: recipientResults,
+      },
+      { onConflict: "event_key" }
+    );
 
     return jsonResponse({
       ok: true,
       recipient_count: rows.length,
       sent_count: sentCount,
+      failed_count: failedCount,
       removed_stale: staleIds.length,
     });
   } catch (err) {

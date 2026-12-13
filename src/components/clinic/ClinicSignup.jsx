@@ -22,6 +22,7 @@ import {
   Award,
   BookOpen,
   Gamepad2,
+  ChevronDown,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -63,6 +64,10 @@ export default function PublicSignup({
   const [withdrawPhone, setWithdrawPhone] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawResult, setWithdrawResult] = useState(null);
+
+  // Mobile collapse state for Clinic Extras subsections (collapsed by default on mobile)
+  const [resourcesOpenMobile, setResourcesOpenMobile] = useState(false);
+  const [minigamesOpenMobile, setMinigamesOpenMobile] = useState(false);
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -322,21 +327,37 @@ export default function PublicSignup({
       {/* Separate Clinic Extras Navigation */}
       <nav
         aria-label="Clinic Extras"
-        className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4 shadow-lg space-y-3.5"
+        className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4 shadow-lg space-y-2.5 sm:space-y-3.5"
       >
-        <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+        <div className="hidden sm:inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
           <Sparkles className="w-4 h-4 text-cyan-400" />
           Clinic Extras
         </div>
 
         {/* Resources Subsection */}
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            <BookOpen className="w-3.5 h-3.5 text-slate-400" />
-            Resources
-          </div>
+        <div>
+          <button
+            type="button"
+            onClick={() => setResourcesOpenMobile((v) => !v)}
+            aria-expanded={resourcesOpenMobile}
+            className="w-full flex items-center justify-between gap-2 text-left sm:pointer-events-none cursor-pointer sm:cursor-default py-0.5 sm:py-0"
+          >
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300 sm:text-slate-400">
+              <BookOpen className="w-3.5 h-3.5 text-cyan-400 sm:text-slate-400" />
+              Resources
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 transition-transform sm:hidden ${
+                resourcesOpenMobile ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div
+            className={`${
+              resourcesOpenMobile ? 'grid' : 'hidden'
+            } sm:grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2`}
+          >
             <a
               href={routeHref ? routeHref('requirements') : './requirements/'}
               onClick={handleExtraNav('requirements')}
@@ -376,26 +397,43 @@ export default function PublicSignup({
         </div>
 
         {/* Minigames Subsection */}
-        <div className="space-y-2 pt-2.5 border-t border-slate-800/80">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <Gamepad2 className="w-3.5 h-3.5 text-slate-400" />
+        <div className="pt-2.5 border-t border-slate-800/80">
+          <button
+            type="button"
+            onClick={() => setMinigamesOpenMobile((v) => !v)}
+            aria-expanded={minigamesOpenMobile}
+            className="w-full flex flex-wrap items-center justify-between gap-2 text-left sm:pointer-events-none cursor-pointer sm:cursor-default py-0.5 sm:py-0"
+          >
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300 sm:text-slate-400">
+              <Gamepad2 className="w-3.5 h-3.5 text-emerald-400 sm:text-slate-400" />
               Minigames
-            </div>
-            {clinicRunning ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                {session?.extras_active ? 'Extras Active' : 'Clinic Live'}
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                <Lock className="w-3 h-3" />
-                Read-Only (Clinic Not Running)
-              </span>
-            )}
-          </div>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              {clinicRunning ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  {session?.extras_active ? 'Extras Active' : 'Clinic Live'}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                  <Lock className="w-3 h-3" />
+                  <span className="sm:hidden">Read-Only</span>
+                  <span className="hidden sm:inline">Read-Only (Clinic Not Running)</span>
+                </span>
+              )}
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 transition-transform sm:hidden ${
+                  minigamesOpenMobile ? 'rotate-180' : ''
+                }`}
+              />
+            </span>
+          </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div
+            className={`${
+              minigamesOpenMobile ? 'grid' : 'hidden'
+            } sm:grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2`}
+          >
             <a
               href={routeHref ? routeHref('bingo') : './bingo/'}
               onClick={handleExtraNav('bingo')}

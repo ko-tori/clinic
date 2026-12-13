@@ -14,6 +14,7 @@ import {
   ArrowUpCircle,
   Activity,
   FileText,
+  Bell,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -60,6 +61,7 @@ const OpenGymAdminPlayersTab = lazy(() =>
 );
 const AdminManagersPanel = lazy(() => import('./components/AdminManagersPanel'));
 const AdminActivityLogTab = lazy(() => import('./components/AdminActivityLogTab'));
+const AdminPushHistoryTab = lazy(() => import('./components/AdminPushHistoryTab'));
 const BingoApp = lazy(() => import('./components/bingo/BingoApp'));
 
 const ROUTE_TITLES = {
@@ -204,17 +206,20 @@ export default function App() {
     [basePath]
   );
 
-  // Bingo has its own standalone full-screen theme
+  // Bingo has its own standalone breadcrumb header
   if (route === 'bingo') {
     return (
-      <Suspense fallback={<LoadingSpinner label="Loading Clinic Bingo..." />}>
-        <BingoApp
-          isClinicRunning={isClinicRunning}
-          clinicSession={activeClinicSession}
-          onNavigate={navigate}
-          routeHref={routeHref}
-        />
-      </Suspense>
+      <>
+        <Suspense fallback={<LoadingSpinner label="Loading Clinic Bingo..." />}>
+          <BingoApp
+            isClinicRunning={isClinicRunning}
+            clinicSession={activeClinicSession}
+            onNavigate={navigate}
+            routeHref={routeHref}
+          />
+        </Suspense>
+        <ConfirmDialogHost />
+      </>
     );
   }
 
@@ -660,7 +665,7 @@ function UnifiedApp({
       {/* Main Route Content */}
       <main
         className={`flex-1 max-w-6xl w-full mx-auto px-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] ${
-          isAnyAdminRoute ? 'pt-0 pb-8' : 'py-8'
+          isAnyAdminRoute ? 'pt-0 pb-8' : 'pt-3 pb-8 sm:py-8'
         }`}
       >
         {needsFullName && !isAnyAdminRoute && route !== 'profile' && route !== 'login' && (
@@ -825,12 +830,6 @@ function UnifiedApp({
                     ...(!isClinicHostOnly
                       ? [
                           {
-                            id: 'players',
-                            label: 'Manage Players',
-                            mobileLabel: 'Players',
-                            icon: Users,
-                          },
-                          {
                             id: 'promotions',
                             label: 'Feedback',
                             icon: ArrowUpCircle,
@@ -843,21 +842,43 @@ function UnifiedApp({
                               ).length,
                           },
                           {
-                            id: 'activity',
-                            label: 'Activity Log',
-                            mobileLabel: 'Activity',
-                            icon: Activity,
+                            id: 'people-menu',
+                            label: 'People',
+                            icon: Users,
+                            children: [
+                              {
+                                id: 'players',
+                                label: 'Manage Players',
+                                icon: Users,
+                              },
+                              {
+                                id: 'admins',
+                                label: 'Admins',
+                                icon: ShieldCheck,
+                              },
+                            ],
                           },
                           {
-                            id: 'audit',
-                            label: 'Audit Log',
-                            mobileLabel: 'Audit',
+                            id: 'logs-menu',
+                            label: 'Logs',
                             icon: FileText,
-                          },
-                          {
-                            id: 'admins',
-                            label: 'Admins',
-                            icon: ShieldCheck,
+                            children: [
+                              {
+                                id: 'activity',
+                                label: 'Activity Log',
+                                icon: Activity,
+                              },
+                              {
+                                id: 'audit',
+                                label: 'Audit Log',
+                                icon: FileText,
+                              },
+                              {
+                                id: 'push',
+                                label: 'Push History',
+                                icon: Bell,
+                              },
+                            ],
                           },
                         ]
                       : []),
@@ -904,6 +925,12 @@ function UnifiedApp({
                     pageScope="clinic"
                     onToast={showToast}
                   />
+                ) : clinicAdminTab === 'push' ? (
+                  <AdminPushHistoryTab
+                    store={clinicStore}
+                    pageScope="clinic"
+                    onToast={showToast}
+                  />
                 ) : (
                   <AdminManagersPanel
                     store={clinicStore}
@@ -940,27 +967,43 @@ function UnifiedApp({
                     icon: Shuffle,
                   },
                   {
-                    id: 'players',
-                    label: 'Players, Blacklist & Notes',
-                    mobileLabel: 'Players',
+                    id: 'people-menu',
+                    label: 'People',
                     icon: Users,
+                    children: [
+                      {
+                        id: 'players',
+                        label: 'Players, Blacklist & Notes',
+                        icon: Users,
+                      },
+                      {
+                        id: 'admins',
+                        label: 'Admins',
+                        icon: ShieldCheck,
+                      },
+                    ],
                   },
                   {
-                    id: 'activity',
-                    label: 'Activity Log',
-                    mobileLabel: 'Activity',
-                    icon: Activity,
-                  },
-                  {
-                    id: 'audit',
-                    label: 'Audit Log',
-                    mobileLabel: 'Audit',
+                    id: 'logs-menu',
+                    label: 'Logs',
                     icon: FileText,
-                  },
-                  {
-                    id: 'admins',
-                    label: 'Admins',
-                    icon: ShieldCheck,
+                    children: [
+                      {
+                        id: 'activity',
+                        label: 'Activity Log',
+                        icon: Activity,
+                      },
+                      {
+                        id: 'audit',
+                        label: 'Audit Log',
+                        icon: FileText,
+                      },
+                      {
+                        id: 'push',
+                        label: 'Push History',
+                        icon: Bell,
+                      },
+                    ],
                   },
                 ]}
               />
@@ -989,6 +1032,12 @@ function UnifiedApp({
                 />
               ) : openGymAdminTab === 'audit' ? (
                 <AdminAuditLogTab
+                  store={openGymStore}
+                  pageScope="opengym"
+                  onToast={showToast}
+                />
+              ) : openGymAdminTab === 'push' ? (
+                <AdminPushHistoryTab
                   store={openGymStore}
                   pageScope="opengym"
                   onToast={showToast}
