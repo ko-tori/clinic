@@ -31,6 +31,7 @@ import {
   formatDateTime,
   formatPhone,
   formatSessionDate,
+  formatShortSessionDate,
   fromDateTimeLocalValue,
   getAlternatingLevelForDate,
   getDefaultSignupClosesAt,
@@ -404,8 +405,8 @@ export default function AdminSessionsTab({
       {/* Top Bar: Session Switcher + New Week Button */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <div className="flex flex-wrap items-center gap-3 min-w-0 max-w-full">
+            <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 shrink-0">
               Clinic Week
             </label>
             <select
@@ -414,14 +415,21 @@ export default function AdminSessionsTab({
                 onSelectSession(e.target.value);
                 onRefresh(e.target.value);
               }}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              className="max-w-full min-w-0 truncate rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
             >
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {formatSessionDate(s.session_date)} — {s.title} ({s.level})
-                  {s.is_active ? ' ★ Live' : ''}
-                </option>
-              ))}
+              {sessions.map((s) => {
+                const title = s.title || '';
+                const levelIncluded =
+                  Boolean(s.level) &&
+                  title.toLowerCase().includes(String(s.level).toLowerCase());
+                return (
+                  <option key={s.id} value={s.id}>
+                    {formatShortSessionDate(s.session_date)} — {title}
+                    {s.level && !levelIncluded ? ` (${s.level})` : ''}
+                    {s.is_active ? ' ★ Live' : ''}
+                  </option>
+                );
+              })}
             </select>
 
             {!isHostOnly && activeSession && !activeSession.is_active && (

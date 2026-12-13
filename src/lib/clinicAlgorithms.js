@@ -255,6 +255,21 @@ export function formatSessionDate(dateStr) {
   });
 }
 
+/**
+ * Compact YYYY-MM-DD formatter for tight UI controls (e.g. "Dec 5" or "Dec 5 '27").
+ */
+export function formatShortSessionDate(dateStr) {
+  const d = parseISODateLocal(dateStr);
+  if (!d) return dateStr || '';
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  const base = d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+  if (sameYear) return base;
+  return `${base} '${String(d.getFullYear()).slice(-2)}`;
+}
+
 export function toDateTimeLocalValue(value) {
   if (!value) return '';
   const d = value instanceof Date ? value : new Date(value);
