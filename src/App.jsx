@@ -636,7 +636,7 @@ function UnifiedApp({
                   <a
                     href={routeHref('login')}
                     onClick={onNavClick('login')}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 min-h-[40px] sm:min-h-0 sm:py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 active:scale-[0.98] whitespace-nowrap transition"
+                    className="hidden sm:inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap transition"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     Log In
@@ -836,6 +836,13 @@ function UnifiedApp({
                 title="Clinic Admin Sign In"
                 onSuccess={(sess) => {
                   setClinicAdminSession(sess);
+                  Promise.all([
+                    clinicStore.getPlayerSession().catch(() => null),
+                    openGymStore.getAdminSession().catch(() => null),
+                  ]).then(([pSess, ogAdm]) => {
+                    if (pSess) setPlayerSession(pSess);
+                    if (ogAdm) setOpenGymAdminSession(ogAdm);
+                  });
                   showToast('Signed in to Clinic Admin Dashboard.');
                 }}
               />
@@ -975,6 +982,13 @@ function UnifiedApp({
               title="Open Gym Admin Sign In"
               onSuccess={(sess) => {
                 setOpenGymAdminSession(sess);
+                Promise.all([
+                  clinicStore.getPlayerSession().catch(() => null),
+                  clinicStore.getAdminSession().catch(() => null),
+                ]).then(([pSess, cAdm]) => {
+                  if (pSess) setPlayerSession(pSess);
+                  if (cAdm) setClinicAdminSession(cAdm);
+                });
                 showToast('Signed in to Open Gym Admin Dashboard.');
               }}
             />
@@ -1086,15 +1100,11 @@ function UnifiedApp({
         aria-label="Primary mobile navigation"
         className="sm:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur pb-safe px-safe"
       >
-        <div
-          className={`grid ${
-            hasAdminForCurrentSection ? 'grid-cols-4' : 'grid-cols-3'
-          } max-w-md mx-auto`}
-        >
+        <div className="flex items-stretch max-w-md mx-auto">
           <a
             href={routeHref('clinic')}
             onClick={onNavClick('clinic')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+            className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
               !isOpenGymSection && route !== 'profile' && route !== 'login' && !isAnyAdminRoute
                 ? 'text-emerald-300'
                 : 'text-slate-400 hover:text-slate-200'
@@ -1107,7 +1117,7 @@ function UnifiedApp({
           <a
             href={routeHref('opengym')}
             onClick={onNavClick('opengym')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+            className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
               isOpenGymSection && route !== 'profile' && route !== 'login' && !isAnyAdminRoute
                 ? 'text-emerald-300'
                 : 'text-slate-400 hover:text-slate-200'
@@ -1117,52 +1127,55 @@ function UnifiedApp({
             <span>Open Gym</span>
           </a>
 
-          {playerSession ? (
-            <a
-              href={routeHref('profile', isOpenGymSection ? '?from=opengym' : '')}
-              onClick={onNavClick('profile', isOpenGymSection ? '?from=opengym' : '')}
-              className={`relative flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
-                route === 'profile'
-                  ? 'text-emerald-300'
-                  : hasUnseenPromotion
-                    ? 'text-violet-300'
-                    : needsFullName
-                      ? 'text-amber-300'
+          {authChecked &&
+            (playerSession ? (
+              <a
+                href={routeHref('profile', isOpenGymSection ? '?from=opengym' : '')}
+                onClick={onNavClick('profile', isOpenGymSection ? '?from=opengym' : '')}
+                className={`flex-1 relative flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+                  route === 'profile'
+                    ? 'text-emerald-300'
+                    : hasUnseenPromotion
+                      ? 'text-violet-300'
+                      : needsFullName
+                        ? 'text-amber-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span className="relative">
+                  <User className="w-5 h-5" />
+                  {(hasUnseenPromotion || needsFullName) && (
+                    <span
+                      className={`absolute -top-0.5 -right-1 flex h-2 w-2 rounded-full ${
+                        hasUnseenPromotion ? 'bg-violet-400' : 'bg-amber-400'
+                      }`}
+                    />
+                  )}
+                </span>
+                <span>Profile</span>
+              </a>
+            ) : (
+              !isSignedIn && (
+                <a
+                  href={routeHref('login')}
+                  onClick={onNavClick('login')}
+                  className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+                    route === 'login'
+                      ? 'text-emerald-300'
                       : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <span className="relative">
-                <User className="w-5 h-5" />
-                {(hasUnseenPromotion || needsFullName) && (
-                  <span
-                    className={`absolute -top-0.5 -right-1 flex h-2 w-2 rounded-full ${
-                      hasUnseenPromotion ? 'bg-violet-400' : 'bg-amber-400'
-                    }`}
-                  />
-                )}
-              </span>
-              <span>Profile</span>
-            </a>
-          ) : (
-            <a
-              href={routeHref('login')}
-              onClick={onNavClick('login')}
-              className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
-                route === 'login'
-                  ? 'text-emerald-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <LogIn className="w-5 h-5" />
-              <span>Log In</span>
-            </a>
-          )}
+                  }`}
+                >
+                  <LogIn className="w-5 h-5" />
+                  <span>Log In</span>
+                </a>
+              )
+            ))}
 
           {hasAdminForCurrentSection && (
             <a
               href={routeHref(isOpenGymSection ? 'opengym-admin' : 'clinic-admin')}
               onClick={onNavClick(isOpenGymSection ? 'opengym-admin' : 'clinic-admin')}
-              className={`flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+              className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
                 isAnyAdminRoute
                   ? 'text-cyan-300'
                   : 'text-slate-400 hover:text-slate-200'
