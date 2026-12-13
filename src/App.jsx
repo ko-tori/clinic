@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import {
   Users,
   Calendar,
@@ -340,6 +340,8 @@ function UnifiedApp({
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
+  const [headerHidden, setHeaderHidden] = useState(false);
+  const lastScrollYRef = useRef(0);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -350,6 +352,45 @@ function UnifiedApp({
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
+  }, []);
+
+  // Hide mobile header on downward scroll, reveal on upward scroll
+  useEffect(() => {
+    setHeaderHidden(false);
+    lastScrollYRef.current = window.scrollY || 0;
+  }, [route]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY || 0;
+      const lastY = lastScrollYRef.current;
+
+      if (y <= 16) {
+        setHeaderHidden(false);
+        lastScrollYRef.current = y;
+        return;
+      }
+
+      // Ignore iOS bottom bounce overscroll
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      if (maxScroll > 0 && y >= maxScroll - 8) {
+        lastScrollYRef.current = y;
+        return;
+      }
+
+      const delta = y - lastY;
+      if (Math.abs(delta) < 8) return;
+
+      if (delta > 0 && y > 64) {
+        setHeaderHidden(true);
+      } else if (delta < 0) {
+        setHeaderHidden(false);
+      }
+      lastScrollYRef.current = y;
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   const showToast = useCallback((message, type = 'success') => {
@@ -501,8 +542,18 @@ function UnifiedApp({
 
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 flex flex-col pb-safe">
+      {/* Keep iOS PWA status bar area covered when mobile header slides away */}
+      <div
+        aria-hidden="true"
+        className="sm:hidden fixed top-0 inset-x-0 z-40 pt-safe bg-slate-950/90 backdrop-blur pointer-events-none"
+      />
+
       {/* Unified Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur pt-safe px-safe">
+      <header
+        className={`sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur pt-safe px-safe transition-transform duration-200 ease-out will-change-transform ${
+          headerHidden ? '-translate-y-full sm:translate-y-0' : 'translate-y-0'
+        }`}
+      >
         <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-6 min-w-0">
             <a

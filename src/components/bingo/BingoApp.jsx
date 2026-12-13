@@ -983,10 +983,47 @@ export default function App({
     });
   }, [actions, actionsSearch, actionsLevelFilter]);
 
+  const [headerHidden, setHeaderHidden] = useState(false);
+
+  useEffect(() => {
+    let lastY = window.scrollY || 0;
+    const onScroll = () => {
+      const y = window.scrollY || 0;
+      if (y <= 16) {
+        setHeaderHidden(false);
+        lastY = y;
+        return;
+      }
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      if (maxScroll > 0 && y >= maxScroll - 8) {
+        lastY = y;
+        return;
+      }
+      const delta = y - lastY;
+      if (Math.abs(delta) < 8) return;
+      if (delta > 0 && y > 64) {
+        setHeaderHidden(true);
+      } else if (delta < 0) {
+        setHeaderHidden(false);
+      }
+      lastY = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 font-sans pb-safe flex flex-col">
+      <div
+        aria-hidden="true"
+        className="sm:hidden fixed top-0 inset-x-0 z-40 pt-safe bg-slate-950/90 backdrop-blur pointer-events-none"
+      />
       {/* Top Breadcrumb Navigation */}
-      <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur sticky top-0 z-30 pt-safe px-safe">
+      <header
+        className={`border-b border-slate-800 bg-slate-950/90 backdrop-blur sticky top-0 z-30 pt-safe px-safe transition-transform duration-200 ease-out will-change-transform ${
+          headerHidden ? '-translate-y-full sm:translate-y-0' : 'translate-y-0'
+        }`}
+      >
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <nav aria-label="Breadcrumb" className="flex items-center gap-2 min-w-0 text-sm">
             <a
