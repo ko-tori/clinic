@@ -1004,6 +1004,7 @@ export default function RotationSimulator({
   const [arrangeCoords, setArrangeCoords] = useState(() => ({ ...STANDARD_ROTATION_SPOTS }));
   const [placedPoint, setPlacedPoint] = useState(null);
   const [quizFeedback, setQuizFeedback] = useState(null);
+  const [showQuizHint, setShowQuizHint] = useState(false);
   const [quizStats, setQuizStats] = useState({ correct: 0, total: 0, streak: 0, bestStreak: 0 });
 
   const effectiveMode = mode;
@@ -1175,6 +1176,7 @@ export default function RotationSimulator({
       setArrangeCoords({ ...STANDARD_ROTATION_SPOTS });
       setPlacedPoint(null);
       setQuizFeedback(null);
+      setShowQuizHint(false);
       setDragBlockMsg('');
     },
     [quizFocusRole, quizPhases, quizStyle]
@@ -3161,10 +3163,25 @@ export default function RotationSimulator({
                       </span>{' '}
                       stand?
                     </div>
-                    <div className="text-xs text-slate-400">
-                      Starting Zone: Zone {quizQuestion.targetZone} (
-                      {isBackRowZone(quizQuestion.targetZone) ? 'Back Row' : 'Front Row'})
-                      {quizStyle === 'hidden' ? ' · All other players hidden' : ''}
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-slate-400">
+                      {showQuizHint || quizFeedback ? (
+                        <span className="text-amber-300/90">
+                          Hint: Starting Zone {quizQuestion.targetZone} (
+                          {isBackRowZone(quizQuestion.targetZone) ? 'Back Row' : 'Front Row'})
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowQuizHint(true)}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 transition cursor-pointer"
+                        >
+                          <HelpCircle className="w-3 h-3" />
+                          Show Hint
+                        </button>
+                      )}
+                      {quizStyle === 'hidden' && (
+                        <span>· All other players hidden</span>
+                      )}
                     </div>
                   </>
                 )}

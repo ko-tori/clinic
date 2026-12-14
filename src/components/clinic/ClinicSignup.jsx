@@ -475,10 +475,12 @@ export default function PublicSignup({
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
                     isBeginnerSession
                       ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                      : 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                      : session.level === 'All Levels'
+                        ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+                        : 'bg-violet-500/15 border-violet-500/30 text-violet-300'
                   }`}
                 >
-                  {session.level} Week
+                  {session.level === 'All Levels' ? 'All Levels' : `${session.level} Week`}
                 </span>
               )}
             </div>

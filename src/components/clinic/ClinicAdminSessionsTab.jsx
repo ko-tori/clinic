@@ -251,20 +251,33 @@ export default function AdminSessionsTab({
     }
   };
 
+  const getDefaultTitleForLevel = (lvl) =>
+    lvl === 'All Levels' ? 'Open Gym' : `${lvl} Clinic`;
+
+  const isDefaultClinicTitle = (title) => {
+    const trimmed = (title || '').trim();
+    return (
+      !trimmed ||
+      trimmed === 'Beginner Clinic' ||
+      trimmed === 'Intermediate Clinic' ||
+      trimmed === 'Open Gym'
+    );
+  };
+
   const handleNewDateChange = (dateStr) => {
     setNewDate(dateStr);
     const suggestedLevel = getAlternatingLevelForDate(dateStr);
     setNewLevel(suggestedLevel);
     setNewClosesAt(getDefaultSignupClosesAt(dateStr).closesLocal);
-    if (newTitle === 'Beginner Clinic' || newTitle === 'Intermediate Clinic' || !newTitle.trim()) {
-      setNewTitle(`${suggestedLevel} Clinic`);
+    if (isDefaultClinicTitle(newTitle)) {
+      setNewTitle(getDefaultTitleForLevel(suggestedLevel));
     }
   };
 
   const handleNewLevelChange = (lvl) => {
     setNewLevel(lvl);
-    if (newTitle === 'Beginner Clinic' || newTitle === 'Intermediate Clinic' || !newTitle.trim()) {
-      setNewTitle(`${lvl} Clinic`);
+    if (isDefaultClinicTitle(newTitle)) {
+      setNewTitle(getDefaultTitleForLevel(lvl));
     }
   };
 
@@ -280,7 +293,7 @@ export default function AdminSessionsTab({
     setBusy(true);
     try {
       const created = await store.createNewSession({
-        title: newTitle.trim() || `${newLevel} Clinic`,
+        title: newTitle.trim() || getDefaultTitleForLevel(newLevel),
         level: newLevel,
         sessionDate: newDate,
         eventTime: newEventTime.trim() || DEFAULT_EVENT_TIME,
@@ -512,6 +525,7 @@ export default function AdminSessionsTab({
                 >
                   <option value="Beginner">Beginner</option>
                   <option value="Intermediate">Intermediate</option>
+                  <option value="All Levels">All Levels</option>
                 </select>
               </div>
 
@@ -661,7 +675,9 @@ export default function AdminSessionsTab({
                     className={`rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
                       isBeginnerSession
                         ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                        : 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                        : activeSession.level === 'All Levels'
+                          ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+                          : 'bg-violet-500/15 border-violet-500/30 text-violet-300'
                     }`}
                   >
                     {activeSession.level}
@@ -900,14 +916,15 @@ export default function AdminSessionsTab({
                       onChange={(e) => {
                         const nextLvl = e.target.value;
                         setEditLevel(nextLvl);
-                        if (editTitle === 'Beginner Clinic' || editTitle === 'Intermediate Clinic') {
-                          setEditTitle(`${nextLvl} Clinic`);
+                        if (isDefaultClinicTitle(editTitle)) {
+                          setEditTitle(getDefaultTitleForLevel(nextLvl));
                         }
                       }}
                       className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
                     >
                       <option value="Beginner">Beginner</option>
                       <option value="Intermediate">Intermediate</option>
+                      <option value="All Levels">All Levels</option>
                     </select>
                   </div>
                   <div>
