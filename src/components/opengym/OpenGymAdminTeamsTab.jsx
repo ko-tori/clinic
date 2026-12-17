@@ -49,6 +49,20 @@ const TEAM_COLORS = [
   'border-blue-500/40 bg-blue-500/10 text-blue-300',
 ];
 
+const POSITION_SORT_ORDER = {
+  Setter: 0,
+  'Outside Hitter': 1,
+  Opposite: 2,
+  'Middle Blocker': 3,
+  'Libero / DS': 4,
+};
+
+const PLAYER_SORT_OPTIONS = [
+  { id: 'name', label: 'A–Z' },
+  { id: 'rating', label: 'Rating' },
+  { id: 'position', label: 'Position' },
+];
+
 const POSITION_META = {
   Setter: { short: 'S', cls: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-200' },
   'Outside Hitter': { short: 'OH', cls: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200' },
@@ -206,6 +220,14 @@ export default function AdminTeamsTab({
   // Keep sign-up groups together during autobalance & audit (off by default)
   const [preserveGroups, setPreserveGroups] = useState(false);
 
+  // Auto-collapse the Team Arrangement & Autobalance controls card on mobile (< 768px)
+  const [teamControlsExpanded, setTeamControlsExpanded] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+
+  // Player sort order inside team cards & unassigned pool (alphabetical by default)
+  const [playerSortBy, setPlayerSortBy] = useState('name'); // 'name' | 'rating' | 'position'
+
   // Drag-and-drop state
   const [draggingSignup, setDraggingSignup] = useState(null);
   const [dragOverZone, setDragOverZone] = useState(null); // null | 'unassigned' | teamNumber (1..N)
@@ -229,15 +251,32 @@ export default function AdminTeamsTab({
       }
     }
 
-    // Sort each team by hidden rating descending
+    const compareSignups = (a, b) => {
+      const nameA = String(a.player?.name || '');
+      const nameB = String(b.player?.name || '');
+      if (playerSortBy === 'rating') {
+        const diff =
+          Number(b.player?.rating || DEFAULT_RATING) -
+          Number(a.player?.rating || DEFAULT_RATING);
+        if (diff !== 0) return diff;
+        return nameA.localeCompare(nameB);
+      }
+      if (playerSortBy === 'position') {
+        const rankA = POSITION_SORT_ORDER[a.player?.preferred_position] ?? 99;
+        const rankB = POSITION_SORT_ORDER[b.player?.preferred_position] ?? 99;
+        if (rankA !== rankB) return rankA - rankB;
+        return nameA.localeCompare(nameB);
+      }
+      return nameA.localeCompare(nameB);
+    };
+
     for (let t = 1; t <= numTeams; t++) {
-      buckets[t].sort(
-        (a, b) => Number(b.player?.rating || DEFAULT_RATING) - Number(a.player?.rating || DEFAULT_RATING)
-      );
+      buckets[t].sort(compareSignups);
     }
+    unassigned.sort(compareSignups);
 
     return { buckets, unassigned };
-  }, [selectedSignups, numTeams]);
+  }, [selectedSignups, numTeams, playerSortBy]);
 
   const teamAvgs = useMemo(() => {
     const avgs = {};
@@ -833,58 +872,88 @@ export default function AdminTeamsTab({
       {showTeamsSection && (
         <>
           {/* Top Team Builder Controls */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-bold text-white flex flex-wrap items-center gap-2">
-                <Scale className="w-5 h-5 text-cyan-400" />
-                Team Arrangement & Autobalance
-                {hasAssignedTeams && (
-                  teamAssignmentMode === 'autobalanced' ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/35 px-2.5 py-0.5 text-xs font-semibold text-cyan-200">
-                      <Sparkles className="w-3 h-3" />
-                      Autobalanced
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
-                      Manual Teams
-                    </span>
-                  )
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-2">
+                  <Scale className="w-5 h-5 text-cyan-400 shrink-0" />
+                  <span>Team Arrangement &amp; Autobalance</span>
+                  {hasAssignedTeams && (
+                    teamAssignmentMode === 'autobalanced' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/35 px-2.5 py-0.5 text-xs font-semibold text-cyan-200">
+                        <Sparkles className="w-3 h-3" />
+                        Autobalanced
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
+                        Manual Teams
+                      </span>
+                    )
+                  )}
+                  {view === 'all' && hasAssignedTeams && (
+                    teamsVisible ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                        <Eye className="w-3 h-3" />
+                        Teams Public
+                      </span>
+                    ) : publicVisibility === 'roster' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                        <EyeOff className="w-3 h-3" />
+                        Teams Hidden
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                        <EyeOff className="w-3 h-3" />
+                        Roster &amp; Teams Hidden
+                      </span>
+                    )
+                  )}
+                </h2>
+                {teamControlsExpanded ? (
+                  <p className="text-xs text-slate-400 mt-1">
+                    {selectedSignups.length} selected players · Drag players between teams or use
+                    Autobalance · Rating spread:{' '}
+                    <strong className="text-cyan-300">{ratingSpread} pts</strong> ·{' '}
+                    {teamsVisible
+                      ? 'Visible on public sign-up page'
+                      : 'Hidden on public sign-up page until you click Confirm and Show Teams'}
+                    {swapSource && (
+                      <span className="ml-2 text-amber-300">
+                        · Click another player to swap with {swapSource.player?.name}
+                      </span>
+                    )}
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-400 mt-1">
+                    {selectedSignups.length} players · Spread:{' '}
+                    <strong className="text-cyan-300">{ratingSpread} pts</strong>
+                    {swapSource && (
+                      <span className="ml-2 text-amber-300">
+                        · Swapping {swapSource.player?.name}
+                      </span>
+                    )}
+                  </p>
                 )}
-                {view === 'all' && hasAssignedTeams && (
-                  teamsVisible ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
-                      <Eye className="w-3 h-3" />
-                      Teams Public
-                    </span>
-                  ) : publicVisibility === 'roster' ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
-                      <EyeOff className="w-3 h-3" />
-                      Teams Hidden
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
-                      <EyeOff className="w-3 h-3" />
-                      Roster &amp; Teams Hidden
-                    </span>
-                  )
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTeamControlsExpanded((prev) => !prev)}
+                aria-expanded={teamControlsExpanded}
+                title={teamControlsExpanded ? 'Collapse team controls' : 'Expand team controls'}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:border-slate-600 transition shrink-0"
+              >
+                <span>{teamControlsExpanded ? 'Hide' : 'Controls'}</span>
+                {teamControlsExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
                 )}
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                {selectedSignups.length} selected players · Drag players between teams or use
-                Autobalance · Rating spread:{' '}
-                <strong className="text-cyan-300">{ratingSpread} pts</strong> ·{' '}
-                {teamsVisible
-                  ? 'Visible on public sign-up page'
-                  : 'Hidden on public sign-up page until you click Confirm and Show Teams'}
-                {swapSource && (
-                  <span className="ml-2 text-amber-300">
-                    · Click another player to swap with {swapSource.player?.name}
-                  </span>
-                )}
-              </p>
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            {teamControlsExpanded && (
+              <div className="flex flex-wrap items-center gap-2.5 pt-1 border-t border-slate-800/80">
               {view === 'all' && hasAssignedTeams && (
                 teamsVisible ? (
                   <button
@@ -1002,7 +1071,8 @@ export default function AdminTeamsTab({
                 <RotateCcw className="w-3.5 h-3.5" />
                 Clear
               </button>
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Manual Team Audit Panel */}
@@ -1155,6 +1225,32 @@ export default function AdminTeamsTab({
               </button>
             </div>
           )}
+
+      {/* Sort Players Bar (always accessible even when top controls are collapsed on mobile) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-slate-400">
+          Sort players in teams &amp; pool:
+        </span>
+        <div className="inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+          {PLAYER_SORT_OPTIONS.map((opt) => {
+            const active = playerSortBy === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPlayerSortBy(opt.id)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-200'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Unassigned Players Pool (also acts as a drop zone to bench a player) */}
       {(teamBuckets.unassigned.length > 0 || draggingSignup?.team_number) && (

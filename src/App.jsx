@@ -39,6 +39,9 @@ const ClinicAdminPlayersTab = lazy(() =>
 const ClinicAdminPromotionsTab = lazy(() =>
   import('./components/clinic/ClinicAdminPromotionsTab')
 );
+const ClinicAdminHistoryTab = lazy(() =>
+  import('./components/clinic/ClinicAdminHistoryTab')
+);
 const AdminAuditLogTab = lazy(() =>
   import('./components/AdminAuditLogTab')
 );
@@ -966,6 +969,11 @@ function UnifiedApp({
                                 label: 'Push History',
                                 icon: Bell,
                               },
+                              {
+                                id: 'history',
+                                label: 'Clinic History',
+                                icon: Calendar,
+                              },
                             ],
                           },
                         ]
@@ -1018,6 +1026,18 @@ function UnifiedApp({
                     store={clinicStore}
                     pageScope="clinic"
                     onToast={showToast}
+                  />
+                ) : clinicAdminTab === 'history' ? (
+                  <ClinicAdminHistoryTab
+                    sessions={clinicDashboard.sessions || []}
+                    players={clinicDashboard.players || []}
+                    allSignups={clinicDashboard.allSignups || []}
+                    onOpenSession={(sessionId) => {
+                      setSelectedClinicSessionId(sessionId);
+                      setClinicAdminTab('sessions');
+                    }}
+                    onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
+                    refreshing={loadingClinicDash}
                   />
                 ) : (
                   <AdminManagersPanel

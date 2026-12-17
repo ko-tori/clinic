@@ -7,7 +7,7 @@ This document tracks rating, balancing, and audit parameters to re-evaluate once
 ## 1. Elo Rating Model Calibration
 - **Favorite Win Rate vs. Expected Probability**: Compare actual favorite win rate across rating spread buckets (`< 15`, `15–40`, `40+` pts) in **Admin → Logs → Match History → Balance & Insights** against the theoretical Elo curve (`1 / (1 + 10^(-spread/400))`).
 - **K-Factor (`K = 24`) & Margin Multiplier**: Check whether ratings are converging smoothly or oscillating too much week-to-week. Consider a higher provisional K-factor (e.g., `K = 36`) for players with `< 10` matches and lower (`K = 20`) for established players (`20+` matches).
-- **Initial Tier Spacing (`1400` / `1500` / `1600`)**: Check whether the average ratings of Beginner (`1400`), Exempt Beginner (`1500`), and Intermediate (`1600`) players have drifted toward each other or spread further apart, and set the default starting rating for *new* players accordingly (currently `DEFAULT_RATING = 1500` in `src/lib/opengymAlgorithms.js`).
+- **Initial Tier Spacing (`1400` / `1500` / `1600`)**: Check whether the average ratings of Beginner (`1400`), Exempt Beginner (`1500`), and Intermediate (`1600`) players have drifted toward each other or spread further apart, and set the default starting rating for *new* players accordingly (currently `DEFAULT_RATING = 1400` in `src/lib/opengymAlgorithms.js`).
 - **Rating Inflation / Drift**: Verify whether the pool average stays near its starting mean or drifts if high/low rated players churn.
 - **Inactivity / Rating Uncertainty**: Decide whether players returning after a long break (e.g., 8+ weeks absent) should temporarily get a slightly higher K-factor to re-calibrate faster.
 
@@ -31,6 +31,7 @@ This document tracks rating, balancing, and audit parameters to re-evaluate once
 - **Anchor Stacking & Variance**: Check whether teams with a huge internal rating gap (e.g., 1650 + 1300) play noticeably differently from evenly distributed teams of the same average, and decide whether to add a **Rating Variance** notice.
 - **Missing Setter / Position Coverage**: Once enough players have filled out their ranked positions in their profile, consider adding a **Missing Setter (`Warning`)** check (0 players with Setter as 1st or 2nd choice).
 
-## 5. Ranked Position Preferences Adoption
+## 5. Ranked Position Preferences & Mobile UX
 - **Profile Completion Rate**: Check what percentage of active Open Gym players have set 1st and 2nd choice positions in `public.players.preferred_positions`.
 - **Prompting / Onboarding**: If adoption is low, add a gentle one-time reminder banner on the Open Gym sign-up page prompting players to set their ranked positions in their Profile.
+- **Mobile Team Builder Controls Card**: Currently the **Team Arrangement & Autobalance** card auto-collapses on mobile (`< 768px`) to keep the roster front-and-center during manual team setup. Revisit whether to keep it collapsed by default or expand it once Autobalance / Keep Groups is used regularly.

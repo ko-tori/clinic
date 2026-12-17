@@ -1526,7 +1526,7 @@ export default function AdminLotteryTab({
                                 <div className="hidden sm:block text-xs text-slate-400">
                                   {formatPhone(s.player?.phone)} · Rating{' '}
                                   <span className="text-cyan-300 font-medium">
-                                    {Math.round(Number(s.player?.rating || 1500))}
+                                    {Math.round(Number(s.player?.rating || 1400))}
                                   </span>
                                 </div>
                               </div>

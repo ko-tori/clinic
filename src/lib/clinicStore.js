@@ -461,7 +461,8 @@ function createSupabaseStore() {
           supabase
             .from('clinic_signups')
             .select('id, session_id, player_phone, group_id, is_guaranteed, status, waitlist_order, lottery_weight, previous_extra_tickets, withdrawn_at, created_at')
-            .order('created_at', { ascending: true }),
+            .order('created_at', { ascending: true })
+            .range(0, 9999),
           isHostOnly
             ? Promise.resolve({ data: [], error: null })
             : supabase
@@ -669,7 +670,15 @@ function createSupabaseStore() {
         player: f.player_phone ? playersByPhone[f.player_phone] || null : null,
       }));
 
-      return { sessions, activeSession, players, signups, promotionRequests, feedbackSubmissions };
+      return {
+        sessions,
+        activeSession,
+        players,
+        signups,
+        allSignups,
+        promotionRequests,
+        feedbackSubmissions,
+      };
     },
 
     async createNewSession({

@@ -5,7 +5,7 @@
 // 4. Score-aware team Elo rating updates (first to 21)
 // 5. Team autobalancing (snake draft + pairwise local search optimization)
 
-export const DEFAULT_RATING = 1500;
+export const DEFAULT_RATING = 1400;
 export const DEFAULT_CAPACITY = 32;
 export const DEFAULT_NUM_TEAMS = 4;
 export const DEFAULT_TARGET_SCORE = 21;

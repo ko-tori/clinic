@@ -67,7 +67,7 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
       setNoteDrafts((prev) => ({ ...prev, [player.id]: player.notes || '' }));
       setRatingDrafts((prev) => ({
         ...prev,
-        [player.id]: String(Math.round(Number(player.rating || 1500))),
+        [player.id]: String(Math.round(Number(player.rating || 1400))),
       }));
       setTicketDrafts((prev) => ({
         ...prev,
@@ -283,7 +283,7 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-400">
                       <span className="inline-flex items-center gap-1 text-cyan-300 font-medium">
                         <TrendingUp className="w-3.5 h-3.5" />
-                        Hidden Rating: {Number(player.rating || 1500).toFixed(1)}
+                        Hidden Rating: {Number(player.rating || 1400).toFixed(1)}
                       </span>
                       <span>
                         Attended:{' '}
@@ -392,7 +392,7 @@ export default function AdminPlayersTab({ store, players, onRefresh, onToast }) 
                           <input
                             type="number"
                             step="1"
-                            value={ratingDrafts[player.id] ?? '1500'}
+                            value={ratingDrafts[player.id] ?? '1400'}
                             onChange={(e) =>
                               setRatingDrafts((prev) => ({
                                 ...prev,
