@@ -20,10 +20,16 @@ import {
   ChevronDown,
   ChevronUp,
   UserMinus,
+  AlertTriangle,
+  Info,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   DEFAULT_NUM_TEAMS,
   DEFAULT_RATING,
+  RATING_IMBALANCE_NOTICE_THRESHOLD,
+  auditManualTeams,
   autoBalanceTeams,
   calculateMatchRatingUpdate,
   formatPhone,
@@ -51,18 +57,40 @@ const POSITION_META = {
   'Libero / DS': { short: 'L/DS', cls: 'bg-rose-500/15 border-rose-500/35 text-rose-200' },
 };
 
-function PositionBadge({ position }) {
-  if (!position) return null;
-  const meta = POSITION_META[position] || {
-    short: position,
+function PositionBadge({ position, positions }) {
+  const list =
+    Array.isArray(positions) && positions.length > 0
+      ? positions
+      : position
+        ? [position]
+        : [];
+  if (list.length === 0) return null;
+  const primary = list[0];
+  const secondary = list.slice(1);
+  const meta = POSITION_META[primary] || {
+    short: primary,
     cls: 'bg-slate-800 border-slate-700 text-slate-300',
   };
+  const ordinals = ['1st', '2nd', '3rd', '4th', '5th'];
+  const fullTooltip = list
+    .map((p, idx) => `${ordinals[idx] || `#${idx + 1}`}: ${p}`)
+    .join(' · ');
+
   return (
-    <span
-      title={`Preferred Position: ${position}`}
-      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${meta.cls}`}
-    >
-      {meta.short}
+    <span className="inline-flex items-center gap-1" title={fullTooltip}>
+      <span
+        className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${meta.cls}`}
+      >
+        {meta.short}
+      </span>
+      {secondary.length > 0 && (
+        <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 leading-none">
+          /
+          {secondary
+            .map((p) => (POSITION_META[p]?.short || p))
+            .join(',')}
+        </span>
+      )}
     </span>
   );
 }
@@ -74,7 +102,7 @@ export default function AdminTeamsTab({
   onToast,
   view = 'all',
 }) {
-  const { activeSession, signups, matches, players = [], scorers = [] } = data;
+  const { activeSession, signups, matches, players = [], scorers = [], pastTeamHistory = [] } = data;
   const maxAssignedTeam = useMemo(() => {
     let maxT = 0;
     for (const s of signups) {
@@ -172,6 +200,11 @@ export default function AdminTeamsTab({
   // Click-to-swap helper
   const [swapSource, setSwapSource] = useState(null);
 
+  // Manual team audit mode toggle (enabled by default for manual teams)
+  const [auditMode, setAuditMode] = useState(
+    () => activeSession?.team_assignment_mode !== 'autobalanced'
+  );
+
   // Drag-and-drop state
   const [draggingSignup, setDraggingSignup] = useState(null);
   const [dragOverZone, setDragOverZone] = useState(null); // null | 'unassigned' | teamNumber (1..N)
@@ -223,6 +256,17 @@ export default function AdminTeamsTab({
     if (activeAvgs.length < 2) return 0;
     return Math.round((Math.max(...activeAvgs) - Math.min(...activeAvgs)) * 10) / 10;
   }, [teamAvgs]);
+
+  const manualAudit = useMemo(
+    () =>
+      auditManualTeams({
+        buckets: teamBuckets.buckets,
+        numTeams,
+        pastTeamHistory,
+        ratingImbalanceThreshold: RATING_IMBALANCE_NOTICE_THRESHOLD,
+      }),
+    [teamBuckets.buckets, numTeams, pastTeamHistory]
+  );
 
   const standings = useMemo(() => {
     const table = {};
@@ -280,7 +324,10 @@ export default function AdminTeamsTab({
         rating: Number(s.player?.rating || DEFAULT_RATING),
       }));
       const balanced = autoBalanceTeams(payload, numTeams);
-      await store.updateTeamAssignments(balanced.assignments);
+      await store.updateTeamAssignments(balanced.assignments, {
+        sessionId: activeSession?.id,
+        mode: 'autobalanced',
+      });
       await onRefresh();
       onToast(
         `Autobalanced ${selectedSignups.length} players into ${numTeams} teams (rating spread: ${balanced.spread} pts).`
@@ -293,6 +340,8 @@ export default function AdminTeamsTab({
   };
 
   const publicVisibility = activeSession?.public_visibility || 'hidden';
+  const teamAssignmentMode =
+    activeSession?.team_assignment_mode === 'autobalanced' ? 'autobalanced' : 'manual';
   const hasAssignedTeams = selectedSignups.some((s) => s.team_number != null);
   const teamsVisible = publicVisibility === 'teams';
 
@@ -303,7 +352,10 @@ export default function AdminTeamsTab({
       selectedSignups.forEach((s) => {
         cleared[s.id] = null;
       });
-      await store.updateTeamAssignments(cleared);
+      await store.updateTeamAssignments(cleared, {
+        sessionId: activeSession?.id,
+        mode: 'manual',
+      });
       if (publicVisibility === 'teams') {
         await store.setPublicVisibility(activeSession.id, 'roster');
       }
@@ -366,7 +418,10 @@ export default function AdminTeamsTab({
   const handleMovePlayer = async (signupId, newTeam) => {
     setBusy(true);
     try {
-      await store.updateTeamAssignments({ [signupId]: newTeam ? Number(newTeam) : null });
+      await store.updateTeamAssignments(
+        { [signupId]: newTeam ? Number(newTeam) : null },
+        { sessionId: activeSession?.id, mode: 'manual' }
+      );
       await onRefresh();
     } catch (err) {
       onToast(err.message || 'Failed to move player.', 'error');
@@ -418,10 +473,13 @@ export default function AdminTeamsTab({
     }
     setBusy(true);
     try {
-      await store.updateTeamAssignments({
-        [swapSource.id]: signup.team_number || null,
-        [signup.id]: swapSource.team_number || null,
-      });
+      await store.updateTeamAssignments(
+        {
+          [swapSource.id]: signup.team_number || null,
+          [signup.id]: swapSource.team_number || null,
+        },
+        { sessionId: activeSession?.id, mode: 'manual' }
+      );
       setSwapSource(null);
       await onRefresh();
       onToast(`Swapped ${swapSource.player?.name} and ${signup.player?.name}.`);
@@ -540,6 +598,7 @@ export default function AdminTeamsTab({
         scoreB: sB,
         teamAPlayers: listA.map((s) => s.player),
         teamBPlayers: listB.map((s) => s.player),
+        teamAssignmentMode,
       });
       await onRefresh();
       onToast(
@@ -617,6 +676,7 @@ export default function AdminTeamsTab({
       scoreB: sB,
       teamAPlayers: listA.map((s) => s.player),
       teamBPlayers: listB.map((s) => s.player),
+      teamAssignmentMode,
     });
     await onRefresh();
     onToast(
@@ -706,6 +766,18 @@ export default function AdminTeamsTab({
               <h2 className="text-lg font-bold text-white flex flex-wrap items-center gap-2">
                 <Scale className="w-5 h-5 text-cyan-400" />
                 Team Arrangement & Autobalance
+                {hasAssignedTeams && (
+                  teamAssignmentMode === 'autobalanced' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/35 px-2.5 py-0.5 text-xs font-semibold text-cyan-200">
+                      <Sparkles className="w-3 h-3" />
+                      Autobalanced
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
+                      Manual Teams
+                    </span>
+                  )
+                )}
                 {view === 'all' && hasAssignedTeams && (
                   teamsVisible ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
@@ -782,6 +854,42 @@ export default function AdminTeamsTab({
 
               <button
                 type="button"
+                onClick={() => setAuditMode((prev) => !prev)}
+                title="Toggle Manual Team Audit Mode to flag repeat teammates, position stacking, and rating imbalance"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                  auditMode
+                    ? manualAudit.warnings.length > 0
+                      ? 'border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                      : manualAudit.notices.length > 0
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                        : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {manualAudit.warnings.length > 0 ? (
+                  <ShieldAlert className="w-4 h-4" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4" />
+                )}
+                <span>Audit Mode</span>
+                {hasAssignedTeams && (manualAudit.warnings.length > 0 || manualAudit.notices.length > 0) && (
+                  <span className="inline-flex items-center gap-1 ml-0.5">
+                    {manualAudit.warnings.length > 0 && (
+                      <span className="rounded-full bg-rose-500/30 px-1.5 py-0.5 text-[10px] font-bold text-rose-100 tabular-nums">
+                        {manualAudit.warnings.length}W
+                      </span>
+                    )}
+                    {manualAudit.notices.length > 0 && (
+                      <span className="rounded-full bg-amber-500/30 px-1.5 py-0.5 text-[10px] font-bold text-amber-100 tabular-nums">
+                        {manualAudit.notices.length}N
+                      </span>
+                    )}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 disabled={busy}
                 onClick={handleAutoBalance}
                 className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-lg shadow-cyan-500/15"
@@ -801,6 +909,109 @@ export default function AdminTeamsTab({
               </button>
             </div>
           </div>
+
+          {/* Manual Team Audit Panel */}
+          {auditMode && hasAssignedTeams && (
+            <div
+              className={`rounded-2xl border p-4 space-y-3 ${
+                manualAudit.warnings.length > 0
+                  ? 'border-rose-500/35 bg-rose-950/15'
+                  : manualAudit.notices.length > 0
+                    ? 'border-amber-500/35 bg-amber-950/15'
+                    : 'border-emerald-500/30 bg-emerald-950/15'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {manualAudit.warnings.length > 0 ? (
+                    <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+                  ) : manualAudit.notices.length > 0 ? (
+                    <Info className="w-4 h-4 text-amber-400 shrink-0" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  )}
+                  <h3 className="text-sm font-bold text-white">Manual Team Audit</h3>
+                  <span className="text-[11px] text-slate-400">
+                    ({pastTeamHistory.length} prior{' '}
+                    {pastTeamHistory.length === 1 ? 'session' : 'sessions'} checked)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <span
+                    className={`rounded-full border px-2 py-0.5 ${
+                      manualAudit.warnings.length > 0
+                        ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    }`}
+                  >
+                    {manualAudit.warnings.length}{' '}
+                    {manualAudit.warnings.length === 1 ? 'Warning' : 'Warnings'}
+                  </span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 ${
+                      manualAudit.notices.length > 0
+                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                        : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    }`}
+                  >
+                    {manualAudit.notices.length}{' '}
+                    {manualAudit.notices.length === 1 ? 'Notice' : 'Notices'}
+                  </span>
+                </div>
+              </div>
+
+              {manualAudit.totalIssues === 0 ? (
+                <p className="text-xs text-emerald-200/90">
+                  All clear — no consecutive repeat teammates, position stacking (3+ same primary),
+                  or rating imbalance (≥ {RATING_IMBALANCE_NOTICE_THRESHOLD} pts) detected.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {/* Warnings Tier */}
+                  {manualAudit.warnings.length > 0 && (
+                    <div className="rounded-xl border border-rose-500/30 bg-slate-950/70 p-3 space-y-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        Warnings ({manualAudit.warnings.length})
+                      </div>
+                      <ul className="space-y-1.5">
+                        {manualAudit.warnings.map((w) => (
+                          <li
+                            key={w.id}
+                            className="rounded-lg border border-rose-500/20 bg-rose-500/5 px-2.5 py-1.5 text-xs"
+                          >
+                            <div className="font-semibold text-rose-200">{w.title}</div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">{w.detail}</div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Notices Tier */}
+                  {manualAudit.notices.length > 0 && (
+                    <div className="rounded-xl border border-amber-500/30 bg-slate-950/70 p-3 space-y-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                        <Info className="w-3.5 h-3.5" />
+                        Notices ({manualAudit.notices.length})
+                      </div>
+                      <ul className="space-y-1.5">
+                        {manualAudit.notices.map((n) => (
+                          <li
+                            key={n.id}
+                            className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-2.5 py-1.5 text-xs"
+                          >
+                            <div className="font-semibold text-amber-200">{n.title}</div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">{n.detail}</div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Hidden Teams Banner */}
           {view === 'all' && hasAssignedTeams && !teamsVisible && (
@@ -865,7 +1076,10 @@ export default function AdminTeamsTab({
                 >
                   <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span className="font-medium text-slate-100">{s.player?.name}</span>
-                  <PositionBadge position={s.player?.preferred_position} />
+                  <PositionBadge
+                    position={s.player?.preferred_position}
+                    positions={s.player?.preferred_positions}
+                  />
                   <span className="text-cyan-300">
                     {Math.round(Number(s.player?.rating || DEFAULT_RATING))}
                   </span>
@@ -896,6 +1110,9 @@ export default function AdminTeamsTab({
           const avg = teamAvgs[t];
           const badgeStyle = TEAM_COLORS[(t - 1) % TEAM_COLORS.length];
           const isOver = dragOverZone === t;
+          const tFlag = auditMode ? manualAudit.teamFlags[t] : null;
+          const hasTeamWarning = Boolean(tFlag && tFlag.warnings.length > 0);
+          const hasTeamNotice = Boolean(tFlag && tFlag.notices.length > 0);
 
           return (
             <div
@@ -910,15 +1127,39 @@ export default function AdminTeamsTab({
               className={`rounded-2xl border p-4 flex flex-col gap-3 transition ${
                 isOver
                   ? 'border-cyan-400 bg-cyan-500/10 ring-2 ring-cyan-400/50'
-                  : 'border-slate-800 bg-slate-900/80'
+                  : hasTeamWarning
+                    ? 'border-rose-500/50 bg-slate-900/80 ring-1 ring-rose-500/25'
+                    : hasTeamNotice
+                      ? 'border-amber-500/40 bg-slate-900/80'
+                      : 'border-slate-800 bg-slate-900/80'
               }`}
             >
-              <div className="flex items-center justify-between">
-                <span
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${badgeStyle}`}
-                >
-                  Team {t} ({members.length})
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${badgeStyle}`}
+                  >
+                    Team {t} ({members.length})
+                  </span>
+                  {auditMode && hasTeamWarning && (
+                    <span
+                      title={tFlag.warnings.map((w) => w.title).join('\n')}
+                      className="inline-flex items-center gap-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 text-[10px] font-bold text-rose-200"
+                    >
+                      <AlertTriangle className="w-2.5 h-2.5" />
+                      {tFlag.warnings.length}
+                    </span>
+                  )}
+                  {auditMode && hasTeamNotice && (
+                    <span
+                      title={tFlag.notices.map((n) => n.title).join('\n')}
+                      className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-200"
+                    >
+                      <Info className="w-2.5 h-2.5" />
+                      {tFlag.notices.length}
+                    </span>
+                  )}
+                </div>
                 <span className="text-xs text-slate-400">
                   Avg:{' '}
                   <strong className="text-white">
@@ -938,6 +1179,7 @@ export default function AdminTeamsTab({
                 return (
                   <div className="flex flex-wrap items-center gap-1.5 -mt-1">
                     {entries.map(([pos, cnt]) => {
+                      const isOverloaded = Boolean(tFlag?.overloadedPositions?.has(pos));
                       const meta = POSITION_META[pos] || {
                         short: pos,
                         cls: 'bg-slate-800 border-slate-700 text-slate-300',
@@ -945,8 +1187,16 @@ export default function AdminTeamsTab({
                       return (
                         <span
                           key={pos}
-                          title={`${cnt} ${pos}`}
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${meta.cls}`}
+                          title={
+                            isOverloaded
+                              ? `Warning: ${cnt} ${pos}s on Team ${t}`
+                              : `${cnt} ${pos}`
+                          }
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+                            isOverloaded
+                              ? 'bg-rose-500/25 border-rose-400/70 text-rose-100 ring-1 ring-rose-400/40'
+                              : meta.cls
+                          }`}
                         >
                           {cnt} {meta.short}
                         </span>
@@ -965,6 +1215,7 @@ export default function AdminTeamsTab({
                   members.map((s) => {
                     const isSwapSelected = swapSource?.id === s.id;
                     const isDragging = draggingSignup?.id === s.id;
+                    const streakInfo = tFlag?.playerStreaks?.[s.player?.phone] || null;
                     return (
                       <div
                         key={s.id}
@@ -980,12 +1231,31 @@ export default function AdminTeamsTab({
                         <div className="flex items-center gap-1.5 min-w-0">
                           <GripVertical className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                           <div className="min-w-0">
-                            <div className="font-medium text-slate-100 truncate">
-                              {s.player?.name}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-medium text-slate-100 truncate">
+                                {s.player?.name}
+                              </span>
+                              {streakInfo && streakInfo.maxStreak >= 2 && (
+                                <span
+                                  title={streakInfo.peers
+                                    .map((p) => `${p.streak}× in a row with ${p.name}`)
+                                    .join('\n')}
+                                  className={`inline-flex items-center rounded-full border px-1.5 py-0.2 text-[10px] font-bold leading-tight shrink-0 ${
+                                    streakInfo.maxStreak >= 3
+                                      ? 'bg-rose-500/20 border-rose-500/45 text-rose-200'
+                                      : 'bg-amber-500/20 border-amber-500/45 text-amber-200'
+                                  }`}
+                                >
+                                  {streakInfo.maxStreak}×
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-cyan-300/90">
                               <span>{Number(s.player?.rating || DEFAULT_RATING).toFixed(1)}</span>
-                              <PositionBadge position={s.player?.preferred_position} />
+                              <PositionBadge
+                                position={s.player?.preferred_position}
+                                positions={s.player?.preferred_positions}
+                              />
                             </div>
                           </div>
                         </div>
@@ -1476,11 +1746,23 @@ export default function AdminTeamsTab({
                     <div key={m.id} className="pt-2.5 first:pt-0 space-y-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-100">
-                            Team {m.team_a}{' '}
-                            <span className="text-emerald-300">{m.score_a}</span> –{' '}
-                            <span className="text-emerald-300">{m.score_b}</span> Team{' '}
-                            {m.team_b}
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
+                            <span>
+                              Team {m.team_a}{' '}
+                              <span className="text-emerald-300">{m.score_a}</span> –{' '}
+                              <span className="text-emerald-300">{m.score_b}</span> Team{' '}
+                              {m.team_b}
+                            </span>
+                            {m.team_assignment_mode === 'autobalanced' ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/35 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+                                <Sparkles className="w-2.5 h-2.5" />
+                                Auto
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-full bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                                Manual
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-400">
                             Avg {Number(m.team_a_avg_rating).toFixed(0)} vs{' '}

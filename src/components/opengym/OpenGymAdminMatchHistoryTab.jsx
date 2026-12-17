@@ -14,6 +14,7 @@ import {
   UserMinus,
   RotateCcw,
   ArrowUpDown,
+  Sparkles,
 } from 'lucide-react';
 import {
   DEFAULT_RATING,
@@ -40,6 +41,7 @@ export default function OpenGymAdminMatchHistoryTab({
   const [busyId, setBusyId] = useState('');
   const [subView, setSubView] = useState('matches'); // 'matches' | 'players' | 'insights'
   const [sessionFilter, setSessionFilter] = useState('all');
+  const [modeFilter, setModeFilter] = useState('all'); // 'all' | 'manual' | 'autobalanced'
   const [query, setQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState(() => new Set());
   const [playerSort, setPlayerSort] = useState({ key: 'winRate', dir: 'desc' });
@@ -99,6 +101,8 @@ export default function OpenGymAdminMatchHistoryTab({
       return {
         ...m,
         session: sess,
+        teamAssignmentMode:
+          m.team_assignment_mode === 'autobalanced' ? 'autobalanced' : 'manual',
         scoreA,
         scoreB,
         avgA,
@@ -119,14 +123,27 @@ export default function OpenGymAdminMatchHistoryTab({
     });
   }, [matches, sessionsById, playersByPhone]);
 
+  const modeCounts = useMemo(() => {
+    let manual = 0;
+    let autobalanced = 0;
+    for (const m of enrichedMatches) {
+      if (sessionFilter !== 'all' && m.session_id !== sessionFilter) continue;
+      if (m.teamAssignmentMode === 'autobalanced') autobalanced += 1;
+      else manual += 1;
+    }
+    return { manual, autobalanced, total: manual + autobalanced };
+  }, [enrichedMatches, sessionFilter]);
+
   const filteredMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
     return enrichedMatches.filter((m) => {
       if (sessionFilter !== 'all' && m.session_id !== sessionFilter) return false;
+      if (modeFilter !== 'all' && m.teamAssignmentMode !== modeFilter) return false;
       if (!q) return true;
       const haystack = [
         m.session?.title || '',
         m.session?.session_date || '',
+        m.teamAssignmentMode,
         `team ${m.team_a}`,
         `team ${m.team_b}`,
         ...m.namesA,
@@ -138,7 +155,7 @@ export default function OpenGymAdminMatchHistoryTab({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [enrichedMatches, sessionFilter, query]);
+  }, [enrichedMatches, sessionFilter, modeFilter, query]);
 
   // Summary KPIs over filteredMatches
   const summary = useMemo(() => {
@@ -288,6 +305,34 @@ export default function OpenGymAdminMatchHistoryTab({
       }
     }
 
+    const modeComparison = ['manual', 'autobalanced'].map((modeKey) => {
+      const list = filteredMatches.filter((m) => m.teamAssignmentMode === modeKey);
+      const count = list.length;
+      let sumMargin = 0;
+      let closeGames = 0;
+      let sumSpread = 0;
+      let favWins = 0;
+      let decided = 0;
+      for (const m of list) {
+        sumMargin += m.margin;
+        if (m.margin <= 3) closeGames += 1;
+        sumSpread += m.ratingSpread;
+        if (m.winnerSide !== 'tie' && m.favoredSide !== 'even') {
+          decided += 1;
+          if (m.winnerSide === m.favoredSide) favWins += 1;
+        }
+      }
+      return {
+        key: modeKey,
+        label: modeKey === 'autobalanced' ? 'Autobalanced Teams' : 'Manual Teams',
+        matches: count,
+        avgMargin: count > 0 ? (sumMargin / count).toFixed(1) : '—',
+        closePct: count > 0 ? `${Math.round((closeGames / count) * 100)}%` : '—',
+        avgSpread: count > 0 ? (sumSpread / count).toFixed(1) : '—',
+        favWinPct: decided > 0 ? `${Math.round((favWins / decided) * 100)}%` : '—',
+      };
+    });
+
     const closestGames = [...filteredMatches]
       .sort((a, b) => a.margin - b.margin || b.totalPoints - a.totalPoints)
       .slice(0, 5);
@@ -297,7 +342,7 @@ export default function OpenGymAdminMatchHistoryTab({
       .sort((a, b) => b.ratingSpread - a.ratingSpread || b.margin - a.margin)
       .slice(0, 5);
 
-    return { buckets, closestGames, biggestUpsets };
+    return { buckets, modeComparison, closestGames, biggestUpsets };
   }, [filteredMatches]);
 
   // Group filteredMatches by session for the Match Log
@@ -380,6 +425,7 @@ export default function OpenGymAdminMatchHistoryTab({
 
   const resetFilters = () => {
     setSessionFilter('all');
+    setModeFilter('all');
     setQuery('');
   };
 
@@ -400,7 +446,7 @@ export default function OpenGymAdminMatchHistoryTab({
           </div>
 
           <div className="flex items-center gap-2">
-            {(sessionFilter !== 'all' || query) && (
+            {(sessionFilter !== 'all' || modeFilter !== 'all' || query) && (
               <button
                 type="button"
                 onClick={resetFilters}
@@ -447,6 +493,19 @@ export default function OpenGymAdminMatchHistoryTab({
                   {formatSessionDate(s.session_date)} · {s.title}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Scale className="w-4 h-4 text-slate-500 shrink-0" />
+            <select
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white focus:border-cyan-500 focus:outline-none"
+            >
+              <option value="all">All Team Modes ({modeCounts.total})</option>
+              <option value="manual">Manual Teams ({modeCounts.manual})</option>
+              <option value="autobalanced">Autobalanced ({modeCounts.autobalanced})</option>
             </select>
           </div>
 
@@ -581,6 +640,17 @@ export default function OpenGymAdminMatchHistoryTab({
                               Team {m.team_b}
                             </span>
                           </div>
+
+                          {m.teamAssignmentMode === 'autobalanced' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan-200">
+                              <Sparkles className="w-3 h-3" />
+                              Autobalanced
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full bg-slate-800 border border-slate-700 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              Manual
+                            </span>
+                          )}
 
                           {m.isUpset && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
@@ -818,6 +888,70 @@ export default function OpenGymAdminMatchHistoryTab({
       ) : (
         /* BALANCE & INSIGHTS VIEW */
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Manual vs Autobalanced Comparison */}
+          <div className="lg:col-span-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-cyan-400" />
+              Manual vs. Autobalanced Teams
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {insights.modeComparison.map((row) => (
+                <div
+                  key={row.key}
+                  className={`rounded-xl border p-4 space-y-2 ${
+                    row.key === 'autobalanced'
+                      ? 'border-cyan-500/30 bg-cyan-950/15'
+                      : 'border-slate-800 bg-slate-950/70'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      {row.key === 'autobalanced' && (
+                        <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                      )}
+                      {row.label}
+                    </span>
+                    <span className="text-xs font-bold text-white tabular-nums">
+                      {row.matches} {row.matches === 1 ? 'match' : 'matches'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        Avg Margin
+                      </div>
+                      <div className="font-semibold text-cyan-300 tabular-nums">
+                        {row.avgMargin}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        Close (≤3)
+                      </div>
+                      <div className="font-semibold text-white tabular-nums">{row.closePct}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        Avg Spread
+                      </div>
+                      <div className="font-semibold text-slate-200 tabular-nums">
+                        {row.avgSpread}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        Fav Win %
+                      </div>
+                      <div className="font-semibold text-emerald-300 tabular-nums">
+                        {row.favWinPct}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Rating Spread Buckets */}
           <div className="lg:col-span-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
             <h3 className="text-sm font-semibold text-white flex items-center gap-2">

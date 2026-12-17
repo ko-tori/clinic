@@ -235,6 +235,14 @@ function createSupabaseStore() {
       return data;
     },
 
+    async updateMyPreferredPositions(positions) {
+      const { data, error } = await supabase.rpc('update_my_preferred_positions', {
+        p_positions: Array.isArray(positions) ? positions : [],
+      });
+      if (error) throw error;
+      return data;
+    },
+
     async updateMyNotificationPreferences(prefs) {
       const { data, error } = await supabase.rpc('update_my_notification_preferences', {
         p_prefs: prefs,

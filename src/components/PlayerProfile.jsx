@@ -392,17 +392,22 @@ export default function PlayerProfile({
     }
   };
 
-  const handleSelectPosition = async (nextPosition) => {
+  const saveRankedPositions = async (nextPositions) => {
     setPositionFeedback(null);
     setSavingPosition(true);
     try {
-      const res = await store.updateMyPreferredPosition(nextPosition);
+      const res = await store.updateMyPreferredPositions(nextPositions);
       if (!res?.ok) {
         setPositionFeedback({
           type: 'error',
-          text: res?.error || 'Could not update preferred position.',
+          text: res?.error || 'Could not update preferred positions.',
         });
       } else {
+        const saved = Array.isArray(res.preferred_positions)
+          ? res.preferred_positions
+          : res.preferred_position
+            ? [res.preferred_position]
+            : [];
         setProfile((prev) =>
           prev
             ? {
@@ -410,25 +415,55 @@ export default function PlayerProfile({
                 player: {
                   ...prev.player,
                   preferred_position: res.preferred_position || null,
+                  preferred_positions: saved,
                 },
               }
             : prev
         );
         setPositionFeedback({
           type: 'success',
-          text: res.preferred_position
-            ? `Preferred position set to ${res.preferred_position}.`
-            : 'Preferred position cleared.',
+          text:
+            saved.length > 0
+              ? `Saved position preferences: ${saved.map((p, i) => `#${i + 1} ${p}`).join(', ')}.`
+              : 'Preferred positions cleared.',
         });
       }
     } catch (err) {
       setPositionFeedback({
         type: 'error',
-        text: err.message || 'Failed to update preferred position.',
+        text: err.message || 'Failed to update preferred positions.',
       });
     } finally {
       setSavingPosition(false);
     }
+  };
+
+  const getPlayerRankedPositions = (pl) => {
+    if (Array.isArray(pl?.preferred_positions) && pl.preferred_positions.length > 0) {
+      return pl.preferred_positions;
+    }
+    return pl?.preferred_position ? [pl.preferred_position] : [];
+  };
+
+  const handleTogglePosition = (pos) => {
+    const current = getPlayerRankedPositions(profile?.player);
+    if (pos === 'No Preference') {
+      if (current.length > 0) saveRankedPositions([]);
+      return;
+    }
+    const idx = current.indexOf(pos);
+    const next =
+      idx >= 0 ? current.filter((p) => p !== pos) : [...current, pos];
+    saveRankedPositions(next);
+  };
+
+  const handleMovePositionRank = (index, delta) => {
+    const current = getPlayerRankedPositions(profile?.player);
+    const target = index + delta;
+    if (target < 0 || target >= current.length) return;
+    const next = [...current];
+    [next[index], next[target]] = [next[target], next[index]];
+    saveRankedPositions(next);
   };
 
   const handleRequestPromotion = async (e) => {
@@ -914,51 +949,132 @@ export default function PlayerProfile({
           </div>
         </div>
 
-        {/* Preferred Position Selector */}
-        <div className="mt-5 pt-4 border-t border-slate-800/80 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Preferred Position
-            </span>
-            {player.preferred_position && (
-              <span className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300">
-                {player.preferred_position}
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {['No Preference', ...VOLLEYBALL_POSITIONS].map((pos) => {
-              const isSelected =
-                pos === 'No Preference'
-                  ? !player.preferred_position
-                  : player.preferred_position === pos;
-              return (
-                <button
-                  key={pos}
-                  type="button"
-                  disabled={savingPosition}
-                  onClick={() => handleSelectPosition(pos === 'No Preference' ? '' : pos)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold border transition disabled:opacity-50 ${
-                    isSelected
-                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
-                      : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+        {/* Preferred Positions (Ranked) Selector */}
+        {(() => {
+          const rankedPositions = getPlayerRankedPositions(player);
+          const ordinals = ['1st', '2nd', '3rd', '4th', '5th'];
+          return (
+            <div className="mt-5 pt-4 border-t border-slate-800/80 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Preferred Positions (Ranked)
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Tap positions in order of preference (1st choice, 2nd choice, etc.). Tap again to
+                    remove.
+                  </p>
+                </div>
+                {rankedPositions.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={savingPosition}
+                    onClick={() => handleTogglePosition('No Preference')}
+                    className="text-[11px] font-medium text-slate-400 hover:text-slate-200 underline underline-offset-2 disabled:opacity-50"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+
+              {rankedPositions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {rankedPositions.map((pos, idx) => (
+                    <div
+                      key={pos}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-xs font-semibold ${
+                        idx === 0
+                          ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                          : 'bg-slate-800/90 border-slate-700 text-slate-200'
+                      }`}
+                    >
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          idx === 0
+                            ? 'bg-cyan-400/25 text-cyan-100'
+                            : 'bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {ordinals[idx] || `#${idx + 1}`}
+                      </span>
+                      <span>{pos}</span>
+                      {rankedPositions.length > 1 && (
+                        <div className="flex items-center ml-0.5">
+                          <button
+                            type="button"
+                            disabled={savingPosition || idx === 0}
+                            onClick={() => handleMovePositionRank(idx, -1)}
+                            title="Move higher"
+                            className="p-0.5 text-slate-400 hover:text-white disabled:opacity-25 transition"
+                          >
+                            <ChevronUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingPosition || idx === rankedPositions.length - 1}
+                            onClick={() => handleMovePositionRank(idx, 1)}
+                            title="Move lower"
+                            className="p-0.5 text-slate-400 hover:text-white disabled:opacity-25 transition"
+                          >
+                            <ChevronDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        disabled={savingPosition}
+                        onClick={() => handleTogglePosition(pos)}
+                        title={`Remove ${pos}`}
+                        className="p-0.5 text-slate-400 hover:text-rose-300 disabled:opacity-25 transition"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {['No Preference', ...VOLLEYBALL_POSITIONS].map((pos) => {
+                  const rankIdx = pos === 'No Preference' ? -1 : rankedPositions.indexOf(pos);
+                  const isSelected =
+                    pos === 'No Preference' ? rankedPositions.length === 0 : rankIdx >= 0;
+                  return (
+                    <button
+                      key={pos}
+                      type="button"
+                      disabled={savingPosition}
+                      onClick={() => handleTogglePosition(pos)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition disabled:opacity-50 ${
+                        isSelected
+                          ? rankIdx === 0 || pos === 'No Preference'
+                            ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                            : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200/90'
+                          : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                      }`}
+                    >
+                      {rankIdx >= 0 && (
+                        <span className="rounded bg-cyan-400/20 px-1 py-0.2 text-[10px] font-bold text-cyan-200">
+                          #{rankIdx + 1}
+                        </span>
+                      )}
+                      <span>{pos}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {positionFeedback && (
+                <p
+                  className={`text-xs ${
+                    positionFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
                   }`}
                 >
-                  {pos}
-                </button>
-              );
-            })}
-          </div>
-          {positionFeedback && (
-            <p
-              className={`text-xs ${
-                positionFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
-              }`}
-            >
-              {positionFeedback.text}
-            </p>
-          )}
-        </div>
+                  {positionFeedback.text}
+                </p>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Profile Section Tabs */}

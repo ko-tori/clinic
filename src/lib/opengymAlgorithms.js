@@ -509,6 +509,193 @@ export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS) {
   };
 }
 
+export const RATING_IMBALANCE_NOTICE_THRESHOLD = 35;
+
+/**
+ * Audits manually arranged Open Gym teams for potential issues in two tiers:
+ *   Warnings:
+ *     - Two players on the same team 3+ times in a row (across shared sessions)
+ *     - 3+ players with the same primary preferred position on one team
+ *   Notices:
+ *     - Two players on the same team 2 times in a row (across shared sessions)
+ *     - Rating imbalance (team average rating spread >= threshold)
+ */
+export function auditManualTeams({
+  buckets = {},
+  numTeams = DEFAULT_NUM_TEAMS,
+  pastTeamHistory = [],
+  ratingImbalanceThreshold = RATING_IMBALANCE_NOTICE_THRESHOLD,
+}) {
+  const warnings = [];
+  const notices = [];
+  const teamFlags = {};
+
+  const ensureTeamFlag = (t) => {
+    if (!teamFlags[t]) {
+      teamFlags[t] = {
+        warnings: [],
+        notices: [],
+        overloadedPositions: new Set(),
+        playerStreaks: {},
+      };
+    }
+    return teamFlags[t];
+  };
+
+  const recordPlayerStreak = (teamNum, phone, peerName, peerPhone, streak, severity) => {
+    const tf = ensureTeamFlag(teamNum);
+    if (!tf.playerStreaks[phone]) {
+      tf.playerStreaks[phone] = { maxStreak: 0, peers: [] };
+    }
+    if (streak > tf.playerStreaks[phone].maxStreak) {
+      tf.playerStreaks[phone].maxStreak = streak;
+    }
+    tf.playerStreaks[phone].peers.push({
+      name: peerName,
+      phone: peerPhone,
+      streak,
+      severity,
+    });
+  };
+
+  const activeTeamAvgs = [];
+
+  for (let t = 1; t <= numTeams; t++) {
+    const members = buckets[t] || [];
+    ensureTeamFlag(t);
+    if (members.length === 0) continue;
+
+    // 1. Track team average rating for rating imbalance check
+    const avg =
+      members.reduce((sum, s) => sum + Number(s.player?.rating || DEFAULT_RATING), 0) /
+      members.length;
+    activeTeamAvgs.push({ team: t, avg: Math.round(avg * 10) / 10, count: members.length });
+
+    // 2. Check for 3+ of the same primary preferred position on this team (Warning)
+    const byPos = {};
+    for (const s of members) {
+      const pos = s.player?.preferred_position;
+      if (!pos) continue;
+      if (!byPos[pos]) byPos[pos] = [];
+      byPos[pos].push(s.player);
+    }
+    for (const [pos, list] of Object.entries(byPos)) {
+      if (list.length >= 3) {
+        const flexNotes = list
+          .map((p) => {
+            const alts = (p.preferred_positions || []).slice(1);
+            return alts.length > 0 ? `${p.name} (2nd: ${alts[0]})` : p.name;
+          })
+          .join(', ');
+        const issue = {
+          id: `pos-${t}-${pos}`,
+          type: 'position_overload',
+          severity: 'warning',
+          team: t,
+          position: pos,
+          count: list.length,
+          title: `Team ${t}: ${list.length} ${pos}s`,
+          detail: flexNotes,
+        };
+        warnings.push(issue);
+        teamFlags[t].warnings.push(issue);
+        teamFlags[t].overloadedPositions.add(pos);
+      }
+    }
+
+    // 3. Check consecutive sessions on the same team for every pair on this team
+    for (let i = 0; i < members.length; i++) {
+      for (let j = i + 1; j < members.length; j++) {
+        const p1 = members[i].player;
+        const p2 = members[j].player;
+        if (!p1?.phone || !p2?.phone) continue;
+
+        let streak = 1;
+        const prevDates = [];
+        for (const sess of pastTeamHistory || []) {
+          const t1 = sess.teamsByPhone?.[p1.phone];
+          const t2 = sess.teamsByPhone?.[p2.phone];
+          if (t1 == null || t2 == null) continue;
+          if (Number(t1) === Number(t2)) {
+            streak += 1;
+            if (sess.sessionDate) prevDates.push(sess.sessionDate);
+          } else {
+            break;
+          }
+        }
+
+        if (streak >= 3) {
+          const issue = {
+            id: `streak-${t}-${p1.phone}-${p2.phone}`,
+            type: 'repeat_teammates_3',
+            severity: 'warning',
+            team: t,
+            streak,
+            players: [p1.name, p2.name],
+            title: `Team ${t}: ${p1.name} & ${p2.name} (${streak}× in a row)`,
+            detail:
+              prevDates.length > 0
+                ? `Also teammates on ${prevDates.slice(0, 3).join(', ')}`
+                : `Paired on the same team ${streak} consecutive sessions`,
+          };
+          warnings.push(issue);
+          teamFlags[t].warnings.push(issue);
+          recordPlayerStreak(t, p1.phone, p2.name, p2.phone, streak, 'warning');
+          recordPlayerStreak(t, p2.phone, p1.name, p1.phone, streak, 'warning');
+        } else if (streak === 2) {
+          const issue = {
+            id: `streak-${t}-${p1.phone}-${p2.phone}`,
+            type: 'repeat_teammates_2',
+            severity: 'notice',
+            team: t,
+            streak,
+            players: [p1.name, p2.name],
+            title: `Team ${t}: ${p1.name} & ${p2.name} (2× in a row)`,
+            detail:
+              prevDates.length > 0
+                ? `Also teammates on ${prevDates[0]}`
+                : 'Paired on the same team in the previous shared session',
+          };
+          notices.push(issue);
+          teamFlags[t].notices.push(issue);
+          recordPlayerStreak(t, p1.phone, p2.name, p2.phone, streak, 'notice');
+          recordPlayerStreak(t, p2.phone, p1.name, p1.phone, streak, 'notice');
+        }
+      }
+    }
+  }
+
+  // 4. Rating imbalance check (Notice)
+  if (activeTeamAvgs.length >= 2) {
+    const sorted = [...activeTeamAvgs].sort((a, b) => b.avg - a.avg);
+    const highest = sorted[0];
+    const lowest = sorted[sorted.length - 1];
+    const spread = Math.round((highest.avg - lowest.avg) * 10) / 10;
+    if (spread >= ratingImbalanceThreshold) {
+      const issue = {
+        id: 'rating-imbalance',
+        type: 'rating_imbalance',
+        severity: 'notice',
+        spread,
+        highestTeam: highest.team,
+        lowestTeam: lowest.team,
+        title: `Rating imbalance: ${spread} pt spread`,
+        detail: `Team ${highest.team} avg (${highest.avg.toFixed(1)}) vs Team ${lowest.team} avg (${lowest.avg.toFixed(1)}) — threshold ${ratingImbalanceThreshold} pts`,
+      };
+      notices.push(issue);
+      teamFlags[highest.team].notices.push(issue);
+      teamFlags[lowest.team].notices.push(issue);
+    }
+  }
+
+  return {
+    warnings,
+    notices,
+    teamFlags,
+    totalIssues: warnings.length + notices.length,
+  };
+}
+
 /**
  * Generates standard round-robin matchups for 4 teams (or any N teams).
  */

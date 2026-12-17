@@ -13,11 +13,18 @@ import {
 } from './opengymAlgorithms';
 
 function mergePlayerWithProfile(basePlayer, profile) {
+  const rankedPositions =
+    Array.isArray(basePlayer.preferred_positions) && basePlayer.preferred_positions.length > 0
+      ? basePlayer.preferred_positions
+      : basePlayer.preferred_position
+        ? [basePlayer.preferred_position]
+        : [];
   return {
     id: basePlayer.phone,
     phone: basePlayer.phone,
     name: basePlayer.name,
-    preferred_position: basePlayer.preferred_position || null,
+    preferred_position: rankedPositions[0] || basePlayer.preferred_position || null,
+    preferred_positions: rankedPositions,
     late_withdrawal_warnings: profile?.late_withdrawal_warnings ?? 0,
     rating: profile?.rating != null ? Number(profile.rating) : DEFAULT_RATING,
     matches_played: profile?.matches_played ?? 0,
@@ -224,12 +231,12 @@ export function createStore() {
           .order('session_date', { ascending: false }),
         supabase
           .from('players')
-          .select('phone, name, preferred_position, late_withdrawal_warnings, updated_at')
+          .select('phone, name, preferred_position, preferred_positions, late_withdrawal_warnings, updated_at')
           .order('name', { ascending: true }),
         supabase.from('opengym_player_profiles').select('*'),
         supabase
           .from('opengym_signups')
-          .select('player_phone, session_id')
+          .select('player_phone, session_id, team_number')
           .eq('status', 'selected')
           .is('withdrawn_at', null)
           .range(0, 9999),
@@ -249,14 +256,41 @@ export function createStore() {
       const sessions = sessRes.data || [];
       const sessionsById = Object.fromEntries(sessions.map((s) => [s.id, s]));
       const attendanceCounts = {};
+      const teamsBySessionId = {};
       for (const row of attendedRes.data || []) {
         const sess = sessionsById[row.session_id];
         if (hasSessionHappened(sess?.session_date, sess?.event_time)) {
           attendanceCounts[row.player_phone] = (attendanceCounts[row.player_phone] || 0) + 1;
         }
+        if (row.team_number != null) {
+          if (!teamsBySessionId[row.session_id]) teamsBySessionId[row.session_id] = {};
+          teamsBySessionId[row.session_id][row.player_phone] = Number(row.team_number);
+        }
       }
 
       const activeSession = sessions.find((s) => s.is_active) || sessions[0] || null;
+
+      // Chronologically newest-first team assignments from sessions prior to activeSession
+      const pastTeamHistory = activeSession
+        ? sessions
+            .filter(
+              (s) =>
+                s.id !== activeSession.id &&
+                teamsBySessionId[s.id] &&
+                Object.keys(teamsBySessionId[s.id]).length > 0 &&
+                (!activeSession.session_date ||
+                  !s.session_date ||
+                  s.session_date < activeSession.session_date ||
+                  (s.session_date === activeSession.session_date &&
+                    String(s.created_at || '') < String(activeSession.created_at || '')))
+            )
+            .map((s) => ({
+              sessionId: s.id,
+              sessionDate: s.session_date,
+              title: s.title,
+              teamsByPhone: teamsBySessionId[s.id],
+            }))
+        : [];
 
       const pushDevicesByPhone = {};
       for (const sub of pushSubsRes.data || []) {
@@ -369,6 +403,7 @@ export function createStore() {
         matches,
         liveGame,
         scorers,
+        pastTeamHistory,
       };
     },
 
@@ -810,6 +845,7 @@ export function createStore() {
         .update({
           lottery_drawn_at: null,
           public_visibility: 'hidden',
+          team_assignment_mode: 'manual',
         })
         .eq('id', sessionId);
       if (error) throw error;
@@ -1447,7 +1483,8 @@ export function createStore() {
       });
     },
 
-    async updateTeamAssignments(assignments) {
+    async updateTeamAssignments(assignments, { sessionId = null, mode = 'manual' } = {}) {
+      const normalizedMode = mode === 'autobalanced' ? 'autobalanced' : 'manual';
       const entries = Object.entries(assignments);
       const ops = entries.map(([signupId, teamNumber]) =>
         supabase
@@ -1455,6 +1492,14 @@ export function createStore() {
           .update({ team_number: teamNumber ? Number(teamNumber) : null })
           .eq('id', signupId)
       );
+      if (sessionId) {
+        ops.push(
+          supabase
+            .from('opengym_sessions')
+            .update({ team_assignment_mode: normalizedMode })
+            .eq('id', sessionId)
+        );
+      }
       await Promise.all(ops);
 
       const allCleared = entries.length > 0 && entries.every(([, t]) => !t);
@@ -1463,17 +1508,38 @@ export function createStore() {
           ? `Assigned player signup to ${entries[0][1] ? `Team ${entries[0][1]}` : 'Unassigned'}`
           : allCleared
             ? `Cleared team assignments for ${entries.length} players`
-            : `Updated team assignments for ${entries.length} players`;
+            : normalizedMode === 'autobalanced'
+              ? `Autobalanced team assignments for ${entries.length} players`
+              : `Updated team assignments for ${entries.length} players`;
       await logAudit({
         category: 'team',
-        action: allCleared ? 'team.clear' : entries.length > 2 ? 'team.autobalance' : 'team.assign',
+        action: allCleared
+          ? 'team.clear'
+          : normalizedMode === 'autobalanced'
+            ? 'team.autobalance'
+            : 'team.assign',
         targetType: 'team',
         summary,
-        metadata: { count: entries.length, assignments },
+        metadata: {
+          count: entries.length,
+          team_assignment_mode: normalizedMode,
+          session_id: sessionId,
+          assignments,
+        },
       });
     },
 
-    async recordMatch({ sessionId, teamA, teamB, scoreA, scoreB, teamAPlayers, teamBPlayers }) {
+    async recordMatch({
+      sessionId,
+      teamA,
+      teamB,
+      scoreA,
+      scoreB,
+      teamAPlayers,
+      teamBPlayers,
+      teamAssignmentMode = 'manual',
+    }) {
+      const normalizedMode = teamAssignmentMode === 'autobalanced' ? 'autobalanced' : 'manual';
       const calc = calculateMatchRatingUpdate(
         teamAPlayers.map((p) => p.rating),
         teamBPlayers.map((p) => p.rating),
@@ -1495,6 +1561,7 @@ export function createStore() {
           rating_delta_b: calc.deltaB,
           team_a_player_phones: teamAPlayers.map((p) => p.phone),
           team_b_player_phones: teamBPlayers.map((p) => p.phone),
+          team_assignment_mode: normalizedMode,
         })
         .select()
         .single();
@@ -1555,6 +1622,7 @@ export function createStore() {
           score_b: Number(scoreB),
           rating_delta_a: calc.deltaA,
           rating_delta_b: calc.deltaB,
+          team_assignment_mode: normalizedMode,
         },
       });
       return match;
