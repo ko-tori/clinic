@@ -1906,6 +1906,16 @@ export function createStore() {
       return data || [];
     },
 
+    async listAllMatchHistory() {
+      const { data, error } = await supabase
+        .from('opengym_matches')
+        .select('*')
+        .order('played_at', { ascending: false })
+        .limit(1000);
+      if (error) throw error;
+      return data || [];
+    },
+
     async setLiveGame(sessionId, { teamA, teamB, winningScore = 21 }) {
       const tA = Number(teamA);
       const tB = Number(teamB);

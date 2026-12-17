@@ -16,6 +16,7 @@ import {
   FileText,
   Bell,
   WifiOff,
+  Trophy,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -59,6 +60,9 @@ const OpenGymAdminLotteryTab = lazy(() =>
 );
 const OpenGymAdminPlayersTab = lazy(() =>
   import('./components/opengym/OpenGymAdminPlayersTab')
+);
+const OpenGymAdminMatchHistoryTab = lazy(() =>
+  import('./components/opengym/OpenGymAdminMatchHistoryTab')
 );
 const AdminManagersPanel = lazy(() => import('./components/AdminManagersPanel'));
 const AdminActivityLogTab = lazy(() => import('./components/AdminActivityLogTab'));
@@ -1094,6 +1098,11 @@ function UnifiedApp({
                         label: 'Push History',
                         icon: Bell,
                       },
+                      {
+                        id: 'matches',
+                        label: 'Match History',
+                        icon: Trophy,
+                      },
                     ],
                   },
                 ]}
@@ -1131,6 +1140,14 @@ function UnifiedApp({
                 <AdminPushHistoryTab
                   store={openGymStore}
                   pageScope="opengym"
+                  onToast={showToast}
+                />
+              ) : openGymAdminTab === 'matches' ? (
+                <OpenGymAdminMatchHistoryTab
+                  store={openGymStore}
+                  sessions={openGymDashboard.sessions}
+                  players={openGymDashboard.players}
+                  onRefreshDashboard={refreshOpenGymDashboard}
                   onToast={showToast}
                 />
               ) : (
