@@ -23,8 +23,11 @@ function mergePlayerWithProfile(basePlayer, profile) {
     id: basePlayer.phone,
     phone: basePlayer.phone,
     name: basePlayer.name,
+    skill_level: basePlayer.skill_level || 'Beginner',
     preferred_position: rankedPositions[0] || basePlayer.preferred_position || null,
     preferred_positions: rankedPositions,
+    heard_about_clinic: basePlayer.heard_about_clinic || null,
+    self_reported_skill: basePlayer.self_reported_skill || null,
     late_withdrawal_warnings: profile?.late_withdrawal_warnings ?? 0,
     rating: profile?.rating != null ? Number(profile.rating) : DEFAULT_RATING,
     matches_played: profile?.matches_played ?? 0,
@@ -231,7 +234,7 @@ export function createStore() {
           .order('session_date', { ascending: false }),
         supabase
           .from('players')
-          .select('phone, name, preferred_position, preferred_positions, late_withdrawal_warnings, updated_at')
+          .select('phone, name, skill_level, preferred_position, preferred_positions, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
           .order('name', { ascending: true }),
         supabase.from('opengym_player_profiles').select('*'),
         supabase

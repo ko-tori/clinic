@@ -41,6 +41,7 @@ import {
   toDateTimeLocalValue,
 } from '../../lib/opengymAlgorithms';
 import PlayerSelector from '../PlayerSelector';
+import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
 import OpenGymAdminTeamsTab from './OpenGymAdminTeamsTab';
 import { confirmDialog } from '../../lib/confirmDialog';
 
@@ -231,6 +232,7 @@ export default function AdminLotteryTab({
   } = data;
   const [busy, setBusy] = useState(false);
   const [dropConfirmSignup, setDropConfirmSignup] = useState(null);
+  const [inspectingPlayer, setInspectingPlayer] = useState(null);
   const [showNewForm, setShowNewForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const initialDate = activeSession?.session_date
@@ -1521,7 +1523,14 @@ export default function AdminLotteryTab({
                                   <span className="text-slate-500 text-xs mr-2">
                                     {runningIdx}.
                                   </span>
-                                  {s.player?.name}
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectingPlayer(s.player)}
+                                    title="View player profile"
+                                    className="hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                                  >
+                                    {s.player?.name}
+                                  </button>
                                 </div>
                                 <div className="hidden sm:block text-xs text-slate-400">
                                   {formatPhone(s.player?.phone)} · Rating{' '}
@@ -1686,7 +1695,14 @@ export default function AdminLotteryTab({
                                   <span className="text-amber-400 text-xs font-semibold mr-2">
                                     #{s.waitlist_order}
                                   </span>
-                                  {s.player?.name}
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectingPlayer(s.player)}
+                                    title="View player profile"
+                                    className="hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                                  >
+                                    {s.player?.name}
+                                  </button>
                                 </div>
                                 <div className="hidden sm:block text-xs text-slate-400">
                                   {formatPhone(s.player?.phone)} · Next draw entries:{' '}
@@ -1768,7 +1784,14 @@ export default function AdminLotteryTab({
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 font-medium text-slate-100">
-                          <span className="truncate">{s.player?.name || 'Unknown'}</span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectingPlayer(s.player)}
+                            title="View player profile"
+                            className="truncate hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                          >
+                            {s.player?.name || 'Unknown'}
+                          </button>
                           <span
                             className={`hidden sm:inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                               warnings >= 2
@@ -1888,12 +1911,16 @@ export default function AdminLotteryTab({
                             className="flex items-center justify-between text-sm"
                           >
                             <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`truncate font-medium ${banned ? 'line-through text-rose-400' : 'text-slate-100'
-                                  }`}
+                              <button
+                                type="button"
+                                onClick={() => setInspectingPlayer(m.player)}
+                                title="View player profile"
+                                className={`truncate font-medium hover:text-cyan-300 hover:underline underline-offset-2 text-left transition ${
+                                  banned ? 'line-through text-rose-400' : 'text-slate-100'
+                                }`}
                               >
                                 {m.player?.name}
-                              </span>
+                              </button>
                               {banned && (
                                 <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
                                   <Ban className="w-3 h-3" />
@@ -2059,6 +2086,13 @@ export default function AdminLotteryTab({
           </div>
         );
       })()}
+      {inspectingPlayer && (
+        <AdminPlayerProfileModal
+          player={inspectingPlayer}
+          scope="opengym"
+          onClose={() => setInspectingPlayer(null)}
+        />
+      )}
     </div>
   );
 }

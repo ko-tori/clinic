@@ -42,6 +42,7 @@ import {
   toDateTimeLocalValue,
 } from '../../lib/clinicAlgorithms';
 import PlayerSelector from '../PlayerSelector';
+import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
 import { confirmDialog } from '../../lib/confirmDialog';
 
 export default function AdminSessionsTab({
@@ -123,6 +124,7 @@ export default function AdminSessionsTab({
   const [addPhone, setAddPhone] = useState('');
   const [addSkillLevel, setAddSkillLevel] = useState('Beginner');
   const [addStatus, setAddStatus] = useState('confirmed');
+  const [inspectingPlayer, setInspectingPlayer] = useState(null);
 
   const signedUpPhones = useMemo(
     () => new Set(signups.map((s) => s.player_phone)),
@@ -1346,7 +1348,14 @@ export default function AdminSessionsTab({
                           className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
                         >
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium text-white">{s.player.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => setInspectingPlayer(s.player)}
+                              title="View player profile"
+                              className="font-medium text-white hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                            >
+                              {s.player.name}
+                            </button>
                             <span className="text-xs text-slate-400">
                               {formatPhone(s.player_phone)}
                             </span>
@@ -1447,7 +1456,14 @@ export default function AdminSessionsTab({
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs text-cyan-400/70 w-5">{idx + 1}.</span>
-                          <span className="font-medium text-white">{s.player.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectingPlayer(s.player)}
+                            title="View player profile"
+                            className="font-medium text-white hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                          >
+                            {s.player.name}
+                          </button>
                           <span className="text-xs text-slate-400">
                             {formatPhone(s.player_phone)}
                           </span>
@@ -1518,7 +1534,14 @@ export default function AdminSessionsTab({
                           <span className="text-xs text-slate-500 w-6">
                             #{s.waitlist_order ?? idx + 1}
                           </span>
-                          <span className="font-medium text-slate-200">{s.player.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectingPlayer(s.player)}
+                            title="View player profile"
+                            className="font-medium text-slate-200 hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                          >
+                            {s.player.name}
+                          </button>
                           <span className="text-xs text-slate-400">
                             {formatPhone(s.player_phone)}
                           </span>
@@ -1598,7 +1621,14 @@ export default function AdminSessionsTab({
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
-                        <span className="font-medium text-white">{s.player.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setInspectingPlayer(s.player)}
+                          title="View player profile"
+                          className="font-medium text-white hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                        >
+                          {s.player.name}
+                        </button>
                         <span className="text-xs text-slate-400">
                           {formatPhone(s.player_phone)}
                         </span>
@@ -1695,7 +1725,14 @@ export default function AdminSessionsTab({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
-                      <span className="font-medium text-white">{s.player.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setInspectingPlayer(s.player)}
+                        title="View player profile"
+                        className="font-medium text-white hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                      >
+                        {s.player.name}
+                      </button>
                       <span className="text-xs text-slate-400">
                         {formatPhone(s.player_phone)}
                       </span>
@@ -1739,7 +1776,14 @@ export default function AdminSessionsTab({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
-                      <span className="font-medium text-white">{s.player.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setInspectingPlayer(s.player)}
+                        title="View player profile"
+                        className="font-medium text-white hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                      >
+                        {s.player.name}
+                      </button>
                       <span className="text-xs text-slate-400">
                         {formatPhone(s.player_phone)}
                       </span>
@@ -1768,6 +1812,14 @@ export default function AdminSessionsTab({
             </div>
           )}
         </>
+      )}
+
+      {inspectingPlayer && (
+        <AdminPlayerProfileModal
+          player={inspectingPlayer}
+          scope="clinic"
+          onClose={() => setInspectingPlayer(null)}
+        />
       )}
     </div>
   );

@@ -37,6 +37,7 @@ import {
   getLiveGameWinner,
 } from '../../lib/opengymAlgorithms';
 import PlayerSelector from '../PlayerSelector';
+import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
 import OpenGymLiveScoreboard from './OpenGymLiveScoreboard';
 import { confirmDialog } from '../../lib/confirmDialog';
 
@@ -227,6 +228,7 @@ export default function AdminTeamsTab({
 
   // Player sort order inside team cards & unassigned pool (alphabetical by default)
   const [playerSortBy, setPlayerSortBy] = useState('name'); // 'name' | 'rating' | 'position'
+  const [inspectingPlayer, setInspectingPlayer] = useState(null);
 
   // Drag-and-drop state
   const [draggingSignup, setDraggingSignup] = useState(null);
@@ -1287,7 +1289,14 @@ export default function AdminTeamsTab({
                   }`}
                 >
                   <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span className="font-medium text-slate-100">{s.player?.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setInspectingPlayer(s.player)}
+                    title="View player profile"
+                    className="font-medium text-slate-100 hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                  >
+                    {s.player?.name}
+                  </button>
                   <PositionBadge
                     position={s.player?.preferred_position}
                     positions={s.player?.preferred_positions}
@@ -1444,9 +1453,14 @@ export default function AdminTeamsTab({
                           <GripVertical className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-medium text-slate-100 truncate">
+                              <button
+                                type="button"
+                                onClick={() => setInspectingPlayer(s.player)}
+                                title="View player profile"
+                                className="font-medium text-slate-100 truncate hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                              >
                                 {s.player?.name}
-                              </span>
+                              </button>
                               {preserveGroups && multiGroupLabels[s.group_id] && (
                                 <span
                                   title="Signed up together in the same group"
@@ -2090,6 +2104,14 @@ export default function AdminTeamsTab({
           onUpdateScore={handleUpdateLiveScore}
           onRecordMatch={handleRecordLiveMatch}
           onClose={handleCloseScoreboard}
+        />
+      )}
+
+      {inspectingPlayer && (
+        <AdminPlayerProfileModal
+          player={inspectingPlayer}
+          scope="opengym"
+          onClose={() => setInspectingPlayer(null)}
         />
       )}
     </div>

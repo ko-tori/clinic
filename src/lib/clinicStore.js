@@ -472,7 +472,7 @@ function createSupabaseStore() {
             .order('created_at', { ascending: false }),
           supabase
             .from('players')
-            .select('phone, name, skill_level, preferred_position, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
+            .select('phone, name, skill_level, preferred_position, preferred_positions, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
             .order('name', { ascending: true }),
           supabase
             .from('clinic_player_profiles')
@@ -643,6 +643,12 @@ function createSupabaseStore() {
           name: p.name,
           skill_level: p.skill_level || 'Beginner',
           preferred_position: p.preferred_position || null,
+          preferred_positions:
+            Array.isArray(p.preferred_positions) && p.preferred_positions.length > 0
+              ? p.preferred_positions
+              : p.preferred_position
+                ? [p.preferred_position]
+                : [],
           heard_about_clinic: p.heard_about_clinic || null,
           self_reported_skill: p.self_reported_skill || null,
           late_withdrawal_warnings: p.late_withdrawal_warnings ?? 0,
