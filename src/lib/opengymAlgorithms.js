@@ -422,25 +422,38 @@ export function calculateMatchRatingUpdate(
   };
 }
 
+export const GROUP_SYNERGY_BASE_BONUS = {
+  2: 20,
+  3: 30,
+};
+
+/**
+ * Per-player effective rating inflation applied ONLY during group-preserving
+ * team balancing to account for chemistry/synergy of players who signed up together.
+ * Stored player ratings and post-match Elo updates are never inflated.
+ */
+export function getGroupSynergyBonus(groupSize, groupAvgRating = DEFAULT_RATING) {
+  if (!groupSize || groupSize < 2) return 0;
+  const base = GROUP_SYNERGY_BASE_BONUS[groupSize] ?? 35;
+  const skillScale = 1 + Math.max(0, (Number(groupAvgRating) - 1400) / 800);
+  return Math.round(base * skillScale * 10) / 10;
+}
+
 /**
  * Autobalance players into `numTeams` teams (default 4 teams of 8 for 32 players)
  * by minimizing variance and spread of team average ratings.
  *
- * @param {Array<{ signupId: string, playerId: string, name: string, rating: number }>} players
+ * When `options.preserveGroups` is true, players sharing a `groupId` (size >= 2)
+ * are kept together on the same team and balanced using an inflated effective rating
+ * (chemistry/synergy bonus) while leaving actual stored ratings untouched.
+ *
+ * @param {Array<{ signupId: string, playerId: string, name: string, rating: number, groupId?: string }>} players
  * @param {number} numTeams
+ * @param {{ preserveGroups?: boolean }} [options]
  */
-export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS) {
+export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS, options = {}) {
+  const { preserveGroups = false } = options || {};
   const count = Math.max(2, Math.min(8, numTeams));
-  const sorted = [...players].sort((a, b) => Number(b.rating) - Number(a.rating));
-  const teams = Array.from({ length: count }, () => []);
-
-  // Phase 1: Snake draft for balanced sizes and strong initial solution
-  sorted.forEach((player, idx) => {
-    const round = Math.floor(idx / count);
-    const offset = idx % count;
-    const teamIdx = round % 2 === 0 ? offset : count - 1 - offset;
-    teams[teamIdx].push(player);
-  });
 
   const teamAvg = (team) =>
     team.length === 0
@@ -448,18 +461,187 @@ export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS) {
       : team.reduce((s, p) => s + Number(p.rating), 0) / team.length;
 
   const globalAvg =
-    sorted.length === 0
+    players.length === 0
       ? DEFAULT_RATING
-      : sorted.reduce((s, p) => s + Number(p.rating), 0) / sorted.length;
+      : players.reduce((s, p) => s + Number(p.rating), 0) / players.length;
+
+  if (!preserveGroups) {
+    const sorted = [...players].sort((a, b) => Number(b.rating) - Number(a.rating));
+    const teams = Array.from({ length: count }, () => []);
+
+    // Phase 1: Snake draft for balanced sizes and strong initial solution
+    sorted.forEach((player, idx) => {
+      const round = Math.floor(idx / count);
+      const offset = idx % count;
+      const teamIdx = round % 2 === 0 ? offset : count - 1 - offset;
+      teams[teamIdx].push(player);
+    });
+
+    const objective = () => {
+      const avgs = teams.map(teamAvg);
+      const variance = avgs.reduce((s, a) => s + Math.pow(a - globalAvg, 2), 0);
+      const spread = Math.max(...avgs) - Math.min(...avgs);
+      return variance + spread * 0.5;
+    };
+
+    // Phase 2: Pairwise swap local search until no improving swap exists
+    let improved = true;
+    let iterations = 0;
+    while (improved && iterations < 200) {
+      improved = false;
+      iterations++;
+      let bestScore = objective();
+
+      for (let t1 = 0; t1 < count; t1++) {
+        for (let t2 = t1 + 1; t2 < count; t2++) {
+          for (let i = 0; i < teams[t1].length; i++) {
+            for (let j = 0; j < teams[t2].length; j++) {
+              const tmp = teams[t1][i];
+              teams[t1][i] = teams[t2][j];
+              teams[t2][j] = tmp;
+
+              const newScore = objective();
+              if (newScore < bestScore - 1e-6) {
+                bestScore = newScore;
+                improved = true;
+              } else {
+                teams[t2][j] = teams[t1][i];
+                teams[t1][i] = tmp;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const assignments = {};
+    teams.forEach((team, idx) => {
+      team.sort((a, b) => Number(b.rating) - Number(a.rating));
+      team.forEach((p) => {
+        assignments[p.signupId] = idx + 1;
+      });
+    });
+
+    const avgs = teams.map(teamAvg);
+    const spread =
+      avgs.length > 0 ? Math.round((Math.max(...avgs) - Math.min(...avgs)) * 10) / 10 : 0;
+
+    return {
+      teams,
+      assignments,
+      spread,
+      effectiveSpread: spread,
+      globalAvg: Math.round(globalAvg * 10) / 10,
+      preservedGroupCount: 0,
+    };
+  }
+
+  // =========================================================================
+  // GROUP-PRESERVING AUTOBALANCE (with chemistry/synergy rating inflation)
+  // =========================================================================
+  const groupBuckets = new Map();
+  const units = [];
+  let soloIdx = 0;
+
+  for (const p of players) {
+    if (p.groupId) {
+      if (!groupBuckets.has(p.groupId)) groupBuckets.set(p.groupId, []);
+      groupBuckets.get(p.groupId).push(p);
+    } else {
+      units.push({
+        id: `solo-${soloIdx++}`,
+        isGroup: false,
+        members: [{ ...p, effectiveRating: Number(p.rating), synergyBonus: 0 }],
+      });
+    }
+  }
+
+  let preservedGroupCount = 0;
+  for (const [gid, members] of groupBuckets.entries()) {
+    if (members.length >= 2) {
+      preservedGroupCount += 1;
+      const gAvg = members.reduce((s, m) => s + Number(m.rating), 0) / members.length;
+      const bonus = getGroupSynergyBonus(members.length, gAvg);
+      units.push({
+        id: `grp-${gid}`,
+        groupId: gid,
+        isGroup: true,
+        members: members.map((m) => ({
+          ...m,
+          effectiveRating: Math.round((Number(m.rating) + bonus) * 10) / 10,
+          synergyBonus: bonus,
+        })),
+      });
+    } else {
+      const m = members[0];
+      units.push({
+        id: `solo-${soloIdx++}`,
+        isGroup: false,
+        members: [{ ...m, effectiveRating: Number(m.rating), synergyBonus: 0 }],
+      });
+    }
+  }
+
+  const maxCap = Math.ceil(players.length / count);
+  const teamUnits = Array.from({ length: count }, () => []);
+
+  const teamPlayers = (tIdx) => teamUnits[tIdx].flatMap((u) => u.members);
+  const teamEffAvg = (tIdx) => {
+    const list = teamPlayers(tIdx);
+    if (list.length === 0) return DEFAULT_RATING;
+    return list.reduce((s, p) => s + p.effectiveRating, 0) / list.length;
+  };
+  const teamGroupCount = (tIdx) => teamUnits[tIdx].filter((u) => u.isGroup).length;
+
+  const allEffPlayers = units.flatMap((u) => u.members);
+  const globalEffAvg =
+    allEffPlayers.length === 0
+      ? DEFAULT_RATING
+      : allEffPlayers.reduce((s, p) => s + p.effectiveRating, 0) / allEffPlayers.length;
+
+  // Phase 1: Place larger groups first, spreading groups across teams and balancing effective ratings
+  const sortedUnits = [...units].sort((a, b) => {
+    if (b.members.length !== a.members.length) return b.members.length - a.members.length;
+    const avgA = a.members.reduce((s, p) => s + p.effectiveRating, 0) / a.members.length;
+    const avgB = b.members.reduce((s, p) => s + p.effectiveRating, 0) / b.members.length;
+    return avgB - avgA;
+  });
+
+  for (const unit of sortedUnits) {
+    let bestTeam = 0;
+    let bestRank = Infinity;
+    for (let t = 0; t < count; t++) {
+      const curSize = teamPlayers(t).length;
+      const overflow = Math.max(0, curSize + unit.members.length - maxCap);
+      const grpPenalty = unit.isGroup ? teamGroupCount(t) * 1000 : 0;
+      const sizePenalty = curSize * 50;
+      const effSum = teamPlayers(t).reduce((s, p) => s + p.effectiveRating, 0);
+      const rank = overflow * 100000 + grpPenalty + sizePenalty + effSum * 0.01;
+      if (rank < bestRank) {
+        bestRank = rank;
+        bestTeam = t;
+      }
+    }
+    teamUnits[bestTeam].push(unit);
+  }
 
   const objective = () => {
-    const avgs = teams.map(teamAvg);
-    const variance = avgs.reduce((s, a) => s + Math.pow(a - globalAvg, 2), 0);
-    const spread = Math.max(...avgs) - Math.min(...avgs);
-    return variance + spread * 0.5;
+    const effAvgs = Array.from({ length: count }, (_, t) => teamEffAvg(t));
+    const variance = effAvgs.reduce((s, a) => s + Math.pow(a - globalEffAvg, 2), 0);
+    const spread = Math.max(...effAvgs) - Math.min(...effAvgs);
+    const sizes = Array.from({ length: count }, (_, t) => teamPlayers(t).length);
+    const sizeSpread = Math.max(...sizes) - Math.min(...sizes);
+    const grpCounts = Array.from({ length: count }, (_, t) => teamGroupCount(t));
+    const grpSpread = Math.max(...grpCounts) - Math.min(...grpCounts);
+    return (
+      variance +
+      spread * 0.5 +
+      Math.max(0, sizeSpread - 1) * 50000 +
+      Math.max(0, grpSpread - 1) * 150
+    );
   };
 
-  // Phase 2: Pairwise swap local search until no improving swap exists
+  // Phase 2: Local search — equal-size unit swaps (solo↔solo, duo↔duo) + group↔N-solos swaps
   let improved = true;
   let iterations = 0;
   while (improved && iterations < 200) {
@@ -467,45 +649,115 @@ export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS) {
     iterations++;
     let bestScore = objective();
 
+    // 2a. Equal-size unit swaps across teams
     for (let t1 = 0; t1 < count; t1++) {
       for (let t2 = t1 + 1; t2 < count; t2++) {
-        for (let i = 0; i < teams[t1].length; i++) {
-          for (let j = 0; j < teams[t2].length; j++) {
-            const tmp = teams[t1][i];
-            teams[t1][i] = teams[t2][j];
-            teams[t2][j] = tmp;
+        for (let i = 0; i < teamUnits[t1].length; i++) {
+          for (let j = 0; j < teamUnits[t2].length; j++) {
+            const u1 = teamUnits[t1][i];
+            const u2 = teamUnits[t2][j];
+            if (u1.members.length !== u2.members.length) continue;
 
-            const newScore = objective();
-            if (newScore < bestScore - 1e-6) {
-              bestScore = newScore;
+            teamUnits[t1][i] = u2;
+            teamUnits[t2][j] = u1;
+            const sc = objective();
+            if (sc < bestScore - 1e-6) {
+              bestScore = sc;
               improved = true;
             } else {
-              // Revert
-              teams[t2][j] = teams[t1][i];
-              teams[t1][i] = tmp;
+              teamUnits[t1][i] = u1;
+              teamUnits[t2][j] = u2;
             }
           }
         }
       }
     }
+
+    // 2b. 1 group (size k=2..3) ↔ k solos on another team
+    for (let t1 = 0; t1 < count; t1++) {
+      for (let i = 0; i < teamUnits[t1].length; i++) {
+        const grp = teamUnits[t1][i];
+        const k = grp.members.length;
+        if (k < 2 || k > 3) continue;
+
+        for (let t2 = 0; t2 < count; t2++) {
+          if (t2 === t1) continue;
+          const soloIndices = [];
+          for (let j = 0; j < teamUnits[t2].length; j++) {
+            if (teamUnits[t2][j].members.length === 1) soloIndices.push(j);
+          }
+          if (soloIndices.length < k) continue;
+
+          // Try pairs (k=2) or first few triples (k=3) of solos
+          const combos = [];
+          if (k === 2) {
+            for (let a = 0; a < soloIndices.length; a++) {
+              for (let b = a + 1; b < soloIndices.length; b++) {
+                combos.push([soloIndices[a], soloIndices[b]]);
+              }
+            }
+          } else if (k === 3) {
+            const limit = Math.min(soloIndices.length, 6);
+            for (let a = 0; a < limit; a++) {
+              for (let b = a + 1; b < limit; b++) {
+                for (let c = b + 1; c < limit; c++) {
+                  combos.push([soloIndices[a], soloIndices[b], soloIndices[c]]);
+                }
+              }
+            }
+          }
+
+          let swapped = false;
+          for (const idxs of combos) {
+            const origT1 = teamUnits[t1];
+            const origT2 = teamUnits[t2];
+            const idxSet = new Set(idxs);
+            const pickedSolos = idxs.map((idx) => origT2[idx]);
+
+            teamUnits[t1] = [...origT1.slice(0, i), ...origT1.slice(i + 1), ...pickedSolos];
+            teamUnits[t2] = [...origT2.filter((_, idx) => !idxSet.has(idx)), grp];
+
+            const sc = objective();
+            if (sc < bestScore - 1e-6) {
+              bestScore = sc;
+              improved = true;
+              swapped = true;
+              break;
+            } else {
+              teamUnits[t1] = origT1;
+              teamUnits[t2] = origT2;
+            }
+          }
+          if (swapped) break;
+        }
+      }
+    }
   }
 
+  const teams = Array.from({ length: count }, (_, t) =>
+    teamPlayers(t).sort((a, b) => Number(b.rating) - Number(a.rating))
+  );
   const assignments = {};
   teams.forEach((team, idx) => {
-    team.sort((a, b) => Number(b.rating) - Number(a.rating));
     team.forEach((p) => {
       assignments[p.signupId] = idx + 1;
     });
   });
 
-  const avgs = teams.map(teamAvg);
-  const spread = avgs.length > 0 ? Math.round((Math.max(...avgs) - Math.min(...avgs)) * 10) / 10 : 0;
+  const rawAvgs = teams.map(teamAvg);
+  const spread =
+    rawAvgs.length > 0 ? Math.round((Math.max(...rawAvgs) - Math.min(...rawAvgs)) * 10) / 10 : 0;
+  const effAvgs = Array.from({ length: count }, (_, t) => teamEffAvg(t));
+  const effectiveSpread =
+    effAvgs.length > 0 ? Math.round((Math.max(...effAvgs) - Math.min(...effAvgs)) * 10) / 10 : 0;
 
   return {
     teams,
     assignments,
     spread,
+    effectiveSpread,
     globalAvg: Math.round(globalAvg * 10) / 10,
+    preservedGroupCount,
   };
 }
 
@@ -514,17 +766,28 @@ export const RATING_IMBALANCE_NOTICE_THRESHOLD = 35;
 /**
  * Audits manually arranged Open Gym teams for potential issues in two tiers:
  *   Warnings:
+ *     - Uneven team sizes (max - min > 1, or any active team < 6 players)
  *     - Two players on the same team 3+ times in a row (across shared sessions)
- *     - 3+ players with the same primary preferred position on one team
+ *     - Repeat trio (3+ players on the same team who were on the same team in the prior session)
+ *     - 3+ players with the same primary preferred position on one team (unless 2nd-choice flex relief covers the excess)
  *   Notices:
+ *     - 3+ same primary preferred position with 2nd-choice flex relief available
  *     - Two players on the same team 2 times in a row (across shared sessions)
+ *     - High co-teammate frequency (same team >= 4 of last 6 shared sessions)
+ *     - Anchor stacking (3+ of the top 2*numTeams rated players on one team while another has <= 1)
+ *     - Uncalibrated players clustered (3+ players with <= 2 matches on a team, >= 2 more than the lowest team)
  *     - Rating imbalance (team average rating spread >= threshold)
+ *
+ * When `includeSuggestions` is true, attaches a `suggestedFix` (best 1-for-1 swap or move)
+ * to each Warning when a fix strictly reduces warnings.
  */
 export function auditManualTeams({
   buckets = {},
   numTeams = DEFAULT_NUM_TEAMS,
   pastTeamHistory = [],
   ratingImbalanceThreshold = RATING_IMBALANCE_NOTICE_THRESHOLD,
+  preserveGroups = false,
+  includeSuggestions = true,
 }) {
   const warnings = [];
   const notices = [];
@@ -559,69 +822,149 @@ export function auditManualTeams({
   };
 
   const activeTeamAvgs = [];
+  const allAssigned = [];
+  const uncalByTeam = [];
 
   for (let t = 1; t <= numTeams; t++) {
     const members = buckets[t] || [];
     ensureTeamFlag(t);
     if (members.length === 0) continue;
 
-    // 1. Track team average rating for rating imbalance check
+    for (const s of members) {
+      allAssigned.push({ signup: s, team: t, rating: Number(s.player?.rating || DEFAULT_RATING) });
+    }
+
+    // 1. Track team average rating & uncalibrated count
     const avg =
       members.reduce((sum, s) => sum + Number(s.player?.rating || DEFAULT_RATING), 0) /
       members.length;
     activeTeamAvgs.push({ team: t, avg: Math.round(avg * 10) / 10, count: members.length });
 
-    // 2. Check for 3+ of the same primary preferred position on this team (Warning)
+    const uncalMembers = members.filter((s) => (Number(s.player?.matches_played) || 0) <= 2);
+    uncalByTeam.push({ team: t, count: uncalMembers.length, members: uncalMembers });
+
+    // 2. Check for 3+ of the same primary preferred position on this team (with 2nd-choice flex relief)
     const byPos = {};
     for (const s of members) {
       const pos = s.player?.preferred_position;
       if (!pos) continue;
       if (!byPos[pos]) byPos[pos] = [];
-      byPos[pos].push(s.player);
+      byPos[pos].push(s);
     }
     for (const [pos, list] of Object.entries(byPos)) {
       if (list.length >= 3) {
+        const flexPlayers = list.filter((s) => {
+          const secondChoice = s.player?.preferred_positions?.[1];
+          if (!secondChoice || secondChoice === pos) return false;
+          const secondCount = (byPos[secondChoice] || []).length;
+          return secondCount < 2;
+        });
+        const hasFlexRelief = list.length - flexPlayers.length <= 2;
+
         const flexNotes = list
-          .map((p) => {
-            const alts = (p.preferred_positions || []).slice(1);
-            return alts.length > 0 ? `${p.name} (2nd: ${alts[0]})` : p.name;
+          .map((s) => {
+            const p = s.player;
+            const alts = (p?.preferred_positions || []).slice(1);
+            return alts.length > 0 ? `${p?.name} (2nd: ${alts[0]})` : p?.name;
           })
           .join(', ');
-        const issue = {
-          id: `pos-${t}-${pos}`,
-          type: 'position_overload',
-          severity: 'warning',
-          team: t,
-          position: pos,
-          count: list.length,
-          title: `Team ${t}: ${list.length} ${pos}s`,
-          detail: flexNotes,
-        };
-        warnings.push(issue);
-        teamFlags[t].warnings.push(issue);
-        teamFlags[t].overloadedPositions.add(pos);
+
+        if (hasFlexRelief) {
+          const issue = {
+            id: `pos-flex-${t}-${pos}`,
+            type: 'position_overload_flex',
+            severity: 'notice',
+            team: t,
+            position: pos,
+            count: list.length,
+            candidateSignupIds: list.map((s) => s.id),
+            title: `Team ${t}: ${list.length} ${pos}s (2nd-choice flex available)`,
+            detail: flexNotes,
+          };
+          notices.push(issue);
+          teamFlags[t].notices.push(issue);
+        } else {
+          const issue = {
+            id: `pos-${t}-${pos}`,
+            type: 'position_overload',
+            severity: 'warning',
+            team: t,
+            position: pos,
+            count: list.length,
+            candidateSignupIds: list.map((s) => s.id),
+            title: `Team ${t}: ${list.length} ${pos}s`,
+            detail: flexNotes,
+          };
+          warnings.push(issue);
+          teamFlags[t].warnings.push(issue);
+          teamFlags[t].overloadedPositions.add(pos);
+        }
       }
     }
 
-    // 3. Check consecutive sessions on the same team for every pair on this team
+    // 3. Repeat Trio (Warning): 3+ players on this team who were on the same team in the most recent prior session
+    const lastSess = (pastTeamHistory || [])[0];
+    if (lastSess?.teamsByPhone) {
+      const byLastTeam = {};
+      for (const s of members) {
+        const ph = s.player?.phone;
+        const prevT = ph ? lastSess.teamsByPhone[ph] : null;
+        if (prevT == null) continue;
+        if (!byLastTeam[prevT]) byLastTeam[prevT] = [];
+        byLastTeam[prevT].push(s);
+      }
+      for (const [prevT, group] of Object.entries(byLastTeam)) {
+        if (group.length >= 3) {
+          const names = group.map((s) => s.player?.name || s.player_phone);
+          const issue = {
+            id: `trio-${t}-prev${prevT}`,
+            type: 'repeat_trio',
+            severity: 'warning',
+            team: t,
+            count: group.length,
+            candidateSignupIds: group.map((s) => s.id),
+            title: `Team ${t}: ${group.length} players returning together from Team ${prevT}`,
+            detail: `${names.join(', ')}${lastSess.sessionDate ? ` (${lastSess.sessionDate})` : ''}`,
+          };
+          warnings.push(issue);
+          teamFlags[t].warnings.push(issue);
+        }
+      }
+    }
+
+    // 4. Consecutive streaks & high co-teammate frequency for every pair on this team
     for (let i = 0; i < members.length; i++) {
       for (let j = i + 1; j < members.length; j++) {
-        const p1 = members[i].player;
-        const p2 = members[j].player;
+        const s1 = members[i];
+        const s2 = members[j];
+        const p1 = s1.player;
+        const p2 = s2.player;
         if (!p1?.phone || !p2?.phone) continue;
 
         let streak = 1;
+        let streakBroken = false;
+        let sharedCount = 1; // includes current session
+        let togetherCount = 1; // includes current session
         const prevDates = [];
+
         for (const sess of pastTeamHistory || []) {
           const t1 = sess.teamsByPhone?.[p1.phone];
           const t2 = sess.teamsByPhone?.[p2.phone];
           if (t1 == null || t2 == null) continue;
-          if (Number(t1) === Number(t2)) {
-            streak += 1;
-            if (sess.sessionDate) prevDates.push(sess.sessionDate);
-          } else {
-            break;
+          const same = Number(t1) === Number(t2);
+          if (!streakBroken) {
+            if (same) {
+              streak += 1;
+              if (sess.sessionDate) prevDates.push(sess.sessionDate);
+            } else {
+              streakBroken = true;
+            }
           }
+          if (sharedCount < 6) {
+            sharedCount += 1;
+            if (same) togetherCount += 1;
+          }
+          if (streakBroken && sharedCount >= 6) break;
         }
 
         if (streak >= 3) {
@@ -632,6 +975,7 @@ export function auditManualTeams({
             team: t,
             streak,
             players: [p1.name, p2.name],
+            candidateSignupIds: [s1.id, s2.id],
             title: `Team ${t}: ${p1.name} & ${p2.name} (${streak}× in a row)`,
             detail:
               prevDates.length > 0
@@ -650,6 +994,7 @@ export function auditManualTeams({
             team: t,
             streak,
             players: [p1.name, p2.name],
+            candidateSignupIds: [s1.id, s2.id],
             title: `Team ${t}: ${p1.name} & ${p2.name} (2× in a row)`,
             detail:
               prevDates.length > 0
@@ -661,25 +1006,133 @@ export function auditManualTeams({
           recordPlayerStreak(t, p1.phone, p2.name, p2.phone, streak, 'notice');
           recordPlayerStreak(t, p2.phone, p1.name, p1.phone, streak, 'notice');
         }
+
+        // High co-teammate frequency: >= 4 of last 6 shared sessions (skip if already a 3× warning)
+        if (streak < 3 && togetherCount >= 4) {
+          const issue = {
+            id: `freq-${t}-${p1.phone}-${p2.phone}`,
+            type: 'high_frequency',
+            severity: 'notice',
+            team: t,
+            togetherCount,
+            sharedCount,
+            players: [p1.name, p2.name],
+            title: `Team ${t}: ${p1.name} & ${p2.name} (${togetherCount} of last ${sharedCount} shared)`,
+            detail: 'Frequently paired on the same team across recent Open Gyms',
+          };
+          notices.push(issue);
+          teamFlags[t].notices.push(issue);
+        }
       }
     }
   }
 
-  // 4. Rating imbalance check (Notice)
+  // 5. Uneven team sizes (Warning): diff > 1 or any active team < 6 players
+  if (activeTeamAvgs.length >= 2) {
+    const bySize = [...activeTeamAvgs].sort((a, b) => b.count - a.count);
+    const largest = bySize[0];
+    const smallest = bySize[bySize.length - 1];
+    const sizeDiff = largest.count - smallest.count;
+    if (sizeDiff > 1) {
+      const issue = {
+        id: `uneven-${largest.team}-${smallest.team}`,
+        type: 'uneven_team_sizes',
+        severity: 'warning',
+        team: largest.team,
+        targetTeam: smallest.team,
+        title: `Uneven team sizes: Team ${largest.team} (${largest.count}) vs Team ${smallest.team} (${smallest.count})`,
+        detail: `Teams differ by ${sizeDiff} players (aim for at most a 1-player difference)`,
+      };
+      warnings.push(issue);
+      teamFlags[largest.team].warnings.push(issue);
+      teamFlags[smallest.team].warnings.push(issue);
+    }
+    for (const info of activeTeamAvgs) {
+      if (info.count < 6) {
+        const alreadyCovered = sizeDiff > 1 && info.team === smallest.team;
+        if (!alreadyCovered) {
+          const issue = {
+            id: `short-team-${info.team}`,
+            type: 'uneven_team_sizes',
+            severity: 'warning',
+            team: largest.team !== info.team ? largest.team : info.team,
+            targetTeam: info.team,
+            title: `Team ${info.team} is short-handed (${info.count} players)`,
+            detail: 'Fewer than 6 players assigned to this team',
+          };
+          warnings.push(issue);
+          teamFlags[info.team].warnings.push(issue);
+        }
+      }
+    }
+  }
+
+  // 6. Anchor stacking (Notice): 3+ of the top (2 * numTeams) rated players on one team while another has <= 1
+  if (activeTeamAvgs.length >= 2 && allAssigned.length >= activeTeamAvgs.length * 2) {
+    const topN = activeTeamAvgs.length * 2;
+    const topPlayers = [...allAssigned]
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, topN);
+    const topByTeam = {};
+    for (const info of activeTeamAvgs) topByTeam[info.team] = [];
+    for (const entry of topPlayers) {
+      topByTeam[entry.team].push(entry);
+    }
+    const minTop = Math.min(...Object.values(topByTeam).map((arr) => arr.length));
+    for (const [tStr, list] of Object.entries(topByTeam)) {
+      const t = Number(tStr);
+      if (list.length >= 3 && minTop <= 1) {
+        const issue = {
+          id: `anchor-${t}`,
+          type: 'anchor_stacking',
+          severity: 'notice',
+          team: t,
+          title: `Team ${t}: Anchor stacking (${list.length} of top ${topN} players)`,
+          detail: list
+            .map((e) => `${e.signup.player?.name} (${Math.round(e.rating)})`)
+            .join(', '),
+        };
+        notices.push(issue);
+        teamFlags[t].notices.push(issue);
+      }
+    }
+  }
+
+  // 7. Uncalibrated players clustered (Notice): >= 3 uncalibrated (<= 2 matches) AND >= min + 2
+  if (uncalByTeam.length >= 2) {
+    const minUncal = Math.min(...uncalByTeam.map((u) => u.count));
+    for (const u of uncalByTeam) {
+      if (u.count >= 3 && u.count >= minUncal + 2) {
+        const issue = {
+          id: `uncal-${u.team}`,
+          type: 'uncalibrated_cluster',
+          severity: 'notice',
+          team: u.team,
+          title: `Team ${u.team}: ${u.count} uncalibrated players clustered`,
+          detail: `Players with ≤ 2 matches: ${u.members.map((s) => s.player?.name).join(', ')}`,
+        };
+        notices.push(issue);
+        teamFlags[u.team].notices.push(issue);
+      }
+    }
+  }
+
+  // 8. Rating imbalance check (Notice)
+  let currentSpread = 0;
   if (activeTeamAvgs.length >= 2) {
     const sorted = [...activeTeamAvgs].sort((a, b) => b.avg - a.avg);
     const highest = sorted[0];
     const lowest = sorted[sorted.length - 1];
-    const spread = Math.round((highest.avg - lowest.avg) * 10) / 10;
-    if (spread >= ratingImbalanceThreshold) {
+    currentSpread = Math.round((highest.avg - lowest.avg) * 10) / 10;
+    if (currentSpread >= ratingImbalanceThreshold) {
       const issue = {
         id: 'rating-imbalance',
         type: 'rating_imbalance',
         severity: 'notice',
-        spread,
+        spread: currentSpread,
         highestTeam: highest.team,
         lowestTeam: lowest.team,
-        title: `Rating imbalance: ${spread} pt spread`,
+        title: `Rating imbalance: ${currentSpread} pt spread`,
         detail: `Team ${highest.team} avg (${highest.avg.toFixed(1)}) vs Team ${lowest.team} avg (${lowest.avg.toFixed(1)}) — threshold ${ratingImbalanceThreshold} pts`,
       };
       notices.push(issue);
@@ -688,10 +1141,145 @@ export function auditManualTeams({
     }
   }
 
+  // 8b. Split sign-up group check (Warning, only when preserveGroups is enabled)
+  if (preserveGroups && allAssigned.length > 0) {
+    const byGroupId = new Map();
+    for (const entry of allAssigned) {
+      const gid = entry.signup?.group_id;
+      if (!gid) continue;
+      if (!byGroupId.has(gid)) byGroupId.set(gid, []);
+      byGroupId.get(gid).push(entry);
+    }
+    for (const [gid, entries] of byGroupId.entries()) {
+      if (entries.length < 2) continue;
+      const distinctTeams = [...new Set(entries.map((e) => e.team))];
+      if (distinctTeams.length > 1) {
+        const namesDetail = entries
+          .map((e) => `${e.signup.player?.name || 'Player'} (T${e.team})`)
+          .join(', ');
+        const issue = {
+          id: `split-group-${gid}`,
+          type: 'split_signup_group',
+          severity: 'warning',
+          team: distinctTeams[0],
+          groupId: gid,
+          candidateSignupIds: entries.map((e) => e.signup.id),
+          title: `Sign-up group split across ${distinctTeams.map((t) => `T${t}`).join(' & ')}`,
+          detail: namesDetail,
+        };
+        warnings.push(issue);
+        for (const t of distinctTeams) {
+          teamFlags[t].warnings.push(issue);
+        }
+      }
+    }
+  }
+
+  // 9. Suggested fixes for Warnings only (1-for-1 swap or move that strictly reduces warnings)
+  if (includeSuggestions && warnings.length > 0 && activeTeamAvgs.length >= 2) {
+    const cloneBuckets = () => {
+      const next = {};
+      for (let t = 1; t <= numTeams; t++) next[t] = [...(buckets[t] || [])];
+      return next;
+    };
+
+    const scoreAudit = (res) =>
+      res.warnings.length * 10000 + res.notices.length * 100 + (res.currentSpread || 0);
+
+    const baseWarnCount = warnings.length;
+
+    for (const w of warnings) {
+      let bestFix = null;
+      let bestScore = Infinity;
+
+      if (w.type === 'uneven_team_sizes' && w.team && w.targetTeam && w.team !== w.targetTeam) {
+        const fromMembers = buckets[w.team] || [];
+        for (const sA of fromMembers) {
+          const nextBuckets = cloneBuckets();
+          nextBuckets[w.team] = nextBuckets[w.team].filter((x) => x.id !== sA.id);
+          nextBuckets[w.targetTeam].push(sA);
+          const sim = auditManualTeams({
+            buckets: nextBuckets,
+            numTeams,
+            pastTeamHistory,
+            ratingImbalanceThreshold,
+            preserveGroups,
+            includeSuggestions: false,
+          });
+          if (sim.warnings.length < baseWarnCount) {
+            const sc = scoreAudit(sim);
+            if (sc < bestScore) {
+              bestScore = sc;
+              bestFix = {
+                kind: 'move',
+                signupA: sA.id,
+                nameA: sA.player?.name || 'Player',
+                fromTeam: w.team,
+                toTeam: w.targetTeam,
+                label: `Move ${sA.player?.name} (T${w.team} → T${w.targetTeam})`,
+                nextSpread: sim.currentSpread,
+                deltaSpread: Math.round((sim.currentSpread - currentSpread) * 10) / 10,
+                warningsResolved: baseWarnCount - sim.warnings.length,
+              };
+            }
+          }
+        }
+      } else if (w.team && Array.isArray(w.candidateSignupIds) && w.candidateSignupIds.length > 0) {
+        const teamMembers = buckets[w.team] || [];
+        const candidatesA = teamMembers.filter((s) => w.candidateSignupIds.includes(s.id));
+
+        for (const sA of candidatesA) {
+          for (let tB = 1; tB <= numTeams; tB++) {
+            if (tB === w.team) continue;
+            const otherMembers = buckets[tB] || [];
+            for (const sB of otherMembers) {
+              const nextBuckets = cloneBuckets();
+              nextBuckets[w.team] = nextBuckets[w.team].map((x) => (x.id === sA.id ? sB : x));
+              nextBuckets[tB] = nextBuckets[tB].map((x) => (x.id === sB.id ? sA : x));
+              const sim = auditManualTeams({
+                buckets: nextBuckets,
+                numTeams,
+                pastTeamHistory,
+                ratingImbalanceThreshold,
+                preserveGroups,
+                includeSuggestions: false,
+              });
+              const stillHasThisWarning = sim.warnings.some((sw) => sw.id === w.id);
+              if (!stillHasThisWarning && sim.warnings.length < baseWarnCount) {
+                const sc = scoreAudit(sim);
+                if (sc < bestScore) {
+                  bestScore = sc;
+                  bestFix = {
+                    kind: 'swap',
+                    signupA: sA.id,
+                    signupB: sB.id,
+                    nameA: sA.player?.name || 'Player',
+                    nameB: sB.player?.name || 'Player',
+                    teamA: w.team,
+                    teamB: tB,
+                    label: `Swap ${sA.player?.name} (T${w.team}) ↔ ${sB.player?.name} (T${tB})`,
+                    nextSpread: sim.currentSpread,
+                    deltaSpread: Math.round((sim.currentSpread - currentSpread) * 10) / 10,
+                    warningsResolved: baseWarnCount - sim.warnings.length,
+                  };
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (bestFix) {
+        w.suggestedFix = bestFix;
+      }
+    }
+  }
+
   return {
     warnings,
     notices,
     teamFlags,
+    currentSpread,
     totalIssues: warnings.length + notices.length,
   };
 }

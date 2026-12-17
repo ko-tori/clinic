@@ -200,10 +200,11 @@ export default function AdminTeamsTab({
   // Click-to-swap helper
   const [swapSource, setSwapSource] = useState(null);
 
-  // Manual team audit mode toggle (enabled by default for manual teams)
-  const [auditMode, setAuditMode] = useState(
-    () => activeSession?.team_assignment_mode !== 'autobalanced'
-  );
+  // Manual team audit mode toggle (hidden by default)
+  const [auditMode, setAuditMode] = useState(false);
+
+  // Keep sign-up groups together during autobalance & audit (off by default)
+  const [preserveGroups, setPreserveGroups] = useState(false);
 
   // Drag-and-drop state
   const [draggingSignup, setDraggingSignup] = useState(null);
@@ -257,6 +258,22 @@ export default function AdminTeamsTab({
     return Math.round((Math.max(...activeAvgs) - Math.min(...activeAvgs)) * 10) / 10;
   }, [teamAvgs]);
 
+  // Map multi-player signup groups to short labels (G1, G2, ...) for visual reference
+  const multiGroupLabels = useMemo(() => {
+    const counts = {};
+    for (const s of selectedSignups) {
+      if (s.group_id) counts[s.group_id] = (counts[s.group_id] || 0) + 1;
+    }
+    const labels = {};
+    let idx = 1;
+    for (const [gid, cnt] of Object.entries(counts)) {
+      if (cnt >= 2) {
+        labels[gid] = `G${idx++}`;
+      }
+    }
+    return labels;
+  }, [selectedSignups]);
+
   const manualAudit = useMemo(
     () =>
       auditManualTeams({
@@ -264,8 +281,9 @@ export default function AdminTeamsTab({
         numTeams,
         pastTeamHistory,
         ratingImbalanceThreshold: RATING_IMBALANCE_NOTICE_THRESHOLD,
+        preserveGroups,
       }),
-    [teamBuckets.buckets, numTeams, pastTeamHistory]
+    [teamBuckets.buckets, numTeams, pastTeamHistory, preserveGroups]
   );
 
   const standings = useMemo(() => {
@@ -322,15 +340,18 @@ export default function AdminTeamsTab({
         playerId: s.player_phone,
         name: s.player?.name || 'Player',
         rating: Number(s.player?.rating || DEFAULT_RATING),
+        groupId: s.group_id || null,
       }));
-      const balanced = autoBalanceTeams(payload, numTeams);
+      const balanced = autoBalanceTeams(payload, numTeams, { preserveGroups });
       await store.updateTeamAssignments(balanced.assignments, {
         sessionId: activeSession?.id,
         mode: 'autobalanced',
       });
       await onRefresh();
       onToast(
-        `Autobalanced ${selectedSignups.length} players into ${numTeams} teams (rating spread: ${balanced.spread} pts).`
+        preserveGroups && balanced.preservedGroupCount > 0
+          ? `Autobalanced ${selectedSignups.length} players into ${numTeams} teams while keeping ${balanced.preservedGroupCount} sign-up ${balanced.preservedGroupCount === 1 ? 'group' : 'groups'} together (effective spread: ${balanced.effectiveSpread} pts, raw spread: ${balanced.spread} pts).`
+          : `Autobalanced ${selectedSignups.length} players into ${numTeams} teams (rating spread: ${balanced.spread} pts).`
       );
     } catch (err) {
       onToast(err.message || 'Autobalance failed.', 'error');
@@ -374,24 +395,44 @@ export default function AdminTeamsTab({
     if (showTeams) {
       const isFromHidden = publicVisibility === 'hidden';
       const unassignedCount = teamBuckets.unassigned.length;
-      if (isFromHidden || unassignedCount > 0) {
-        const unassignedPhrase = `${unassignedCount} selected player${
-          unassignedCount === 1 ? ' is' : 's are'
-        } still unassigned`;
-        let confirmMsg = '';
-        if (isFromHidden && unassignedCount > 0) {
-          confirmMsg = `Lottery results are currently hidden and ${unassignedPhrase}. Showing teams will also publish the lottery results on the sign-up page. Continue?`;
-        } else if (isFromHidden) {
-          confirmMsg =
-            'Lottery results are currently hidden. Showing teams will also publish the selected roster and waitlist on the sign-up page. Continue?';
-        } else {
-          confirmMsg = `${unassignedPhrase} to a team. Show teams on the sign-up page anyway?`;
+      const auditWarnings = manualAudit.warnings || [];
+      if (isFromHidden || unassignedCount > 0 || auditWarnings.length > 0) {
+        const parts = [];
+        if (isFromHidden) {
+          parts.push(
+            'Lottery results are currently hidden — showing teams will also publish the selected roster and waitlist on the sign-up page.'
+          );
+        }
+        if (unassignedCount > 0) {
+          parts.push(
+            `${unassignedCount} selected player${
+              unassignedCount === 1 ? ' is' : 's are'
+            } still unassigned to a team.`
+          );
+        }
+        if (auditWarnings.length > 0) {
+          const preview = auditWarnings
+            .slice(0, 4)
+            .map((w) => `• ${w.title}`)
+            .join('\n');
+          const more =
+            auditWarnings.length > 4 ? `\n…and ${auditWarnings.length - 4} more.` : '';
+          parts.push(
+            `Team Audit found ${auditWarnings.length} ${
+              auditWarnings.length === 1 ? 'warning' : 'warnings'
+            }:\n${preview}${more}`
+          );
         }
         if (
           !(await confirmDialog({
-            title: 'Show Teams?',
-            message: confirmMsg,
-            confirmLabel: 'Show Teams',
+            title:
+              auditWarnings.length > 0
+                ? `Show Teams (${auditWarnings.length} Audit ${
+                    auditWarnings.length === 1 ? 'Warning' : 'Warnings'
+                  })?`
+                : 'Show Teams?',
+            message: `${parts.join('\n\n')}\n\nContinue publishing teams to the sign-up page?`,
+            confirmLabel: 'Show Teams Anyway',
             tone: 'amber',
           }))
         ) {
@@ -410,6 +451,37 @@ export default function AdminTeamsTab({
       );
     } catch (err) {
       onToast(err.message || 'Failed to update team visibility.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplySuggestedFix = async (fix) => {
+    if (!fix || !activeSession) return;
+    setBusy(true);
+    try {
+      if (fix.kind === 'swap') {
+        await store.updateTeamAssignments(
+          {
+            [fix.signupA]: fix.teamB,
+            [fix.signupB]: fix.teamA,
+          },
+          { sessionId: activeSession.id, mode: 'manual' }
+        );
+        await onRefresh();
+        onToast(`Applied swap: ${fix.nameA} (T${fix.teamB}) ↔ ${fix.nameB} (T${fix.teamA}).`);
+      } else if (fix.kind === 'move') {
+        await store.updateTeamAssignments(
+          {
+            [fix.signupA]: fix.toTeam,
+          },
+          { sessionId: activeSession.id, mode: 'manual' }
+        );
+        await onRefresh();
+        onToast(`Moved ${fix.nameA} from Team ${fix.fromTeam} to Team ${fix.toTeam}.`);
+      }
+    } catch (err) {
+      onToast(err.message || 'Failed to apply suggested fix.', 'error');
     } finally {
       setBusy(false);
     }
@@ -890,6 +962,29 @@ export default function AdminTeamsTab({
 
               <button
                 type="button"
+                onClick={() => setPreserveGroups((prev) => !prev)}
+                title="When enabled, Autobalance keeps sign-up groups together using a synergy rating boost (for balancing only), and Audit Mode flags split groups."
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  preserveGroups
+                    ? 'border-violet-400/60 bg-violet-500/20 text-violet-200 hover:bg-violet-500/30'
+                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Keep Groups</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                    preserveGroups
+                      ? 'bg-violet-400/25 text-violet-100'
+                      : 'bg-slate-900 text-slate-500'
+                  }`}
+                >
+                  {preserveGroups ? 'On' : 'Off'}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 disabled={busy}
                 onClick={handleAutoBalance}
                 className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-lg shadow-cyan-500/15"
@@ -978,10 +1073,31 @@ export default function AdminTeamsTab({
                         {manualAudit.warnings.map((w) => (
                           <li
                             key={w.id}
-                            className="rounded-lg border border-rose-500/20 bg-rose-500/5 px-2.5 py-1.5 text-xs"
+                            className="rounded-lg border border-rose-500/20 bg-rose-500/5 px-2.5 py-2 text-xs space-y-1.5"
                           >
-                            <div className="font-semibold text-rose-200">{w.title}</div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">{w.detail}</div>
+                            <div>
+                              <div className="font-semibold text-rose-200">{w.title}</div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">{w.detail}</div>
+                            </div>
+                            {w.suggestedFix && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-rose-500/15">
+                                <span className="text-[11px] text-cyan-200/90">
+                                  Suggested: <strong>{w.suggestedFix.label}</strong>
+                                  <span className="text-slate-400 ml-1">
+                                    (spread {w.suggestedFix.nextSpread} pts)
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleApplySuggestedFix(w.suggestedFix)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 transition shrink-0"
+                                >
+                                  <ArrowLeftRight className="w-3 h-3" />
+                                  {w.suggestedFix.kind === 'move' ? 'Apply Move' : 'Apply Swap'}
+                                </button>
+                              </div>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -1235,6 +1351,14 @@ export default function AdminTeamsTab({
                               <span className="font-medium text-slate-100 truncate">
                                 {s.player?.name}
                               </span>
+                              {preserveGroups && multiGroupLabels[s.group_id] && (
+                                <span
+                                  title="Signed up together in the same group"
+                                  className="inline-flex items-center rounded border border-violet-500/40 bg-violet-500/15 px-1 py-0.2 text-[10px] font-bold text-violet-200 leading-tight shrink-0"
+                                >
+                                  {multiGroupLabels[s.group_id]}
+                                </span>
+                              )}
                               {streakInfo && streakInfo.maxStreak >= 2 && (
                                 <span
                                   title={streakInfo.peers
