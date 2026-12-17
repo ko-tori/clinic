@@ -390,12 +390,20 @@ function createSupabaseStore() {
       return data;
     },
 
-    async submitPublicSignup(sessionId, name, phone, asSpectator = false) {
+    async submitPublicSignup(
+      sessionId,
+      name,
+      phone,
+      asSpectator = false,
+      { heardAbout = '', selfSkill = '' } = {}
+    ) {
       const { data, error } = await supabase.rpc('submit_clinic_signup', {
         p_session_id: sessionId,
         p_name: name,
         p_phone: phone,
         p_as_spectator: Boolean(asSpectator),
+        p_heard_about: String(heardAbout || '').trim() || null,
+        p_self_skill: String(selfSkill || '').trim() || null,
       });
       if (error) throw error;
       return data;
@@ -453,14 +461,14 @@ function createSupabaseStore() {
             .order('created_at', { ascending: false }),
           supabase
             .from('players')
-            .select('phone, name, skill_level, preferred_position, late_withdrawal_warnings, updated_at')
+            .select('phone, name, skill_level, preferred_position, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
             .order('name', { ascending: true }),
           supabase
             .from('clinic_player_profiles')
             .select('player_phone, extra_tickets, consecutive_losses, notes, updated_at'),
           supabase
             .from('clinic_signups')
-            .select('id, session_id, player_phone, group_id, is_guaranteed, status, waitlist_order, lottery_weight, previous_extra_tickets, withdrawn_at, created_at')
+            .select('id, session_id, player_phone, group_id, is_guaranteed, status, waitlist_order, lottery_weight, previous_extra_tickets, heard_about_clinic, self_reported_skill, withdrawn_at, created_at')
             .order('created_at', { ascending: true })
             .range(0, 9999),
           isHostOnly
@@ -624,6 +632,8 @@ function createSupabaseStore() {
           name: p.name,
           skill_level: p.skill_level || 'Beginner',
           preferred_position: p.preferred_position || null,
+          heard_about_clinic: p.heard_about_clinic || null,
+          self_reported_skill: p.self_reported_skill || null,
           late_withdrawal_warnings: p.late_withdrawal_warnings ?? 0,
           updated_at: p.updated_at,
           extra_tickets: prof.extra_tickets ?? 0,

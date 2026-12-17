@@ -1595,21 +1595,46 @@ export default function AdminSessionsTab({
                     key={s.id}
                     className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
-                      <span className="font-medium text-white">{s.player.name}</span>
-                      <span className="text-xs text-slate-400">
-                        {formatPhone(s.player_phone)}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium border ${
-                          s.player.skill_level === 'Intermediate'
-                            ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
-                            : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                        }`}
-                      >
-                        {s.player.skill_level}
-                      </span>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-slate-500 w-5">{idx + 1}.</span>
+                        <span className="font-medium text-white">{s.player.name}</span>
+                        <span className="text-xs text-slate-400">
+                          {formatPhone(s.player_phone)}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium border ${
+                            s.player.skill_level === 'Intermediate'
+                              ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                              : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                          }`}
+                        >
+                          {s.player.skill_level}
+                        </span>
+                      </div>
+                      {(s.heard_about_clinic ||
+                        s.player?.heard_about_clinic ||
+                        s.self_reported_skill ||
+                        s.player?.self_reported_skill) && (
+                        <div className="pl-7 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
+                          {(s.self_reported_skill || s.player?.self_reported_skill) && (
+                            <span>
+                              Skill:{' '}
+                              <strong className="text-cyan-200 font-medium">
+                                {s.self_reported_skill || s.player?.self_reported_skill}
+                              </strong>
+                            </span>
+                          )}
+                          {(s.heard_about_clinic || s.player?.heard_about_clinic) && (
+                            <span>
+                              Heard via:{' '}
+                              <strong className="text-slate-200 font-medium">
+                                {s.heard_about_clinic || s.player?.heard_about_clinic}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <button

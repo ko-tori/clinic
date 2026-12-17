@@ -463,6 +463,22 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                           {player.attendance_count || 0}
                         </strong>
                       </span>
+                      {player.self_reported_skill && (
+                        <span>
+                          Self-rated:{' '}
+                          <strong className="text-cyan-200 font-medium">
+                            {player.self_reported_skill}
+                          </strong>
+                        </span>
+                      )}
+                      {player.heard_about_clinic && (
+                        <span>
+                          Heard via:{' '}
+                          <strong className="text-slate-200 font-medium">
+                            {player.heard_about_clinic}
+                          </strong>
+                        </span>
+                      )}
                       {player.skill_level === 'Intermediate' && (
                         <span className="inline-flex items-center gap-1 text-cyan-300">
                           <Ticket className="w-3.5 h-3.5" />
