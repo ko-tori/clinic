@@ -489,7 +489,13 @@ export default function ClinicAdminPromotionsTab({
                         <span className="text-base font-bold text-white">
                           {player.name || 'Unknown Player'}
                         </span>
-                        <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                            player.skill_level === 'Intermediate'
+                              ? 'bg-violet-500/15 border-violet-500/35 text-violet-200'
+                              : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                          }`}
+                        >
                           {player.skill_level || 'Beginner'}
                         </span>
                         {player.preferred_position && (
@@ -584,15 +590,17 @@ export default function ClinicAdminPromotionsTab({
                         {isResponding ? 'Saving...' : 'Respond with Profile Note'}
                       </button>
 
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleReview(req, 'approve')}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
-                      >
-                        <Award className="w-3.5 h-3.5" />
-                        {isPromoting ? 'Promoting...' : 'Promote to Intermediate'}
-                      </button>
+                      {player.skill_level !== 'Intermediate' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleReview(req, 'approve')}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
+                        >
+                          <Award className="w-3.5 h-3.5" />
+                          {isPromoting ? 'Promoting...' : 'Promote to Intermediate'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

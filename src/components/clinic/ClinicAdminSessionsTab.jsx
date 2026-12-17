@@ -1574,6 +1574,21 @@ export default function AdminSessionsTab({
                             disabled={busy}
                             onClick={() =>
                               runAction(
+                                () => store.updateSignupStatus(s.id, 'helper', null),
+                                `Moved ${s.player.name} to Helper.`
+                              )
+                            }
+                            title="Move from waitlist to Clinic Helper"
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-300 hover:bg-sky-500/20"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Helper
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
                                 () => store.removeSignup(s.id),
                                 `Removed ${s.player.name}.`
                               )
