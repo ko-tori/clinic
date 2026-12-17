@@ -23,7 +23,6 @@ import {
   BookOpen,
   Gamepad2,
   ChevronDown,
-  HelpCircle,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -60,12 +59,6 @@ export default function PublicSignup({
   const [groupmates, setGroupmates] = useState([]);
   const [intermediatePlayers, setIntermediatePlayers] = useState([]);
 
-  // Optional intake fields + help popovers
-  const [heardAbout, setHeardAbout] = useState('');
-  const [selfSkill, setSelfSkill] = useState('');
-  const [showHeardAboutHelp, setShowHeardAboutHelp] = useState(false);
-  const [showSelfSkillHelp, setShowSelfSkillHelp] = useState(false);
-
   // Withdraw state
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [withdrawPhone, setWithdrawPhone] = useState('');
@@ -99,8 +92,6 @@ export default function PublicSignup({
       const res = await store.getMyPlayerProfile();
       if (res?.ok) {
         setLoggedInProfile(res);
-        setHeardAbout((prev) => prev || res.player?.heard_about_clinic || '');
-        setSelfSkill((prev) => prev || res.player?.self_reported_skill || '');
       }
     } catch {
       // fall back gracefully
@@ -195,10 +186,7 @@ export default function PublicSignup({
               ...(g.player_token ? { player_token: g.player_token } : {}),
             })),
           ])
-        : await store.submitPublicSignup(state.session.id, targetName, targetPhone, asSpectator, {
-            heardAbout,
-            selfSkill,
-          });
+        : await store.submitPublicSignup(state.session.id, targetName, targetPhone, asSpectator);
       if (!res.ok) {
         setError(res.error || 'Could not complete sign-up.');
       } else {
@@ -890,93 +878,6 @@ export default function PublicSignup({
                     <p className="text-[11px] text-slate-500">
                       Groups are drawn together all-or-nothing, weighted by average pity. Only registered Intermediate players can be added.
                     </p>
-                  </div>
-                )}
-
-                {/* Optional Intake Questions (How did you hear about clinic & Volleyball skill level) */}
-                {!isBlockedBeginner && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-800/80">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <label
-                          htmlFor="clinic-heard-about"
-                          className="text-xs font-medium text-slate-300"
-                        >
-                          How did you hear about clinic?{' '}
-                          <span className="text-slate-500 font-normal">(optional)</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setShowHeardAboutHelp((v) => !v)}
-                          aria-expanded={showHeardAboutHelp}
-                          aria-label="Help for how did you hear about clinic"
-                          title="Helps the organizers out. If someone invited you we can try to get you on the same teams."
-                          className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
-                            showHeardAboutHelp
-                              ? 'text-cyan-300 bg-cyan-500/15'
-                              : 'text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <HelpCircle className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      {showHeardAboutHelp && (
-                        <p className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] text-cyan-200/90 leading-relaxed">
-                          Helps the organizers out. If someone invited you we can try to get you on
-                          the same teams.
-                        </p>
-                      )}
-                      <input
-                        id="clinic-heard-about"
-                        type="text"
-                        maxLength={200}
-                        value={heardAbout}
-                        onChange={(e) => setHeardAbout(e.target.value)}
-                        placeholder="e.g. Friend (name), Instagram, church..."
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <label
-                          htmlFor="clinic-self-skill"
-                          className="text-xs font-medium text-slate-300"
-                        >
-                          What is your volleyball skill level?{' '}
-                          <span className="text-slate-500 font-normal">(optional)</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setShowSelfSkillHelp((v) => !v)}
-                          aria-expanded={showSelfSkillHelp}
-                          aria-label="Help for volleyball skill level"
-                          title="e.g. beginner, high school experience, C/B/BB. Helps us balance teams if we don't already know you!"
-                          className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
-                            showSelfSkillHelp
-                              ? 'text-cyan-300 bg-cyan-500/15'
-                              : 'text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <HelpCircle className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      {showSelfSkillHelp && (
-                        <p className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] text-cyan-200/90 leading-relaxed">
-                          e.g. beginner, high school experience, C/B/BB. Helps us balance teams if
-                          we don&apos;t already know you!
-                        </p>
-                      )}
-                      <input
-                        id="clinic-self-skill"
-                        type="text"
-                        maxLength={200}
-                        value={selfSkill}
-                        onChange={(e) => setSelfSkill(e.target.value)}
-                        placeholder="e.g. Beginner, HS experience, B/BB..."
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
                   </div>
                 )}
 

@@ -25,6 +25,7 @@ import { unsubscribeBrowserFromPush } from './lib/pushNotifications';
 import ClinicSignup from './components/clinic/ClinicSignup';
 import AdminLogin from './components/AdminLogin';
 import PlayerLogin from './components/PlayerLogin';
+import PlayerOnboarding from './components/PlayerOnboarding';
 import PlayerProfile from './components/PlayerProfile';
 import CcucLogo from './components/CcucLogo';
 import AdminTabBar from './components/AdminTabBar';
@@ -328,6 +329,7 @@ function UnifiedApp({
   const [playerSession, setPlayerSession] = useState(null);
   const [playerProfileName, setPlayerProfileName] = useState(null); // null = not yet loaded
   const [hasUnseenPromotion, setHasUnseenPromotion] = useState(false);
+  const [onboardingPlayer, setOnboardingPlayer] = useState(null); // non-null when first-time onboarding is needed
   const [clinicAdminSession, setClinicAdminSession] = useState(null);
   const [openGymAdminSession, setOpenGymAdminSession] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -427,12 +429,13 @@ function UnifiedApp({
     };
   }, [clinicStore, openGymStore]);
 
-  // Fetch player's saved name & promotion status whenever signed in
+  // Fetch player's saved name, promotion status, and first-time onboarding status whenever signed in
   useEffect(() => {
     let active = true;
     if (!playerSession) {
       setPlayerProfileName(null);
       setHasUnseenPromotion(false);
+      setOnboardingPlayer(null);
       return;
     }
     clinicStore
@@ -442,6 +445,11 @@ function UnifiedApp({
         if (res?.ok) {
           setPlayerProfileName(res.player?.name || '');
           setHasUnseenPromotion(Boolean(res.player?.has_unseen_promotion));
+          if (!res.player?.onboarding_completed_at) {
+            setOnboardingPlayer(res.player || {});
+          } else {
+            setOnboardingPlayer(null);
+          }
         }
       })
       .catch(() => {});
@@ -450,8 +458,11 @@ function UnifiedApp({
     };
   }, [clinicStore, playerSession]);
 
+  const showFirstTimeOnboarding = Boolean(playerSession) && Boolean(onboardingPlayer) && !isAnyAdminRoute;
+
   const needsFullName =
     Boolean(playerSession) &&
+    !showFirstTimeOnboarding &&
     playerProfileName !== null &&
     isNameIncomplete(playerProfileName);
 
@@ -774,7 +785,17 @@ function UnifiedApp({
         )}
 
         <Suspense fallback={<LoadingSpinner />}>
-          {route === 'clinic' ? (
+          {showFirstTimeOnboarding ? (
+            <PlayerOnboarding
+              store={clinicStore}
+              initialPlayer={onboardingPlayer}
+              onComplete={(saved) => {
+                if (saved?.name) setPlayerProfileName(saved.name);
+                setOnboardingPlayer(null);
+                showToast('Welcome! Your profile is all set.');
+              }}
+            />
+          ) : route === 'clinic' ? (
             <ClinicSignup
               store={clinicStore}
               playerSession={playerSession}

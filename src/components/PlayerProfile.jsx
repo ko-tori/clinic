@@ -30,6 +30,7 @@ import {
   ArrowDown,
   Smartphone,
   Settings,
+  HelpCircle,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -165,6 +166,14 @@ export default function PlayerProfile({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
+  // Optional player background fields (How did you hear about clinic / Volleyball skill level)
+  const [heardAboutDraft, setHeardAboutDraft] = useState('');
+  const [selfSkillDraft, setSelfSkillDraft] = useState('');
+  const [savingIntake, setSavingIntake] = useState(false);
+  const [intakeFeedback, setIntakeFeedback] = useState(null);
+  const [showHeardAboutHelp, setShowHeardAboutHelp] = useState(false);
+  const [showSelfSkillHelp, setShowSelfSkillHelp] = useState(false);
+
   // Promotion notice & notification settings state
   const [showPromotionBanner, setShowPromotionBanner] = useState(false);
   const [highlightIntermediateNotif, setHighlightIntermediateNotif] = useState(false);
@@ -198,6 +207,8 @@ export default function PlayerProfile({
         setError(data?.error || 'Could not load player profile.');
       } else {
         setProfile(data);
+        setHeardAboutDraft(data?.player?.heard_about_clinic || '');
+        setSelfSkillDraft(data?.player?.self_reported_skill || '');
         setOpenGymMatches(
           matchesRes?.ok && Array.isArray(matchesRes.matches) ? matchesRes.matches : []
         );
@@ -464,6 +475,50 @@ export default function PlayerProfile({
     const next = [...current];
     [next[index], next[target]] = [next[target], next[index]];
     saveRankedPositions(next);
+  };
+
+  const handleSaveIntake = async (e) => {
+    e.preventDefault();
+    setIntakeFeedback(null);
+    setSavingIntake(true);
+    try {
+      const res = await store.updateMyOnboardingInfo({
+        name: null,
+        heardAbout: heardAboutDraft,
+        selfSkill: selfSkillDraft,
+        markComplete: true,
+      });
+      if (!res?.ok) {
+        setIntakeFeedback({
+          type: 'error',
+          text: res?.error || 'Could not save player info.',
+        });
+      } else {
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                player: {
+                  ...prev.player,
+                  heard_about_clinic: res.heard_about_clinic || null,
+                  self_reported_skill: res.self_reported_skill || null,
+                },
+              }
+            : prev
+        );
+        setIntakeFeedback({
+          type: 'success',
+          text: 'Saved!',
+        });
+      }
+    } catch (err) {
+      setIntakeFeedback({
+        type: 'error',
+        text: err.message || 'Failed to save player info.',
+      });
+    } finally {
+      setSavingIntake(false);
+    }
   };
 
   const handleRequestPromotion = async (e) => {
@@ -1073,6 +1128,131 @@ export default function PlayerProfile({
                 </p>
               )}
             </div>
+          );
+        })()}
+
+        {/* Optional Player Background Fields */}
+        {(() => {
+          const intakeDirty =
+            heardAboutDraft.trim() !== (player.heard_about_clinic || '').trim() ||
+            selfSkillDraft.trim() !== (player.self_reported_skill || '').trim();
+          return (
+            <form
+              onSubmit={handleSaveIntake}
+              className="mt-5 pt-4 border-t border-slate-800/80 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Volleyball Background (Optional)
+                </span>
+                <button
+                  type="submit"
+                  disabled={savingIntake || !intakeDirty}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {savingIntake ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <label
+                      htmlFor="profile-heard-about"
+                      className="text-xs font-medium text-slate-300"
+                    >
+                      How did you hear about clinic?
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowHeardAboutHelp((v) => !v)}
+                      aria-expanded={showHeardAboutHelp}
+                      aria-label="Help for how did you hear about clinic"
+                      title="Helps the organizers out. If someone invited you we can try to get you on the same teams."
+                      className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
+                        showHeardAboutHelp
+                          ? 'text-cyan-300 bg-cyan-500/15'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {showHeardAboutHelp && (
+                    <p className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] text-cyan-200/90 leading-relaxed">
+                      Helps the organizers out. If someone invited you we can try to get you on the
+                      same teams.
+                    </p>
+                  )}
+                  <input
+                    id="profile-heard-about"
+                    type="text"
+                    maxLength={200}
+                    value={heardAboutDraft}
+                    onChange={(e) => {
+                      setHeardAboutDraft(e.target.value);
+                      if (intakeFeedback) setIntakeFeedback(null);
+                    }}
+                    placeholder="e.g. Friend (name), Instagram, church..."
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <label
+                      htmlFor="profile-self-skill"
+                      className="text-xs font-medium text-slate-300"
+                    >
+                      What is your volleyball skill level?
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowSelfSkillHelp((v) => !v)}
+                      aria-expanded={showSelfSkillHelp}
+                      aria-label="Help for volleyball skill level"
+                      title="e.g. beginner, high school experience, C/B/BB. Helps us balance teams if we don't already know you!"
+                      className={`inline-flex items-center justify-center rounded-full p-0.5 transition ${
+                        showSelfSkillHelp
+                          ? 'text-cyan-300 bg-cyan-500/15'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {showSelfSkillHelp && (
+                    <p className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] text-cyan-200/90 leading-relaxed">
+                      e.g. beginner, high school experience, C/B/BB. Helps us balance teams if we
+                      don&apos;t already know you!
+                    </p>
+                  )}
+                  <input
+                    id="profile-self-skill"
+                    type="text"
+                    maxLength={200}
+                    value={selfSkillDraft}
+                    onChange={(e) => {
+                      setSelfSkillDraft(e.target.value);
+                      if (intakeFeedback) setIntakeFeedback(null);
+                    }}
+                    placeholder="e.g. Beginner, HS experience, C/B/BB..."
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {intakeFeedback && (
+                <p
+                  className={`text-xs ${
+                    intakeFeedback.type === 'error' ? 'text-rose-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {intakeFeedback.text}
+                </p>
+              )}
+            </form>
           );
         })()}
       </div>

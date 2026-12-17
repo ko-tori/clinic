@@ -243,6 +243,17 @@ function createSupabaseStore() {
       return data;
     },
 
+    async updateMyOnboardingInfo({ name = null, heardAbout = '', selfSkill = '', markComplete = true } = {}) {
+      const { data, error } = await supabase.rpc('update_my_onboarding_info', {
+        p_name: name,
+        p_heard_about: String(heardAbout || '').trim() || null,
+        p_self_skill: String(selfSkill || '').trim() || null,
+        p_mark_complete: Boolean(markComplete),
+      });
+      if (error) throw error;
+      return data;
+    },
+
     async updateMyNotificationPreferences(prefs) {
       const { data, error } = await supabase.rpc('update_my_notification_preferences', {
         p_prefs: prefs,
