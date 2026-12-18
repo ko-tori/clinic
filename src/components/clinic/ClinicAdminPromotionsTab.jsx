@@ -17,11 +17,13 @@ import {
   User,
   Reply,
   X,
+  Link2,
 } from 'lucide-react';
 import { formatDateTime, formatPhone } from '../../lib/clinicAlgorithms';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { FEEDBACK_CATEGORIES } from './ClinicFeedback';
 import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
+import PlayerSelector from '../PlayerSelector';
 
 const CATEGORY_META = {
   general: {
@@ -59,6 +61,8 @@ export default function ClinicAdminPromotionsTab({
   const [feedbackBusyId, setFeedbackBusyId] = useState('');
   const [replyOpenIds, setReplyOpenIds] = useState({});
   const [replyDrafts, setReplyDrafts] = useState({});
+  const [linkOpenIds, setLinkOpenIds] = useState({});
+  const [linkDrafts, setLinkDrafts] = useState({});
   const [reviewedReplyOpenIds, setReviewedReplyOpenIds] = useState({});
   const [reviewedReplyDrafts, setReviewedReplyDrafts] = useState({});
   const [reviewedReplyBusyId, setReviewedReplyBusyId] = useState('');
@@ -187,6 +191,34 @@ export default function ClinicAdminPromotionsTab({
       );
     } catch (err) {
       onToast(err.message || 'Could not send reply.', 'error');
+    } finally {
+      setFeedbackBusyId('');
+    }
+  };
+
+  const handleLinkFeedbackPlayer = async (item) => {
+    const selectedPlayer = linkDrafts[item.id];
+    if (!selectedPlayer?.phone) {
+      onToast('Please select a player to link.', 'error');
+      return;
+    }
+    setFeedbackBusyId(item.id);
+    try {
+      await store.linkFeedbackToPlayer(item.id, selectedPlayer.phone);
+      setLinkOpenIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      setLinkDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      await onRefresh();
+      onToast(`Linked feedback to ${selectedPlayer.name}. You can now reply.`);
+    } catch (err) {
+      onToast(err.message || 'Could not link player.', 'error');
     } finally {
       setFeedbackBusyId('');
     }
@@ -504,7 +536,7 @@ export default function ClinicAdminPromotionsTab({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {!item.is_anonymous && item.player_phone && (
+                      {!item.is_anonymous && item.player_phone ? (
                         <button
                           type="button"
                           disabled={isBusy}
@@ -518,7 +550,22 @@ export default function ClinicAdminPromotionsTab({
                           <Reply className="w-3 h-3" />
                           {item.admin_reply ? 'Edit Reply' : 'Reply'}
                         </button>
-                      )}
+                      ) : !item.is_anonymous && !item.player_phone ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setLinkOpenIds((prev) => ({
+                              ...prev,
+                              [item.id]: !prev[item.id],
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-40 transition"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          Link Player
+                        </button>
+                      ) : null}
 
                       <button
                         type="button"
@@ -580,6 +627,61 @@ export default function ClinicAdminPromotionsTab({
                     </div>
                   )}
 
+                  {linkOpenIds[item.id] && !item.is_anonymous && !item.player_phone && (
+                    <div className="rounded-xl border border-violet-500/30 bg-slate-900/90 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-300 flex items-center gap-1.5">
+                          <Link2 className="w-3.5 h-3.5" />
+                          Link Feedback to Player Account
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Enables replies &amp; feed notification
+                        </span>
+                      </div>
+                      <PlayerSelector
+                        players={players}
+                        value={linkDrafts[item.id] || null}
+                        onChange={(p) =>
+                          setLinkDrafts((prev) => ({
+                            ...prev,
+                            [item.id]: p,
+                          }))
+                        }
+                        placeholder={
+                          item.submitter_name
+                            ? `Search for "${item.submitter_name}" or phone...`
+                            : 'Search player by name or phone...'
+                        }
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setLinkOpenIds((prev) => {
+                              const next = { ...prev };
+                              delete next[item.id];
+                              return next;
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700 disabled:opacity-40 transition"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || !linkDrafts[item.id]?.phone}
+                          onClick={() => handleLinkFeedbackPlayer(item)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-40 transition"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          {isBusy ? 'Linking...' : 'Link Account'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {replyOpenIds[item.id] && (
                     <div className="rounded-xl border border-cyan-500/30 bg-slate-900/90 p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
@@ -635,11 +737,15 @@ export default function ClinicAdminPromotionsTab({
                         </>
                       )}
                     </div>
-                    {(item.is_anonymous || !item.player_phone) && (
+                    {item.is_anonymous ? (
                       <span className="text-slate-500 italic">
-                        Anonymous / no account linked — cannot reply
+                        Anonymous submission — cannot reply
                       </span>
-                    )}
+                    ) : !item.player_phone ? (
+                      <span className="text-slate-500 italic">
+                        Submitted while logged out — click &ldquo;Link Player&rdquo; to reply
+                      </span>
+                    ) : null}
                   </div>
                 </div>
               );

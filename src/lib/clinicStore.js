@@ -400,6 +400,39 @@ function createSupabaseStore() {
       return { ok: true };
     },
 
+    async linkFeedbackToPlayer(feedbackId, playerPhone) {
+      const cleanPhone = normalizePhone(playerPhone);
+      if (!cleanPhone) throw new Error('Please select a player to link.');
+
+      const [{ data: playerRow }, { data: fbRow }] = await Promise.all([
+        supabase.from('players').select('name').eq('phone', cleanPhone).maybeSingle(),
+        supabase.from('clinic_feedback').select('submitter_name, category').eq('id', feedbackId).maybeSingle(),
+      ]);
+
+      const { error } = await supabase
+        .from('clinic_feedback')
+        .update({
+          player_phone: cleanPhone,
+          is_anonymous: false,
+          submitter_name: fbRow?.submitter_name || playerRow?.name || null,
+        })
+        .eq('id', feedbackId);
+      if (error) throw error;
+
+      const label = playerRow?.name || formatPhone(cleanPhone);
+      await logAudit({
+        category: 'feedback',
+        action: 'feedback.link_player',
+        targetType: 'clinic_feedback',
+        targetId: feedbackId,
+        targetLabel: label,
+        summary: `Linked feedback submission to ${label}`,
+        metadata: { feedback_id: feedbackId, player_phone: cleanPhone },
+      });
+
+      return { ok: true };
+    },
+
     async deleteFeedbackSubmission(feedbackId) {
       const { error } = await supabase
         .from('clinic_feedback')
