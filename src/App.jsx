@@ -851,6 +851,8 @@ function UnifiedApp({
             />
           ) : route === 'rotations' ? (
             <RotationSimulator
+              store={clinicStore}
+              playerSession={playerSession}
               onNavigate={navigate}
               routeHref={routeHref}
             />

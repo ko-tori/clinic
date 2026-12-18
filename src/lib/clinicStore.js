@@ -2007,5 +2007,55 @@ function createSupabaseStore() {
         summary: `Deleted Clinic announcement "${before?.title || id}"`,
       });
     },
+
+    async getMyRotationQuizStats(anonSessionId = null) {
+      const { data, error } = await supabase.rpc('get_my_rotation_quiz_stats', {
+        p_anon_session_id: anonSessionId || null,
+      });
+      if (error) throw error;
+      return {
+        correct: Number(data?.correct || 0),
+        total: Number(data?.total || 0),
+        streak: Number(data?.streak || 0),
+        bestStreak: Number(data?.best_streak || 0),
+      };
+    },
+
+    async recordRotationQuizAttempt({
+      quizStyle,
+      rotationNum,
+      phaseId,
+      isCorrect,
+      targetRoleId = null,
+      targetZone = null,
+      distance = null,
+      correctCount = null,
+      totalCount = null,
+      overlapFaultCount = 0,
+      usedHint = false,
+      anonSessionId = null,
+    }) {
+      const { data, error } = await supabase.rpc('record_rotation_quiz_attempt', {
+        p_quiz_style: quizStyle,
+        p_rotation_num: rotationNum,
+        p_phase_id: phaseId,
+        p_is_correct: Boolean(isCorrect),
+        p_target_role_id: targetRoleId,
+        p_target_zone: targetZone,
+        p_distance: distance,
+        p_correct_count: correctCount,
+        p_total_count: totalCount,
+        p_overlap_fault_count: Number(overlapFaultCount || 0),
+        p_used_hint: Boolean(usedHint),
+        p_anon_session_id: anonSessionId || null,
+      });
+      if (error) throw error;
+      return {
+        correct: Number(data?.correct || 0),
+        total: Number(data?.total || 0),
+        streak: Number(data?.streak || 0),
+        bestStreak: Number(data?.best_streak || 0),
+      };
+    },
   };
 }

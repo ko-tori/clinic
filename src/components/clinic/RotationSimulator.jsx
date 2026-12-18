@@ -995,7 +995,26 @@ function pickRandomQuizQuestion(
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+function getOrCreateQuizAnonId() {
+  try {
+    const key = 'ccuc_rotation_quiz_anon_id';
+    let id = window.localStorage.getItem(key);
+    if (!id) {
+      id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `anon_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 export default function RotationSimulator({
+  store,
+  playerSession,
   onNavigate,
   routeHref,
 }) {
@@ -1044,6 +1063,28 @@ export default function RotationSimulator({
   const [quizFeedback, setQuizFeedback] = useState(null);
   const [showQuizHint, setShowQuizHint] = useState(false);
   const [quizStats, setQuizStats] = useState({ correct: 0, total: 0, streak: 0, bestStreak: 0 });
+  const quizAnonIdRef = useRef(null);
+
+  useEffect(() => {
+    if (!quizAnonIdRef.current) {
+      quizAnonIdRef.current = getOrCreateQuizAnonId();
+    }
+    if (!store?.getMyRotationQuizStats) return;
+    let active = true;
+    store
+      .getMyRotationQuizStats(playerSession ? null : quizAnonIdRef.current)
+      .then((persisted) => {
+        if (active && persisted) {
+          setQuizStats(persisted);
+        }
+      })
+      .catch(() => {
+        // ignore and keep local session stats
+      });
+    return () => {
+      active = false;
+    };
+  }, [store, playerSession]);
 
   const effectiveMode = mode;
   const isArrangeQuiz = effectiveMode === 'quiz' && quizStyle === 'arrange';
@@ -1827,13 +1868,14 @@ export default function RotationSimulator({
       });
       const correctCount = perZone.filter((r) => r.isCorrect).length;
       const isCorrect = correctCount === perZone.length;
+      const arrangeFaults = perZone.flatMap((r) => r.overlapFaults);
       setQuizFeedback({
         isArrange: true,
         isCorrect,
         correctCount,
         totalCount: perZone.length,
         perZone,
-        overlapFaults: perZone.flatMap((r) => r.overlapFaults),
+        overlapFaults: arrangeFaults,
       });
       setQuizStats((prev) => {
         const nextStreak = isCorrect ? prev.streak + 1 : 0;
@@ -1844,6 +1886,26 @@ export default function RotationSimulator({
           bestStreak: Math.max(prev.bestStreak, nextStreak),
         };
       });
+      if (store?.recordRotationQuizAttempt) {
+        store
+          .recordRotationQuizAttempt({
+            quizStyle: 'arrange',
+            rotationNum: quizQuestion.rotationNum,
+            phaseId: 'serveReceive',
+            isCorrect,
+            correctCount,
+            totalCount: perZone.length,
+            overlapFaultCount: arrangeFaults.length,
+            usedHint: showQuizHint,
+            anonSessionId: playerSession ? null : quizAnonIdRef.current,
+          })
+          .then((persisted) => {
+            if (persisted) setQuizStats(persisted);
+          })
+          .catch(() => {
+            // keep optimistic stats
+          });
+      }
       return;
     }
 
@@ -1890,6 +1952,27 @@ export default function RotationSimulator({
         bestStreak: Math.max(prev.bestStreak, nextStreak),
       };
     });
+    if (store?.recordRotationQuizAttempt) {
+      store
+        .recordRotationQuizAttempt({
+          quizStyle,
+          rotationNum: quizQuestion.rotationNum,
+          phaseId: quizQuestion.phaseId,
+          isCorrect,
+          targetRoleId: quizQuestion.targetRoleId,
+          targetZone: quizQuestion.targetZone,
+          distance: Math.round(dist),
+          overlapFaultCount: overlapFaults.length,
+          usedHint: showQuizHint,
+          anonSessionId: playerSession ? null : quizAnonIdRef.current,
+        })
+        .then((persisted) => {
+          if (persisted) setQuizStats(persisted);
+        })
+        .catch(() => {
+          // keep optimistic stats
+        });
+    }
   };
 
   // Active overlap violations in Playground mode (when free-drag is enabled)
