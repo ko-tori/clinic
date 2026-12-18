@@ -254,7 +254,8 @@ export default function OpenGymLiveScoreboard({
     setSyncError('');
     try {
       await onUpdateScore(a, b);
-      await onRecordMatch(a, b);
+      const result = await onRecordMatch(a, b);
+      if (result?.cancelled) return;
       handleClose();
     } catch (err) {
       setSyncError(err?.message || 'Failed to record match.');

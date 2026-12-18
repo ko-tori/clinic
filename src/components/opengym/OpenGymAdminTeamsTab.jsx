@@ -681,15 +681,66 @@ export default function AdminTeamsTab({
     }
   };
 
+  const findRecentDuplicateMatch = (tA, tB, sA, sB) => {
+    const now = Date.now();
+    const EXACT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes for identical matchup + score
+    const MATCHUP_WINDOW_MS = 3 * 60 * 1000; // 3 minutes for same two teams regardless of score
+
+    for (const m of matches || []) {
+      const playedAtMs = m.played_at ? new Date(m.played_at).getTime() : NaN;
+      if (Number.isNaN(playedAtMs)) continue;
+      const elapsedMs = now - playedAtMs;
+      if (elapsedMs < 0 || elapsedMs > EXACT_WINDOW_MS) continue;
+
+      const sameOrder = Number(m.team_a) === tA && Number(m.team_b) === tB;
+      const swappedOrder = Number(m.team_a) === tB && Number(m.team_b) === tA;
+      if (!sameOrder && !swappedOrder) continue;
+
+      const exactScoreMatch = sameOrder
+        ? Number(m.score_a) === sA && Number(m.score_b) === sB
+        : Number(m.score_a) === sB && Number(m.score_b) === sA;
+
+      if (exactScoreMatch || elapsedMs <= MATCHUP_WINDOW_MS) {
+        return { match: m, elapsedMs, exactScoreMatch };
+      }
+    }
+    return null;
+  };
+
+  const confirmIfDuplicateMatch = async (tA, tB, sA, sB, { landscapeOnMobile = false } = {}) => {
+    const dup = findRecentDuplicateMatch(tA, tB, sA, sB);
+    if (!dup) return true;
+
+    const secs = Math.max(1, Math.round(dup.elapsedMs / 1000));
+    const agoLabel =
+      secs < 60
+        ? `${secs} second${secs === 1 ? '' : 's'} ago`
+        : `${Math.round(secs / 60)} minute${Math.round(secs / 60) === 1 ? '' : 's'} ago`;
+    const prev = dup.match;
+    const prevSummary = `Team ${prev.team_a} (${prev.score_a}) – (${prev.score_b}) Team ${prev.team_b}`;
+
+    return confirmDialog({
+      title: 'Possible Duplicate Match',
+      message: dup.exactScoreMatch
+        ? `${prevSummary} was already recorded ${agoLabel}.\n\nAre you sure you want to record this match again?`
+        : `A match between Team ${tA} and Team ${tB} (${prevSummary}) was already recorded ${agoLabel}.\n\nAre you sure you want to record another match for these teams?`,
+      confirmLabel: 'Record Anyway',
+      tone: 'amber',
+      landscapeOnMobile,
+    });
+  };
+
   const handleRecordMatch = async (e) => {
     e.preventDefault();
     if (!activeSession) return;
-    if (Number(teamA) === Number(teamB)) {
+    const tA = Number(teamA);
+    const tB = Number(teamB);
+    if (tA === tB) {
       onToast('Team A and Team B must be different teams.', 'error');
       return;
     }
-    const listA = teamBuckets.buckets[teamA] || [];
-    const listB = teamBuckets.buckets[teamB] || [];
+    const listA = teamBuckets.buckets[tA] || [];
+    const listB = teamBuckets.buckets[tB] || [];
     if (listA.length === 0 || listB.length === 0) {
       onToast('Both teams must have at least 1 player assigned.', 'error');
       return;
@@ -701,21 +752,37 @@ export default function AdminTeamsTab({
       return;
     }
 
+    if (!(await confirmIfDuplicateMatch(tA, tB, sA, sB))) {
+      return;
+    }
+
     setBusy(true);
     try {
       const match = await store.recordMatch({
         sessionId: activeSession.id,
-        teamA: Number(teamA),
-        teamB: Number(teamB),
+        teamA: tA,
+        teamB: tB,
         scoreA: sA,
         scoreB: sB,
         teamAPlayers: listA.map((s) => s.player),
         teamBPlayers: listB.map((s) => s.player),
         teamAssignmentMode,
       });
+      if (
+        liveGame &&
+        ((Number(liveGame.team_a) === tA && Number(liveGame.team_b) === tB) ||
+          (Number(liveGame.team_a) === tB && Number(liveGame.team_b) === tA))
+      ) {
+        try {
+          await store.clearLiveGame(activeSession.id);
+          setLiveGame(null);
+        } catch {
+          // non-fatal; match is already recorded
+        }
+      }
       await onRefresh();
       onToast(
-        `Match recorded (Team ${teamA} ${sA}–${sB} Team ${teamB}). Ratings updated (${
+        `Match recorded (Team ${tA} ${sA}–${sB} Team ${tB}). Ratings updated (${
           match.rating_delta_a >= 0 ? '+' : ''
         }${match.rating_delta_a} / ${match.rating_delta_b >= 0 ? '+' : ''}${
           match.rating_delta_b
@@ -781,6 +848,12 @@ export default function AdminTeamsTab({
       throw new Error('Enter valid non-tied scores.');
     }
 
+    if (
+      !(await confirmIfDuplicateMatch(tA, tB, sA, sB, { landscapeOnMobile: true }))
+    ) {
+      return { cancelled: true };
+    }
+
     const match = await store.recordMatch({
       sessionId: activeSession.id,
       teamA: tA,
@@ -791,6 +864,12 @@ export default function AdminTeamsTab({
       teamBPlayers: listB.map((s) => s.player),
       teamAssignmentMode,
     });
+    try {
+      await store.clearLiveGame(activeSession.id);
+      setLiveGame(null);
+    } catch {
+      // non-fatal; match is already recorded
+    }
     await onRefresh();
     onToast(
       `Match recorded (Team ${tA} ${sA}–${sB} Team ${tB}). Ratings updated (${
@@ -799,6 +878,7 @@ export default function AdminTeamsTab({
         match.rating_delta_b
       }).`
     );
+    return { cancelled: false, match };
   };
 
   const handleRemovePlayerFromMatch = async (match, phone, teamNum) => {
