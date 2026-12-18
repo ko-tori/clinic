@@ -170,14 +170,15 @@ export function hasSessionHappened(sessionDateStr, eventTimeStr = null, now = ne
 
 /**
  * Returns true if a clinic signup/role status counts toward Clinics Attended
- * (confirmed players, lottery-selected intermediates, helpers, and session hosts).
- * Spectators and waitlisted/pending entries do not count toward attendance.
+ * (confirmed players, lottery-selected intermediates, helpers, spectators, and session hosts).
+ * Waitlisted and pending entries do not count toward attendance.
  */
 export function isClinicAttendanceStatus(status) {
   return (
     status === 'confirmed' ||
     status === 'selected' ||
     status === 'helper' ||
+    status === 'spectator' ||
     status === 'host'
   );
 }

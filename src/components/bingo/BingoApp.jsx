@@ -2102,7 +2102,7 @@ export default function App({
       {selectedSquare && (
         <div
           onClick={() => setSelectedSquare(null)}
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 pt-safe pb-safe"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[60] flex items-end sm:items-center justify-center p-3 sm:p-4 pt-safe pb-safe"
         >
           <div
             onClick={(e) => e.stopPropagation()}

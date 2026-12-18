@@ -119,7 +119,7 @@ begin
       join public.clinic_sessions cs on cs.id = cs_s.session_id
       where cs_s.player_phone = p_phone
         and cs_s.withdrawn_at is null
-        and cs_s.status in ('confirmed', 'selected', 'helper', 'host')
+        and cs_s.status in ('confirmed', 'selected', 'helper', 'spectator', 'host')
         and cs.session_date <= current_date
     )
     or exists (
@@ -697,7 +697,7 @@ begin
           select 1 from public.clinic_signups cs_s
           join public.clinic_sessions cs on cs.id = cs_s.session_id
           where cs_s.player_phone = p.phone and cs_s.withdrawn_at is null
-            and cs_s.status in ('confirmed', 'selected', 'helper', 'host')
+            and cs_s.status in ('confirmed', 'selected', 'helper', 'spectator', 'host')
             and cs.session_date <= current_date
         ) or exists (
           select 1 from public.clinic_sessions cs

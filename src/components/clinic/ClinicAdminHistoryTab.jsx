@@ -664,6 +664,14 @@ export default function ClinicAdminHistoryTab({
                               {p.isHost && (
                                 <span className="text-[10px] uppercase text-cyan-300">Host</span>
                               )}
+                              {!p.isHost && p.status === 'helper' && (
+                                <span className="text-[10px] uppercase text-sky-300">Helper</span>
+                              )}
+                              {!p.isHost && p.status === 'spectator' && (
+                                <span className="text-[10px] uppercase text-slate-400">
+                                  Spectator
+                                </span>
+                              )}
                             </button>
                           ))}
                         </div>
