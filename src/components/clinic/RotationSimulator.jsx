@@ -929,32 +929,64 @@ function checkOverlapsForZone(positions, targetZone, candidatePos, phaseId = 'se
   return faults;
 }
 
-function pickRandomQuizQuestion(focusRole, allowedPhases = ['serveReceive']) {
-  const rotationNum = Math.floor(Math.random() * 6) + 1;
+function pickRandomQuizQuestion(
+  focusRole,
+  allowedPhases = ['serveReceive'],
+  prevQuestion = null,
+  style = 'standard'
+) {
   const phaseChoices =
     Array.isArray(allowedPhases) && allowedPhases.length > 0
       ? allowedPhases
       : ['serveReceive'];
-  const phaseId = phaseChoices[Math.floor(Math.random() * phaseChoices.length)];
-  const rot = ROTATIONS[rotationNum];
-  const entries = Object.entries(rot.zones);
-  let targetEntry;
-  if (focusRole === 'L') {
-    targetEntry =
-      entries.find(
-        ([zStr, rId]) => (rId === 'MB1' || rId === 'MB2') && isBackRowZone(Number(zStr))
-      ) || entries[0];
-  } else if (focusRole && focusRole !== 'ALL') {
-    targetEntry = entries.find(([, rId]) => rId === focusRole) || entries[0];
-  } else {
-    targetEntry = entries[Math.floor(Math.random() * entries.length)];
+
+  const candidates = [];
+  for (let rotationNum = 1; rotationNum <= 6; rotationNum += 1) {
+    const rot = ROTATIONS[rotationNum];
+    const entries = Object.entries(rot.zones);
+    let roleEntries;
+    if (style === 'arrange') {
+      roleEntries = [entries[0]];
+    } else if (focusRole === 'L') {
+      const found =
+        entries.find(
+          ([zStr, rId]) => (rId === 'MB1' || rId === 'MB2') && isBackRowZone(Number(zStr))
+        ) || entries[0];
+      roleEntries = [found];
+    } else if (focusRole && focusRole !== 'ALL') {
+      const found = entries.find(([, rId]) => rId === focusRole) || entries[0];
+      roleEntries = [found];
+    } else {
+      roleEntries = entries;
+    }
+
+    for (const phaseId of phaseChoices) {
+      for (const [zStr, targetRoleId] of roleEntries) {
+        candidates.push({
+          rotationNum,
+          phaseId,
+          targetZone: Number(zStr),
+          targetRoleId,
+        });
+      }
+    }
   }
-  return {
-    rotationNum,
-    phaseId,
-    targetZone: Number(targetEntry[0]),
-    targetRoleId: targetEntry[1],
-  };
+
+  const nonRepeating = prevQuestion
+    ? candidates.filter((c) => {
+        if (style === 'arrange') {
+          return c.rotationNum !== prevQuestion.rotationNum;
+        }
+        return !(
+          c.rotationNum === prevQuestion.rotationNum &&
+          c.phaseId === prevQuestion.phaseId &&
+          c.targetZone === prevQuestion.targetZone
+        );
+      })
+    : candidates;
+
+  const pool = nonRepeating.length > 0 ? nonRepeating : candidates;
+  return pool[Math.floor(Math.random() * pool.length)];
 }
 
 export default function RotationSimulator({
@@ -1172,7 +1204,9 @@ export default function RotationSimulator({
   const handleStartNewQuestion = useCallback(
     (nextFocus = quizFocusRole, nextPhases = quizPhases, nextStyle = quizStyle) => {
       const phasesToUse = nextStyle === 'arrange' ? ['serveReceive'] : nextPhases;
-      setQuizQuestion(pickRandomQuizQuestion(nextFocus, phasesToUse));
+      setQuizQuestion((prev) =>
+        pickRandomQuizQuestion(nextFocus, phasesToUse, prev, nextStyle)
+      );
       setArrangeCoords({ ...STANDARD_ROTATION_SPOTS });
       setPlacedPoint(null);
       setQuizFeedback(null);
