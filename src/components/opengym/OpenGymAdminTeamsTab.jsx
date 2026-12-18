@@ -148,6 +148,7 @@ export default function AdminTeamsTab({
   const [scoreA, setScoreA] = useState('21');
   const [scoreB, setScoreB] = useState('17');
   const [selectedChipId, setSelectedChipId] = useState('r1');
+  const [manualRecorderOpen, setManualRecorderOpen] = useState(false);
 
   // Live game setup state
   const [liveGame, setLiveGame] = useState(data.liveGame || null);
@@ -1615,9 +1616,226 @@ export default function AdminTeamsTab({
         </>
       )}
 
-      {/* Matchup Score Recorder + Standings */}
+      {/* Set Matchup + Live Scoring & Match Recorder + Standings */}
       {showScoringSection && (
         <>
+          {/* Set Matchup Card */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Radio className="w-5 h-5 text-cyan-400" />
+                Set Matchup
+              </h2>
+              <span className="text-xs text-slate-400">
+                First to {effectiveWinningScore || 21}
+              </span>
+            </div>
+
+            {/* Dynamic Matchup Quick Pickers */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
+                Quick-Fill Matchups
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {matchupChips.map((m) => {
+                  const active =
+                    m.ready &&
+                    selectedChipId === m.id &&
+                    Number(teamA) === m.teamA &&
+                    Number(teamB) === m.teamB;
+                  const isLiveMatchup =
+                    m.ready &&
+                    liveGame &&
+                    Number(liveGame.team_a) === m.teamA &&
+                    Number(liveGame.team_b) === m.teamB &&
+                    Number(liveGame.winning_score || 21) === m.defaultWinningScore;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={!m.ready}
+                      title={
+                        !m.ready
+                          ? 'Record R1 and R2 results first to unlock this matchup'
+                          : `${m.label} (first to ${m.defaultWinningScore})`
+                      }
+                      onClick={() => {
+                        if (!m.ready) return;
+                        setSelectedChipId(m.id);
+                        setTeamA(m.teamA);
+                        setTeamB(m.teamB);
+                        setWinningScoreMode(String(m.defaultWinningScore));
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                        !m.ready
+                          ? 'border-slate-800 bg-slate-950/50 text-slate-500 cursor-not-allowed'
+                          : active
+                            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                            : m.played
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:border-emerald-400/60'
+                              : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {isLiveMatchup ? (
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      ) : m.played ? (
+                        <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                      ) : null}
+                      <span>{m.label}</span>
+                      {m.defaultWinningScore === 25 && (
+                        <span className="rounded bg-amber-500/20 border border-amber-400/30 px-1 py-0.2 text-[10px] font-bold text-amber-200 leading-tight">
+                          25
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Live Game Controls: Teams + Winning Score Selector + Set Matchup Button */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="Matchup Team A"
+                      value={teamA}
+                      onChange={(e) => setTeamA(Number(e.target.value))}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white"
+                    >
+                      {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
+                        <option key={t} value={t}>
+                          Team {t}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-xs text-slate-500 font-semibold">vs</span>
+                    <select
+                      aria-label="Matchup Team B"
+                      value={teamB}
+                      onChange={(e) => setTeamB(Number(e.target.value))}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white"
+                    >
+                      {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
+                        <option key={t} value={t}>
+                          Team {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Winning Score
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {['21', '25', 'custom'].map((opt) => {
+                        const selected = winningScoreMode === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setWinningScoreMode(opt)}
+                            className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                              selected
+                                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                            }`}
+                          >
+                            {opt === 'custom' ? 'Custom' : opt}
+                          </button>
+                        );
+                      })}
+                      {winningScoreMode === 'custom' && (
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={customWinningScore}
+                          onChange={(e) => setCustomWinningScore(e.target.value)}
+                          placeholder="Pts"
+                          aria-label="Custom winning score"
+                          className="w-16 rounded-lg border border-emerald-500/50 bg-slate-900 px-2 py-1 text-xs font-semibold text-white text-center focus:border-emerald-400 focus:outline-none"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    settingLive ||
+                    busy ||
+                    Number(teamA) === Number(teamB) ||
+                    !effectiveWinningScore
+                  }
+                  onClick={handleSetLiveMatchup}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 transition shadow-md shadow-cyan-500/15"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  {settingLive ? 'Setting...' : `Set Matchup (T${teamA} vs T${teamB})`}
+                </button>
+              </div>
+
+              {liveGame && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800/80 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-200">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      Live
+                    </span>
+                    <span className="font-semibold">
+                      Team {liveGame.team_a} ({liveGame.score_a}) – ({liveGame.score_b}) Team{' '}
+                      {liveGame.team_b}
+                    </span>
+                    <span className="text-slate-400">· First to {liveGame.winning_score}</span>
+                    {getLiveGameWinner(liveGame) && (
+                      <span className="rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                        Team {getLiveGameWinner(liveGame)} Wins
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={requestFullscreenAndOpenScoreboard}
+                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 transition"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      Fullscreen Scoreboard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTeamA(Number(liveGame.team_a));
+                        setTeamB(Number(liveGame.team_b));
+                        setScoreA(String(liveGame.score_a));
+                        setScoreB(String(liveGame.score_b));
+                        setManualRecorderOpen(true);
+                      }}
+                      className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                    >
+                      Use Live Score
+                    </button>
+                    <button
+                      type="button"
+                      disabled={settingLive}
+                      onClick={handleClearLiveGame}
+                      title="End live game display"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:border-rose-500/40 transition"
+                    >
+                      <X className="w-3 h-3" />
+                      End
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
@@ -1642,281 +1860,125 @@ export default function AdminTeamsTab({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-        {/* Record Matchup Form */}
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
+        {/* Record Score Manually Form (collapsed by default) */}
         <form
           onSubmit={handleRecordMatch}
           className="lg:col-span-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-4"
         >
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold text-white flex items-center gap-2">
-              <Trophy className="w-5 h-5 text-amber-400" />
-              Record Matchup Score (First to {effectiveWinningScore || 21})
-            </h3>
-            <span className="text-xs text-slate-400">Updates hidden ratings</span>
-          </div>
-
-          {/* Dynamic Matchup Quick Pickers */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-              Quick-Fill Matchups
+          <button
+            type="button"
+            onClick={() => setManualRecorderOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <div className="flex items-center gap-2">
+              <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
+              <h3 className="text-base font-semibold text-white">
+                Record Score Manually
+              </h3>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {matchupChips.map((m) => {
-                const active =
-                  m.ready &&
-                  selectedChipId === m.id &&
-                  Number(teamA) === m.teamA &&
-                  Number(teamB) === m.teamB;
-                const isLiveMatchup =
-                  m.ready &&
-                  liveGame &&
-                  Number(liveGame.team_a) === m.teamA &&
-                  Number(liveGame.team_b) === m.teamB &&
-                  Number(liveGame.winning_score || 21) === m.defaultWinningScore;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    disabled={!m.ready}
-                    title={
-                      !m.ready
-                        ? 'Record R1 and R2 results first to unlock this matchup'
-                        : `${m.label} (first to ${m.defaultWinningScore})`
-                    }
-                    onClick={() => {
-                      if (!m.ready) return;
-                      setSelectedChipId(m.id);
-                      setTeamA(m.teamA);
-                      setTeamB(m.teamB);
-                      setWinningScoreMode(String(m.defaultWinningScore));
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                      !m.ready
-                        ? 'border-slate-800 bg-slate-950/50 text-slate-500 cursor-not-allowed'
-                        : active
-                          ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
-                          : m.played
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:border-emerald-400/60'
-                            : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
-                    }`}
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-400">Updates hidden ratings</span>
+              {manualRecorderOpen ? (
+                <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+            </div>
+          </button>
+
+          {manualRecorderOpen && (
+            <div className="space-y-4 pt-1">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2">
+                  <label className="block text-xs text-slate-400">Team A</label>
+                  <select
+                    value={teamA}
+                    onChange={(e) => setTeamA(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
                   >
-                    {isLiveMatchup ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    ) : m.played ? (
-                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                    ) : null}
-                    <span>{m.label}</span>
-                    {m.defaultWinningScore === 25 && (
-                      <span className="rounded bg-amber-500/20 border border-amber-400/30 px-1 py-0.2 text-[10px] font-bold text-amber-200 leading-tight">
-                        25
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                    {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
+                      <option key={t} value={t}>
+                        Team {t} (Avg {teamAvgs[t] ? teamAvgs[t].toFixed(1) : '—'})
+                      </option>
+                    ))}
+                  </select>
+                  <label className="block text-xs text-slate-400 pt-1">Score A</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={99}
+                    required
+                    value={scoreA}
+                    onChange={(e) => setScoreA(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xl font-bold text-white text-center focus:border-cyan-500 focus:outline-none"
+                  />
+                </div>
 
-          {/* Live Game Controls: Winning Score Selector + Set Matchup Button */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                  Winning Score
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {['21', '25', 'custom'].map((opt) => {
-                    const selected = winningScoreMode === opt;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setWinningScoreMode(opt)}
-                        className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                          selected
-                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-                        }`}
-                      >
-                        {opt === 'custom' ? 'Custom' : opt}
-                      </button>
-                    );
-                  })}
-                  {winningScoreMode === 'custom' && (
-                    <input
-                      type="number"
-                      min={1}
-                      max={99}
-                      value={customWinningScore}
-                      onChange={(e) => setCustomWinningScore(e.target.value)}
-                      placeholder="Pts"
-                      aria-label="Custom winning score"
-                      className="w-16 rounded-lg border border-emerald-500/50 bg-slate-900 px-2 py-1 text-xs font-semibold text-white text-center focus:border-emerald-400 focus:outline-none"
-                    />
-                  )}
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2">
+                  <label className="block text-xs text-slate-400">Team B</label>
+                  <select
+                    value={teamB}
+                    onChange={(e) => setTeamB(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
+                  >
+                    {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
+                      <option key={t} value={t}>
+                        Team {t} (Avg {teamAvgs[t] ? teamAvgs[t].toFixed(1) : '—'})
+                      </option>
+                    ))}
+                  </select>
+                  <label className="block text-xs text-slate-400 pt-1">Score B</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={99}
+                    required
+                    value={scoreB}
+                    onChange={(e) => setScoreB(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xl font-bold text-white text-center focus:border-cyan-500 focus:outline-none"
+                  />
                 </div>
               </div>
+
+              {/* Live Rating Delta Preview */}
+              {matchPreview && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-slate-400">
+                    Expected T{teamA} win: {(matchPreview.expectedA * 100).toFixed(0)}% · Margin{' '}
+                    {matchPreview.marginMultiplier}x
+                  </span>
+                  <div className="flex items-center gap-3 font-semibold">
+                    <span
+                      className={
+                        matchPreview.deltaA >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }
+                    >
+                      Team {teamA}: {matchPreview.deltaA >= 0 ? '+' : ''}
+                      {matchPreview.deltaA}
+                    </span>
+                    <span
+                      className={
+                        matchPreview.deltaB >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }
+                    >
+                      Team {teamB}: {matchPreview.deltaB >= 0 ? '+' : ''}
+                      {matchPreview.deltaB}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <button
-                type="button"
-                disabled={
-                  settingLive ||
-                  busy ||
-                  Number(teamA) === Number(teamB) ||
-                  !effectiveWinningScore
-                }
-                onClick={handleSetLiveMatchup}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 transition shadow-md shadow-cyan-500/15"
+                type="submit"
+                disabled={busy || !matchPreview}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition"
               >
-                <Radio className="w-3.5 h-3.5" />
-                {settingLive ? 'Setting...' : `Set Matchup (T${teamA} vs T${teamB})`}
+                <CheckCircle2 className="w-4 h-4" />
+                Record Match & Update Player Ratings
               </button>
             </div>
-
-            {liveGame && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800/80 text-xs">
-                <div className="flex flex-wrap items-center gap-2 text-slate-200">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Live
-                  </span>
-                  <span className="font-semibold">
-                    Team {liveGame.team_a} ({liveGame.score_a}) – ({liveGame.score_b}) Team{' '}
-                    {liveGame.team_b}
-                  </span>
-                  <span className="text-slate-400">· First to {liveGame.winning_score}</span>
-                  {getLiveGameWinner(liveGame) && (
-                    <span className="rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                      Team {getLiveGameWinner(liveGame)} Wins
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={requestFullscreenAndOpenScoreboard}
-                    className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 transition"
-                  >
-                    <Maximize2 className="w-3 h-3" />
-                    Fullscreen Scoreboard
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTeamA(Number(liveGame.team_a));
-                      setTeamB(Number(liveGame.team_b));
-                      setScoreA(String(liveGame.score_a));
-                      setScoreB(String(liveGame.score_b));
-                    }}
-                    className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
-                  >
-                    Use Live Score
-                  </button>
-                  <button
-                    type="button"
-                    disabled={settingLive}
-                    onClick={handleClearLiveGame}
-                    title="End live game display"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:border-rose-500/40 transition"
-                  >
-                    <X className="w-3 h-3" />
-                    End
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2">
-              <label className="block text-xs text-slate-400">Team A</label>
-              <select
-                value={teamA}
-                onChange={(e) => setTeamA(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
-              >
-                {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
-                  <option key={t} value={t}>
-                    Team {t} (Avg {teamAvgs[t] ? teamAvgs[t].toFixed(1) : '—'})
-                  </option>
-                ))}
-              </select>
-              <label className="block text-xs text-slate-400 pt-1">Score A</label>
-              <input
-                type="number"
-                min={0}
-                max={99}
-                required
-                value={scoreA}
-                onChange={(e) => setScoreA(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xl font-bold text-white text-center focus:border-cyan-500 focus:outline-none"
-              />
-            </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2">
-              <label className="block text-xs text-slate-400">Team B</label>
-              <select
-                value={teamB}
-                onChange={(e) => setTeamB(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
-              >
-                {Array.from({ length: numTeams }, (_, i) => i + 1).map((t) => (
-                  <option key={t} value={t}>
-                    Team {t} (Avg {teamAvgs[t] ? teamAvgs[t].toFixed(1) : '—'})
-                  </option>
-                ))}
-              </select>
-              <label className="block text-xs text-slate-400 pt-1">Score B</label>
-              <input
-                type="number"
-                min={0}
-                max={99}
-                required
-                value={scoreB}
-                onChange={(e) => setScoreB(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xl font-bold text-white text-center focus:border-cyan-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Live Rating Delta Preview */}
-          {matchPreview && (
-            <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
-              <span className="text-slate-400">
-                Expected T{teamA} win: {(matchPreview.expectedA * 100).toFixed(0)}% · Margin{' '}
-                {matchPreview.marginMultiplier}x
-              </span>
-              <div className="flex items-center gap-3 font-semibold">
-                <span
-                  className={
-                    matchPreview.deltaA >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                  }
-                >
-                  Team {teamA}: {matchPreview.deltaA >= 0 ? '+' : ''}
-                  {matchPreview.deltaA}
-                </span>
-                <span
-                  className={
-                    matchPreview.deltaB >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                  }
-                >
-                  Team {teamB}: {matchPreview.deltaB >= 0 ? '+' : ''}
-                  {matchPreview.deltaB}
-                </span>
-              </div>
-            </div>
           )}
-
-          <button
-            type="submit"
-            disabled={busy || !matchPreview}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            Record Match & Update Player Ratings
-          </button>
         </form>
 
         {/* Session Standings + Match History + Session Scorers */}
