@@ -465,11 +465,48 @@ export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS, options 
       ? DEFAULT_RATING
       : players.reduce((s, p) => s + Number(p.rating), 0) / players.length;
 
+  // Pure Open Gym rating tiers (top ~25% anchors and bottom ~25% developing players)
+  // so autobalance avoids stacking 3+ top-rated players ("stars & scrubs") on one team.
+  const rankedByRating = [...players].sort((a, b) => Number(b.rating) - Number(a.rating));
+  const tierSize =
+    players.length >= count * 2
+      ? Math.min(Math.floor(players.length / 3), Math.max(count, Math.round(players.length * 0.25)))
+      : 0;
+  const topTierIds = new Set(rankedByRating.slice(0, tierSize).map((p) => p.signupId));
+  const bottomTierIds = new Set(
+    tierSize > 0 ? rankedByRating.slice(rankedByRating.length - tierSize).map((p) => p.signupId) : []
+  );
+  const tierMin = Math.floor(tierSize / count);
+  const tierMax = Math.ceil(tierSize / count);
+
+  const ratingTierPenalty = (teamLists) => {
+    if (tierSize === 0) return 0;
+    let penalty = 0;
+    for (const team of teamLists) {
+      let topCount = 0;
+      let bottomCount = 0;
+      for (const p of team) {
+        if (topTierIds.has(p.signupId)) topCount += 1;
+        if (bottomTierIds.has(p.signupId)) bottomCount += 1;
+      }
+      const topExcess = Math.max(0, topCount - tierMax);
+      const topDeficit = Math.max(0, tierMin - topCount);
+      if (topExcess > 0) penalty += topExcess * topExcess * 2500;
+      if (topDeficit > 0) penalty += topDeficit * topDeficit * 1250;
+
+      const botExcess = Math.max(0, bottomCount - tierMax);
+      const botDeficit = Math.max(0, tierMin - bottomCount);
+      if (botExcess > 0) penalty += botExcess * botExcess * 1200;
+      if (botDeficit > 0) penalty += botDeficit * botDeficit * 600;
+    }
+    return penalty;
+  };
+
   if (!preserveGroups) {
     const sorted = [...players].sort((a, b) => Number(b.rating) - Number(a.rating));
     const teams = Array.from({ length: count }, () => []);
 
-    // Phase 1: Snake draft for balanced sizes and strong initial solution
+    // Phase 1: Snake draft for balanced sizes, even rating-tier shape, and strong initial solution
     sorted.forEach((player, idx) => {
       const round = Math.floor(idx / count);
       const offset = idx % count;
@@ -481,7 +518,7 @@ export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS, options 
       const avgs = teams.map(teamAvg);
       const variance = avgs.reduce((s, a) => s + Math.pow(a - globalAvg, 2), 0);
       const spread = Math.max(...avgs) - Math.min(...avgs);
-      return variance + spread * 0.5;
+      return variance + spread * 0.5 + ratingTierPenalty(teams);
     };
 
     // Phase 2: Pairwise swap local search until no improving swap exists
@@ -626,10 +663,11 @@ export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS, options 
   }
 
   const objective = () => {
+    const teamLists = Array.from({ length: count }, (_, t) => teamPlayers(t));
     const effAvgs = Array.from({ length: count }, (_, t) => teamEffAvg(t));
     const variance = effAvgs.reduce((s, a) => s + Math.pow(a - globalEffAvg, 2), 0);
     const spread = Math.max(...effAvgs) - Math.min(...effAvgs);
-    const sizes = Array.from({ length: count }, (_, t) => teamPlayers(t).length);
+    const sizes = teamLists.map((list) => list.length);
     const sizeSpread = Math.max(...sizes) - Math.min(...sizes);
     const grpCounts = Array.from({ length: count }, (_, t) => teamGroupCount(t));
     const grpSpread = Math.max(...grpCounts) - Math.min(...grpCounts);
@@ -637,7 +675,8 @@ export function autoBalanceTeams(players, numTeams = DEFAULT_NUM_TEAMS, options 
       variance +
       spread * 0.5 +
       Math.max(0, sizeSpread - 1) * 50000 +
-      Math.max(0, grpSpread - 1) * 150
+      Math.max(0, grpSpread - 1) * 150 +
+      ratingTierPenalty(teamLists)
     );
   };
 

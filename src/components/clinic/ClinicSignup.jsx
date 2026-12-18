@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Users,
   CheckCircle2,
@@ -34,11 +34,14 @@ import {
 } from '../../lib/clinicAlgorithms';
 import PlayerSelector from '../PlayerSelector';
 import PlayerChip from '../PlayerChip';
+import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
+import ClinicSchedule from './ClinicSchedule';
 import { confirmDialog } from '../../lib/confirmDialog';
 
 export default function PublicSignup({
   store,
   playerSession,
+  isClinicAdmin = false,
   onNavigate,
   routeHref,
   isClinicRunning: isClinicRunningProp,
@@ -68,6 +71,54 @@ export default function PublicSignup({
   // Mobile collapse state for Clinic Extras subsections (collapsed by default on mobile)
   const [resourcesOpenMobile, setResourcesOpenMobile] = useState(false);
   const [minigamesOpenMobile, setMinigamesOpenMobile] = useState(false);
+
+  // Admin player profile inspection modal (clinic admins only)
+  const [inspectingPlayer, setInspectingPlayer] = useState(null);
+  const [loadingProfilePhone, setLoadingProfilePhone] = useState('');
+  const adminProfileCacheRef = useRef({});
+
+  const handleInspectPlayer = useCallback(
+    async (phone) => {
+      if (!isClinicAdmin || !phone || !store?.getAdminPlayerProfile) return;
+      const cached = adminProfileCacheRef.current[phone];
+      if (cached) {
+        setInspectingPlayer(cached);
+        return;
+      }
+      setLoadingProfilePhone(phone);
+      try {
+        const profile = await store.getAdminPlayerProfile(phone);
+        if (profile) {
+          adminProfileCacheRef.current[phone] = profile;
+          setInspectingPlayer(profile);
+        }
+      } catch {
+        // ignore
+      } finally {
+        setLoadingProfilePhone('');
+      }
+    },
+    [isClinicAdmin, store]
+  );
+
+  const renderAdminPlayerName = (playerName, phone, extraClass = '') => {
+    if (!isClinicAdmin || !phone) {
+      return <span className={extraClass}>{playerName}</span>;
+    }
+    const isLoadingThis = loadingProfilePhone === phone;
+    return (
+      <button
+        type="button"
+        disabled={isLoadingThis}
+        onClick={() => handleInspectPlayer(phone)}
+        title="View player profile"
+        className={`text-left hover:text-cyan-300 hover:underline decoration-cyan-400/70 underline-offset-2 transition disabled:opacity-60 ${extraClass}`}
+      >
+        {playerName}
+        {isLoadingThis ? '…' : ''}
+      </button>
+    );
+  };
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -513,7 +564,10 @@ export default function PublicSignup({
                   {session.host_name && (
                     <span className="inline-flex items-center gap-1.5 text-slate-300">
                       <Shield className="w-3.5 h-3.5 text-violet-400" />
-                      Host: {session.host_name}
+                      <span>
+                        Host:{' '}
+                        {renderAdminPlayerName(session.host_name, session.host_phone, 'text-slate-200')}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -586,6 +640,9 @@ export default function PublicSignup({
           </div>
         )}
       </div>
+
+      {/* Host-configured Clinic Schedule */}
+      {session?.schedule?.trim() && <ClinicSchedule schedule={session.schedule} />}
 
       {/* Submission Result Banner */}
       {result && (
@@ -1035,12 +1092,12 @@ export default function PublicSignup({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {confirmedPlayers.map((p, idx) => (
               <div
-                key={idx}
+                key={p.phone || idx}
                 className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
               >
-                <span className="text-slate-100 font-medium">
-                  <span className="text-slate-500 mr-2 text-xs">{idx + 1}.</span>
-                  {p.name}
+                <span className="text-slate-100 font-medium flex items-center min-w-0">
+                  <span className="text-slate-500 mr-2 text-xs shrink-0">{idx + 1}.</span>
+                  {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
               </div>
             ))}
@@ -1062,14 +1119,14 @@ export default function PublicSignup({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {selectedIntermediate.map((p, idx) => (
               <div
-                key={idx}
-                className="flex items-center justify-between rounded-lg border border-cyan-500/20 bg-cyan-950/20 px-3 py-2 text-sm"
+                key={p.phone || idx}
+                className="flex items-center justify-between rounded-lg border border-cyan-500/20 bg-cyan-950/20 px-3 py-2 text-sm gap-2"
               >
-                <span className="text-slate-100 font-medium">
-                  <span className="text-cyan-400/70 mr-2 text-xs">{idx + 1}.</span>
-                  {p.name}
+                <span className="text-slate-100 font-medium flex items-center min-w-0">
+                  <span className="text-cyan-400/70 mr-2 text-xs shrink-0">{idx + 1}.</span>
+                  {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
-                <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[11px] font-medium text-violet-300">
+                <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[11px] font-medium text-violet-300 shrink-0">
                   Intermediate
                 </span>
               </div>
@@ -1087,14 +1144,14 @@ export default function PublicSignup({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {waitlistedIntermediate.map((p, idx) => (
               <div
-                key={idx}
+                key={p.phone || idx}
                 className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
               >
-                <span>
-                  <span className="text-slate-500 mr-2 text-xs">
+                <span className="flex items-center min-w-0">
+                  <span className="text-slate-500 mr-2 text-xs shrink-0">
                     #{p.waitlist_order ?? idx + 1}
                   </span>
-                  {p.name}
+                  {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
               </div>
             ))}
@@ -1112,17 +1169,25 @@ export default function PublicSignup({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {spectatorPlayers.map((p, idx) => (
               <div
-                key={idx}
+                key={p.phone || idx}
                 className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
               >
-                <span>
-                  <span className="text-slate-500 mr-2 text-xs">{idx + 1}.</span>
-                  {p.name}
+                <span className="flex items-center min-w-0">
+                  <span className="text-slate-500 mr-2 text-xs shrink-0">{idx + 1}.</span>
+                  {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
               </div>
             ))}
           </div>
         </div>
+      )}
+
+      {inspectingPlayer && (
+        <AdminPlayerProfileModal
+          player={inspectingPlayer}
+          scope="clinic"
+          onClose={() => setInspectingPlayer(null)}
+        />
       )}
     </div>
   );

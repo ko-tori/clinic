@@ -22,6 +22,7 @@ import {
   hasSessionHappened,
   isClinicAttendanceStatus,
 } from '../../lib/clinicAlgorithms';
+import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
 
 const SUB_VIEWS = [
   { id: 'sessions', label: 'Session Log', icon: Calendar },
@@ -53,11 +54,17 @@ export default function ClinicAdminHistoryTab({
   const [query, setQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState(() => new Set());
   const [playerSort, setPlayerSort] = useState({ key: 'attended', dir: 'desc' });
+  const [inspectingPlayer, setInspectingPlayer] = useState(null);
 
   const playersByPhone = useMemo(
     () => Object.fromEntries((players || []).map((p) => [p.phone, p])),
     [players]
   );
+
+  const openPlayerProfile = (phone) => {
+    const found = phone ? playersByPhone[phone] : null;
+    if (found) setInspectingPlayer(found);
+  };
 
   const enrichedSessions = useMemo(() => {
     const signupsBySession = {};
@@ -648,8 +655,8 @@ export default function ClinicAdminHistoryTab({
                             <button
                               key={p.id}
                               type="button"
-                              onClick={() => setQuery(p.name)}
-                              title="Click to filter history for this player"
+                              onClick={() => openPlayerProfile(p.player_phone)}
+                              title="View player profile"
                               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs transition hover:border-cyan-500/50 ${
                                 p.isHost
                                   ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 font-semibold'
@@ -689,7 +696,8 @@ export default function ClinicAdminHistoryTab({
                             <button
                               key={p.id}
                               type="button"
-                              onClick={() => setQuery(p.name)}
+                              onClick={() => openPlayerProfile(p.player_phone)}
+                              title="View player profile"
                               className="inline-flex items-center gap-1 rounded-lg border border-amber-500/25 bg-amber-500/5 px-2 py-0.5 text-xs text-amber-200/90 hover:border-amber-400/50 transition"
                             >
                               {p.waitlist_order != null && (
@@ -715,7 +723,8 @@ export default function ClinicAdminHistoryTab({
                             <button
                               key={p.id}
                               type="button"
-                              onClick={() => setQuery(p.name)}
+                              onClick={() => openPlayerProfile(p.player_phone)}
+                              title="View player profile"
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs text-slate-300 hover:border-slate-500 transition"
                             >
                               <span>{p.name}</span>
@@ -736,7 +745,8 @@ export default function ClinicAdminHistoryTab({
                             <button
                               key={p.id}
                               type="button"
-                              onClick={() => setQuery(p.name)}
+                              onClick={() => openPlayerProfile(p.player_phone)}
+                              title="View player profile"
                               className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 bg-rose-500/5 px-2 py-0.5 text-xs text-rose-200/80 hover:border-rose-400/50 transition"
                             >
                               <span>{p.name}</span>
@@ -800,7 +810,17 @@ export default function ClinicAdminHistoryTab({
                   >
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-white">{st.name}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openPlayerProfile(st.phone);
+                          }}
+                          title="View player profile"
+                          className="font-semibold text-white hover:text-cyan-300 hover:underline decoration-cyan-400/70 underline-offset-2 transition text-left"
+                        >
+                          {st.name}
+                        </button>
                         <span
                           className={`rounded-full border px-1.5 py-0.2 text-[10px] font-semibold ${levelBadgeClass(
                             st.skill_level
@@ -895,7 +915,14 @@ export default function ClinicAdminHistoryTab({
                 {insights.topHosts.map((h) => (
                   <div key={h.phone} className="py-2 flex items-center justify-between gap-2 text-xs">
                     <div>
-                      <div className="font-semibold text-white">{h.name}</div>
+                      <button
+                        type="button"
+                        onClick={() => openPlayerProfile(h.phone)}
+                        title="View player profile"
+                        className="font-semibold text-white hover:text-cyan-300 hover:underline decoration-cyan-400/70 underline-offset-2 transition text-left"
+                      >
+                        {h.name}
+                      </button>
                       {h.lastDate && (
                         <div className="text-[11px] text-slate-400">
                           Last hosted {formatSessionDate(h.lastDate)}
@@ -927,7 +954,14 @@ export default function ClinicAdminHistoryTab({
                       <span className="text-[11px] font-bold text-slate-500 w-4 text-right tabular-nums">
                         {idx + 1}.
                       </span>
-                      <span className="font-semibold text-white truncate">{p.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => openPlayerProfile(p.phone)}
+                        title="View player profile"
+                        className="font-semibold text-white truncate hover:text-cyan-300 hover:underline decoration-cyan-400/70 underline-offset-2 transition text-left"
+                      >
+                        {p.name}
+                      </button>
                     </div>
                     <span className="rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 shrink-0 tabular-nums">
                       {p.attended} {p.attended === 1 ? 'clinic' : 'clinics'}
@@ -938,6 +972,14 @@ export default function ClinicAdminHistoryTab({
             )}
           </div>
         </div>
+      )}
+
+      {inspectingPlayer && (
+        <AdminPlayerProfileModal
+          player={inspectingPlayer}
+          scope="clinic"
+          onClose={() => setInspectingPlayer(null)}
+        />
       )}
     </div>
   );

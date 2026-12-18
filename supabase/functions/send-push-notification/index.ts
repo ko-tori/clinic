@@ -95,6 +95,14 @@ function buildPayload(
           tag: "ccuc-promotion",
         };
       }
+      if (meta.action === "reply") {
+        return {
+          title: "Organizer Replied to Your Feedback",
+          body: "An organizer replied to your clinic feedback. Visit your profile to view their response.",
+          url: "/profile/?tab=feedback",
+          tag: "ccuc-feedback-reply",
+        };
+      }
       if (meta.action === "note") {
         return {
           title: "New Coach Feedback",

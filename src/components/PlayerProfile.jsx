@@ -31,6 +31,8 @@ import {
   Smartphone,
   Settings,
   HelpCircle,
+  Reply,
+  Star,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -666,6 +668,7 @@ export default function PlayerProfile({
 
   const player = profile?.player || {};
   const notes = profile?.profile_notes || [];
+  const feedbackSubmissions = profile?.feedback_submissions || [];
   const promotionRequest = profile?.promotion_request || null;
   const notifPrefs = profile?.notification_preferences || null;
   const isBeginner = (player.skill_level || 'Beginner') !== 'Intermediate';
@@ -1766,6 +1769,81 @@ export default function PlayerProfile({
               </a>
             </div>
           </div>
+
+          {/* Submitted Clinic Feedback & Organizer Replies */}
+          {feedbackSubmissions.length > 0 && (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Reply className="w-5 h-5 text-violet-400" />
+                  Your Clinic Feedback &amp; Replies ({feedbackSubmissions.length})
+                </h2>
+              </div>
+
+              <div className="space-y-3">
+                {feedbackSubmissions.map((fb) => {
+                  const categoryLabel =
+                    {
+                      general: 'General',
+                      drills: 'Drills & Coaching',
+                      format: 'Sign-Up & Format',
+                      website: 'Website / App',
+                      other: 'Other',
+                    }[fb.category] || 'General';
+                  return (
+                    <div
+                      key={fb.id}
+                      className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full border border-violet-500/30 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200">
+                            {categoryLabel}
+                          </span>
+                          {typeof fb.rating === 'number' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                              {fb.rating}/5
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-500">
+                          {formatDateTime(fb.created_at)}
+                        </span>
+                      </div>
+
+                      <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+                        {fb.message}
+                      </p>
+
+                      {fb.admin_reply ? (
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/30 p-3.5 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-cyan-300 inline-flex items-center gap-1">
+                              <Reply className="w-3 h-3" />
+                              Reply from {fb.replied_by_name || 'Organizer'}
+                            </span>
+                            {fb.replied_at && (
+                              <span className="text-slate-400">
+                                {formatDateTime(fb.replied_at)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">
+                            {fb.admin_reply}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-500">
+                          Sent to clinic organizers · No reply yet
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Admin / Coach Notes */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4">

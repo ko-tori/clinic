@@ -2152,5 +2152,117 @@ export function createStore() {
         metadata: { session_id: sessionId, player_phone: normPhone },
       });
     },
+
+    async listAnnouncements() {
+      const { data, error } = await supabase
+        .from('feed_announcements')
+        .select('*')
+        .eq('category', 'opengym')
+        .order('is_pinned', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return data || [];
+    },
+
+    async createAnnouncement({
+      title,
+      body,
+      audience = 'all',
+      sessionId = null,
+      sessionLabel = null,
+      isPinned = false,
+    }) {
+      const cleanTitle = String(title || '').trim();
+      const cleanBody = String(body || '').trim();
+      if (!cleanTitle) throw new Error('Please enter an announcement title.');
+      if (!cleanBody) throw new Error('Please enter an announcement message.');
+
+      const { data: userData } = await supabase.auth.getUser();
+      const authEmail = userData?.user?.email || null;
+      const { data: adminRow } = authEmail
+        ? await supabase
+            .from('opengym_admins')
+            .select('name, email')
+            .eq('email', authEmail)
+            .maybeSingle()
+        : await supabase.from('opengym_admins').select('name, email').limit(1).maybeSingle();
+
+      const { data, error } = await supabase
+        .from('feed_announcements')
+        .insert({
+          category: 'opengym',
+          title: cleanTitle,
+          body: cleanBody,
+          audience,
+          session_id: sessionId || null,
+          session_label: sessionLabel || null,
+          is_pinned: Boolean(isPinned),
+          author_name: adminRow?.name || null,
+          author_email: adminRow?.email || authEmail || null,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+
+      await logAudit({
+        category: 'announcement',
+        action: 'announcement.create',
+        targetType: 'announcement',
+        targetId: data.id,
+        targetLabel: cleanTitle,
+        summary: `Posted Open Gym announcement "${cleanTitle}" (${audience})`,
+        metadata: { audience, session_id: sessionId || null, is_pinned: Boolean(isPinned) },
+      });
+
+      return data;
+    },
+
+    async updateAnnouncement(id, patch) {
+      const { data, error } = await supabase
+        .from('feed_announcements')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('category', 'opengym')
+        .select()
+        .single();
+      if (error) throw error;
+
+      await logAudit({
+        category: 'announcement',
+        action: 'announcement.update',
+        targetType: 'announcement',
+        targetId: id,
+        targetLabel: data?.title || id,
+        summary: `Updated Open Gym announcement "${data?.title || id}"`,
+        metadata: { patch },
+      });
+
+      return data;
+    },
+
+    async deleteAnnouncement(id) {
+      const { data: before } = await supabase
+        .from('feed_announcements')
+        .select('title')
+        .eq('id', id)
+        .eq('category', 'opengym')
+        .maybeSingle();
+
+      const { error } = await supabase
+        .from('feed_announcements')
+        .delete()
+        .eq('id', id)
+        .eq('category', 'opengym');
+      if (error) throw error;
+
+      await logAudit({
+        category: 'announcement',
+        action: 'announcement.delete',
+        targetType: 'announcement',
+        targetId: id,
+        targetLabel: before?.title || id,
+        summary: `Deleted Open Gym announcement "${before?.title || id}"`,
+      });
+    },
   };
 }

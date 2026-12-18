@@ -335,6 +335,71 @@ function createSupabaseStore() {
       return { ok: true };
     },
 
+    async replyToFeedbackSubmission(feedbackId, replyText) {
+      const trimmed = String(replyText || '').trim();
+      if (!trimmed) {
+        throw new Error('Please enter a reply before sending.');
+      }
+      if (trimmed.length > 4000) {
+        throw new Error('Reply must be 4,000 characters or fewer.');
+      }
+
+      const { data: row, error: fetchErr } = await supabase
+        .from('clinic_feedback')
+        .select('id, player_phone, submitter_name, is_anonymous, is_reviewed, reviewed_at, reviewed_by_name')
+        .eq('id', feedbackId)
+        .single();
+      if (fetchErr) throw fetchErr;
+      if (!row?.player_phone || row.is_anonymous) {
+        throw new Error('Cannot reply to an anonymous feedback submission.');
+      }
+
+      let adminName = null;
+      try {
+        const sess = await this.getAdminSession();
+        adminName = sess?.admin?.name || sess?.admin?.email || null;
+      } catch {
+        // ignore
+      }
+
+      const nowIso = new Date().toISOString();
+      const { error } = await supabase
+        .from('clinic_feedback')
+        .update({
+          admin_reply: trimmed,
+          replied_at: nowIso,
+          replied_by_name: adminName,
+          is_reviewed: true,
+          reviewed_at: row.is_reviewed && row.reviewed_at ? row.reviewed_at : nowIso,
+          reviewed_by_name:
+            row.is_reviewed && row.reviewed_by_name ? row.reviewed_by_name : adminName,
+        })
+        .eq('id', feedbackId);
+      if (error) throw error;
+
+      dispatchPushNotification({
+        type: 'feedback_results',
+        playerPhone: row.player_phone,
+        action: 'reply',
+        eventKey: `clinic-feedback-reply:${feedbackId}:${Date.now()}`,
+      });
+
+      await logAudit({
+        category: 'feedback',
+        action: 'feedback.reply',
+        targetType: 'clinic_feedback',
+        targetId: feedbackId,
+        targetLabel: row.submitter_name || formatPhone(row.player_phone),
+        summary: `Replied to clinic feedback from ${row.submitter_name || formatPhone(row.player_phone)}`,
+        metadata: {
+          player_phone: row.player_phone,
+          reply_length: trimmed.length,
+        },
+      });
+
+      return { ok: true };
+    },
+
     async deleteFeedbackSubmission(feedbackId) {
       const { error } = await supabase
         .from('clinic_feedback')
@@ -851,7 +916,7 @@ function createSupabaseStore() {
     async updateSession(sessionId, patch) {
       const { data: before } = await supabase
         .from('clinic_sessions')
-        .select('title, session_date, event_time, location, level, is_open, extras_active, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone')
+        .select('title, session_date, event_time, location, level, is_open, extras_active, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone, schedule')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -874,6 +939,10 @@ function createSupabaseStore() {
         summary = patch.host_phone
           ? `Assigned host (${patch.host_phone}) to "${label}"`
           : `Removed host from "${label}"`;
+      } else if (changedKeys.length === 1 && changedKeys[0] === 'schedule') {
+        summary = patch.schedule
+          ? `Updated clinic schedule for "${label}"`
+          : `Cleared clinic schedule for "${label}"`;
       }
 
       await logAudit({
@@ -1486,6 +1555,103 @@ function createSupabaseStore() {
       });
     },
 
+    async getAdminPlayerProfile(phone) {
+      const cleanPhone = normalizePhone(phone);
+      if (!cleanPhone) return null;
+
+      const [playerRes, profileRes, signupsRes, notesRes, hostedRes] = await Promise.all([
+        supabase
+          .from('players')
+          .select('phone, name, skill_level, preferred_position, preferred_positions, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
+          .eq('phone', cleanPhone)
+          .maybeSingle(),
+        supabase
+          .from('clinic_player_profiles')
+          .select('player_phone, extra_tickets, consecutive_losses, notes, updated_at')
+          .eq('player_phone', cleanPhone)
+          .maybeSingle(),
+        supabase
+          .from('clinic_signups')
+          .select('id, session_id, status, waitlist_order, withdrawn_at, created_at, clinic_sessions(id, title, level, session_date, event_time, location, host_phone)')
+          .eq('player_phone', cleanPhone)
+          .is('withdrawn_at', null)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('player_profile_notes')
+          .select('id, player_phone, author_name, author_email, note, created_at, updated_at')
+          .eq('player_phone', cleanPhone)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('clinic_sessions')
+          .select('id, title, level, session_date, event_time, location, host_phone')
+          .eq('host_phone', cleanPhone),
+      ]);
+
+      if (playerRes.error) throw playerRes.error;
+      const p = playerRes.data;
+      if (!p) return null;
+
+      const prof = profileRes.data || {};
+      const seenSessionIds = new Set();
+      let attendanceCount = 0;
+      const clinicHistory = [];
+
+      for (const s of signupsRes.data || []) {
+        const sess = s.clinic_sessions;
+        const happened = hasSessionHappened(sess?.session_date, sess?.event_time);
+        const isHost = Boolean(sess?.host_phone && sess.host_phone === cleanPhone);
+        if (sess?.id) seenSessionIds.add(sess.id);
+        if ((isClinicAttendanceStatus(s.status) || isHost) && happened) {
+          attendanceCount += 1;
+        }
+        clinicHistory.push({
+          id: s.id,
+          session_id: s.session_id,
+          title: sess?.title || 'Clinic',
+          level: sess?.level || 'Beginner',
+          session_date: sess?.session_date || null,
+          event_time: sess?.event_time || null,
+          location: sess?.location || null,
+          status: s.status,
+          is_host: isHost,
+          waitlist_order: s.waitlist_order,
+        });
+      }
+
+      for (const sess of hostedRes.data || []) {
+        if (seenSessionIds.has(sess.id)) continue;
+        if (hasSessionHappened(sess.session_date, sess.event_time)) {
+          attendanceCount += 1;
+        }
+        clinicHistory.push({
+          id: `host-${sess.id}`,
+          session_id: sess.id,
+          title: sess.title || 'Clinic',
+          level: sess.level || 'Beginner',
+          session_date: sess.session_date || null,
+          event_time: sess.event_time || null,
+          location: sess.location || null,
+          status: 'host',
+          is_host: true,
+          waitlist_order: null,
+        });
+      }
+
+      clinicHistory.sort((a, b) =>
+        String(b.session_date || '').localeCompare(String(a.session_date || ''))
+      );
+
+      return {
+        ...p,
+        extra_tickets: prof.extra_tickets ?? 0,
+        consecutive_losses: prof.consecutive_losses ?? 0,
+        notes: prof.notes || '',
+        attendance_count: attendanceCount,
+        profile_notes: notesRes.data || [],
+        clinic_history: clinicHistory,
+      };
+    },
+
     async addPlayerProfileNote(phone, note) {
       const text = String(note || '').trim();
       if (!text) throw new Error('Please enter a note.');
@@ -1675,6 +1841,138 @@ function createSupabaseStore() {
       return [...(logsRes.data || []), ...promoEvents].sort((a, b) =>
         String(b.created_at || '').localeCompare(String(a.created_at || ''))
       );
+    },
+
+    async getMyFeed() {
+      const { data, error } = await supabase.rpc('get_my_feed');
+      if (error) throw error;
+      return data || { ok: true, signed_in: false, items: [], unread_count: 0 };
+    },
+
+    async getMyFeedUnreadCount() {
+      const { data, error } = await supabase.rpc('get_my_feed_unread_count');
+      if (error) throw error;
+      return Number(data || 0);
+    },
+
+    async markFeedRead(itemKeys = null) {
+      const { data, error } = await supabase.rpc('mark_feed_read', {
+        p_item_keys: Array.isArray(itemKeys) && itemKeys.length > 0 ? itemKeys : null,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async listAnnouncements() {
+      const { data, error } = await supabase
+        .from('feed_announcements')
+        .select('*')
+        .eq('category', 'clinic')
+        .order('is_pinned', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return data || [];
+    },
+
+    async createAnnouncement({
+      title,
+      body,
+      audience = 'all',
+      sessionId = null,
+      sessionLabel = null,
+      isPinned = false,
+    }) {
+      const cleanTitle = String(title || '').trim();
+      const cleanBody = String(body || '').trim();
+      if (!cleanTitle) throw new Error('Please enter an announcement title.');
+      if (!cleanBody) throw new Error('Please enter an announcement message.');
+
+      const { data: userData } = await supabase.auth.getUser();
+      const authEmail = userData?.user?.email || null;
+      const { data: adminRow } = authEmail
+        ? await supabase
+            .from('clinic_admins')
+            .select('name, email')
+            .eq('email', authEmail)
+            .maybeSingle()
+        : await supabase.from('clinic_admins').select('name, email').limit(1).maybeSingle();
+
+      const { data, error } = await supabase
+        .from('feed_announcements')
+        .insert({
+          category: 'clinic',
+          title: cleanTitle,
+          body: cleanBody,
+          audience,
+          session_id: sessionId || null,
+          session_label: sessionLabel || null,
+          is_pinned: Boolean(isPinned),
+          author_name: adminRow?.name || null,
+          author_email: adminRow?.email || authEmail || null,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+
+      await logAudit({
+        category: 'announcement',
+        action: 'announcement.create',
+        targetType: 'announcement',
+        targetId: data.id,
+        targetLabel: cleanTitle,
+        summary: `Posted Clinic announcement "${cleanTitle}" (${audience})`,
+        metadata: { audience, session_id: sessionId || null, is_pinned: Boolean(isPinned) },
+      });
+
+      return data;
+    },
+
+    async updateAnnouncement(id, patch) {
+      const { data, error } = await supabase
+        .from('feed_announcements')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('category', 'clinic')
+        .select()
+        .single();
+      if (error) throw error;
+
+      await logAudit({
+        category: 'announcement',
+        action: 'announcement.update',
+        targetType: 'announcement',
+        targetId: id,
+        targetLabel: data?.title || id,
+        summary: `Updated Clinic announcement "${data?.title || id}"`,
+        metadata: { patch },
+      });
+
+      return data;
+    },
+
+    async deleteAnnouncement(id) {
+      const { data: before } = await supabase
+        .from('feed_announcements')
+        .select('title')
+        .eq('id', id)
+        .eq('category', 'clinic')
+        .maybeSingle();
+
+      const { error } = await supabase
+        .from('feed_announcements')
+        .delete()
+        .eq('id', id)
+        .eq('category', 'clinic');
+      if (error) throw error;
+
+      await logAudit({
+        category: 'announcement',
+        action: 'announcement.delete',
+        targetType: 'announcement',
+        targetId: id,
+        targetLabel: before?.title || id,
+        summary: `Deleted Clinic announcement "${before?.title || id}"`,
+      });
     },
   };
 }

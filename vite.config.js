@@ -17,6 +17,7 @@ export default defineConfig({
         rotations: resolve(import.meta.dirname, 'rotations/index.html'),
         wheel: resolve(import.meta.dirname, 'wheel/index.html'),
         feedback: resolve(import.meta.dirname, 'feedback/index.html'),
+        feed: resolve(import.meta.dirname, 'feed/index.html'),
         opengym: resolve(import.meta.dirname, 'opengym/index.html'),
         opengymAdmin: resolve(import.meta.dirname, 'opengym/admin/index.html'),
         bingo: resolve(import.meta.dirname, 'bingo/index.html'),

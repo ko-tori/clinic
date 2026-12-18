@@ -23,6 +23,7 @@ import {
   Shield,
   HandHelping,
   Sparkles,
+  ListOrdered,
 } from 'lucide-react';
 import {
   DEFAULT_EVENT_TIME,
@@ -43,6 +44,7 @@ import {
 } from '../../lib/clinicAlgorithms';
 import PlayerSelector from '../PlayerSelector';
 import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
+import ClinicSchedule, { DEFAULT_CLINIC_SCHEDULE_TEMPLATE } from './ClinicSchedule';
 import { confirmDialog } from '../../lib/confirmDialog';
 
 export default function AdminSessionsTab({
@@ -103,6 +105,15 @@ export default function AdminSessionsTab({
   const [editOpensAt, setEditOpensAt] = useState('');
   const [editClosesAt, setEditClosesAt] = useState('');
   const [editHostPhone, setEditHostPhone] = useState('');
+
+  // Clinic Schedule Editor state (available to hosts & admins)
+  const [showScheduleEditor, setShowScheduleEditor] = useState(false);
+  const [editSchedule, setEditSchedule] = useState('');
+
+  useEffect(() => {
+    setShowScheduleEditor(false);
+    setEditSchedule('');
+  }, [activeSession?.id]);
 
   // Lottery controls
   const [lotteryCap, setLotteryCap] = useState(
@@ -346,6 +357,29 @@ export default function AdminSessionsTab({
       'Clinic details updated.'
     );
     setShowInfoEditor(false);
+  };
+
+  const handleSaveSchedule = async (e) => {
+    e.preventDefault();
+    if (!activeSession) return;
+    const normalized = editSchedule.trim() ? editSchedule.replace(/\r\n/g, '\n').trim() : null;
+    await runAction(
+      () => store.updateSession(activeSession.id, { schedule: normalized }),
+      normalized
+        ? 'Clinic schedule saved and visible on the sign-up page.'
+        : 'Clinic schedule cleared and hidden from the sign-up page.'
+    );
+    setShowScheduleEditor(false);
+  };
+
+  const handleClearSchedule = async () => {
+    if (!activeSession) return;
+    await runAction(
+      () => store.updateSession(activeSession.id, { schedule: null }),
+      'Clinic schedule cleared and hidden from the sign-up page.'
+    );
+    setEditSchedule('');
+    setShowScheduleEditor(false);
   };
 
   const handleDrawLottery = async () => {
@@ -704,10 +738,26 @@ export default function AdminSessionsTab({
                   </span>
                   <span>{activeSession.location}</span>
                   {activeSession.host_name && (
-                    <span className="inline-flex items-center gap-1 text-violet-300">
-                      <Shield className="w-3.5 h-3.5" />
-                      Host: {activeSession.host_name}
-                    </span>
+                    !isHostOnly && activeSession.host_phone && players.find((p) => p.phone === activeSession.host_phone) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInspectingPlayer(
+                            players.find((p) => p.phone === activeSession.host_phone) || null
+                          )
+                        }
+                        title="View host profile"
+                        className="inline-flex items-center gap-1 text-violet-300 hover:text-violet-200 hover:underline decoration-violet-400/70 underline-offset-2 transition"
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        Host: {activeSession.host_name}
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-violet-300">
+                        <Shield className="w-3.5 h-3.5" />
+                        Host: {activeSession.host_name}
+                      </span>
+                    )
                   )}
                   {(activeSession.signup_opens_at || activeSession.signup_closes_at) && (
                     <span className="inline-flex items-center gap-1 text-cyan-300">
@@ -783,6 +833,28 @@ export default function AdminSessionsTab({
                     {activeSession.extras_active ? 'Deactivate Extras' : 'Activate Extras'}
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!showScheduleEditor) {
+                      setEditSchedule(
+                        activeSession.schedule?.trim()
+                          ? activeSession.schedule
+                          : DEFAULT_CLINIC_SCHEDULE_TEMPLATE
+                      );
+                    }
+                    setShowScheduleEditor((v) => !v);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                    activeSession.schedule?.trim()
+                      ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                      : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  <ListOrdered className="w-3.5 h-3.5" />
+                  {activeSession.schedule?.trim() ? 'Edit Schedule' : 'Set Schedule'}
+                </button>
 
                 <button
                   type="button"
@@ -889,6 +961,94 @@ export default function AdminSessionsTab({
                 </>
               )}
             </div>
+
+            {/* Clinic Schedule Editor */}
+            {showScheduleEditor && (
+              <form
+                onSubmit={handleSaveSchedule}
+                className="rounded-xl border border-cyan-500/30 bg-slate-950/85 p-4 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                      <ListOrdered className="w-3.5 h-3.5" />
+                      Clinic Schedule
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      One item per line using <code className="text-cyan-300">time - activity</code>. Leave a blank line for a visual break. Visible on the sign-up page once saved.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditSchedule(DEFAULT_CLINIC_SCHEDULE_TEMPLATE)}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition"
+                  >
+                    Reset Template
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Schedule Text
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={editSchedule}
+                      onChange={(e) => setEditSchedule(e.target.value)}
+                      placeholder={DEFAULT_CLINIC_SCHEDULE_TEMPLATE}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-xs sm:text-sm font-mono text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Sign-Up Page Preview
+                    </div>
+                    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 min-h-[168px]">
+                      {editSchedule.trim() ? (
+                        <ClinicSchedule schedule={editSchedule} compact />
+                      ) : (
+                        <div className="h-full min-h-[140px] flex items-center justify-center text-xs text-slate-500 text-center px-4">
+                          Empty schedule — saving will hide the schedule card on the sign-up page.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div>
+                    {activeSession.schedule?.trim() && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleClearSchedule}
+                        className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition"
+                      >
+                        Clear Schedule
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowScheduleEditor(false)}
+                      className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded-lg bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                    >
+                      Save Schedule
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
 
             {/* Consolidated Clinic Info Editor */}
             {showInfoEditor && (

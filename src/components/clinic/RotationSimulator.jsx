@@ -174,7 +174,7 @@ const ROTATIONS = {
       2: { x: 76, y: 7, tip: 'Already home at the net in Right Front! Stay right of OH1 (3) and in front of Libero (1).' },
       3: { x: 22, y: 54, tip: 'Pull back and left to pass Left, staying between MB1 (4) and Setter (2), in front of OH2 (6).' },
       4: { x: 12, y: 16, tip: 'Tuck front-left to stay left of OH1 (3) and in front of OPP (5), then transition to middle.' },
-      5: { x: 14, y: 93, tip: 'Drop to the back line deep left behind MB1 (4) and left of OH2 (6).' },
+      5: { x: 42, y: 93, tip: 'Can stand anywhere left of OH2 (6) and behind MB1 (4) — usually closer to the center on the back line to stay out of serve-receive and transition right.' },
       6: { x: 52, y: 60, tip: 'Pass Middle Back aligned with Libero (1), between OPP (5) and Libero (1), behind OH1 (3).' },
       1: { x: 78, y: 60, tip: 'Libero passes Right Back aligned with OH2 (6), behind Setter (2) and right of OH2 (6).' },
     },

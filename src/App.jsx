@@ -17,6 +17,7 @@ import {
   Bell,
   WifiOff,
   Trophy,
+  Megaphone,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -71,6 +72,8 @@ const OpenGymAdminMatchHistoryTab = lazy(() =>
 const AdminManagersPanel = lazy(() => import('./components/AdminManagersPanel'));
 const AdminActivityLogTab = lazy(() => import('./components/AdminActivityLogTab'));
 const AdminPushHistoryTab = lazy(() => import('./components/AdminPushHistoryTab'));
+const AdminAnnouncementsTab = lazy(() => import('./components/AdminAnnouncementsTab'));
+const FeedPage = lazy(() => import('./components/FeedPage'));
 const BingoApp = lazy(() => import('./components/bingo/BingoApp'));
 
 const ROUTE_TITLES = {
@@ -84,6 +87,7 @@ const ROUTE_TITLES = {
   rotations: '5-1 Rotation Simulator · CCUC Clinic',
   wheel: 'Scrimmage Modifier Wheel · CCUC Clinic',
   feedback: 'Clinic Feedback · CCUC Clinic',
+  feed: 'Feed · CCUC Volleyball',
   bingo: 'CCUC Clinic Bingo',
 };
 
@@ -119,6 +123,9 @@ function getRouteFromPath(rawPath) {
   if (path.endsWith('/feedback') || path.endsWith('/feedback/index.html')) {
     return 'feedback';
   }
+  if (path.endsWith('/feed') || path.endsWith('/feed/index.html')) {
+    return 'feed';
+  }
   return 'clinic';
 }
 
@@ -127,7 +134,7 @@ function getBasePath(initialPath) {
     .replace(/\/index\.html$/, '')
     .replace(/\/+$/, '');
   const stripped = cleaned.replace(
-    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements|rotations|wheel|feedback)$/,
+    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements|rotations|wheel|feedback|feed)$/,
     ''
   );
   return stripped ? `${stripped}/` : '/';
@@ -144,6 +151,7 @@ function getRoutePath(basePath, target) {
   if (target === 'rotations') return `${basePath}rotations/`;
   if (target === 'wheel') return `${basePath}wheel/`;
   if (target === 'feedback') return `${basePath}feedback/`;
+  if (target === 'feed') return `${basePath}feed/`;
   if (target === 'bingo') return `${basePath}bingo/`;
   return basePath;
 }
@@ -320,7 +328,7 @@ function UnifiedApp({
   const isOpenGymSection =
     route === 'opengym' ||
     route === 'opengym-admin' ||
-    ((route === 'profile' || route === 'login') && lastSection === 'opengym');
+    ((route === 'profile' || route === 'login' || route === 'feed') && lastSection === 'opengym');
   const isClinicAdminRoute = route === 'clinic-admin';
   const isOpenGymAdminRoute = route === 'opengym-admin';
   const isAnyAdminRoute = isClinicAdminRoute || isOpenGymAdminRoute;
@@ -329,6 +337,7 @@ function UnifiedApp({
   const [playerSession, setPlayerSession] = useState(null);
   const [playerProfileName, setPlayerProfileName] = useState(null); // null = not yet loaded
   const [hasUnseenPromotion, setHasUnseenPromotion] = useState(false);
+  const [feedUnreadCount, setFeedUnreadCount] = useState(0);
   const [onboardingPlayer, setOnboardingPlayer] = useState(null); // non-null when first-time onboarding is needed
   const [clinicAdminSession, setClinicAdminSession] = useState(null);
   const [openGymAdminSession, setOpenGymAdminSession] = useState(null);
@@ -344,6 +353,25 @@ function UnifiedApp({
   const [openGymAdminTab, setOpenGymAdminTab] = useState('lottery');
   const [openGymDashboard, setOpenGymDashboard] = useState(null);
   const [loadingOpenGymDash, setLoadingOpenGymDash] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!playerSession) {
+      setFeedUnreadCount(0);
+      return;
+    }
+    clinicStore
+      .getMyFeedUnreadCount()
+      .then((count) => {
+        if (active) setFeedUnreadCount(Number(count || 0));
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
+  }, [clinicStore, playerSession, route]);
 
   const [toast, setToast] = useState(null);
   const [isOnline, setIsOnline] = useState(
@@ -590,7 +618,7 @@ function UnifiedApp({
                 href={routeHref('clinic')}
                 onClick={onNavClick('clinic')}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                  !isOpenGymSection
+                  !isOpenGymSection && route !== 'feed'
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
                 }`}
@@ -601,12 +629,29 @@ function UnifiedApp({
                 href={routeHref('opengym')}
                 onClick={onNavClick('opengym')}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                  isOpenGymSection
+                  isOpenGymSection && route !== 'feed'
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
                 }`}
               >
                 Open Gym
+              </a>
+              <a
+                href={routeHref('feed')}
+                onClick={onNavClick('feed')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                  route === 'feed'
+                    ? 'bg-cyan-500/20 border border-cyan-500/35 text-cyan-200'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>Feed</span>
+                {feedUnreadCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-[10px] font-bold text-white tabular-nums">
+                    {feedUnreadCount > 99 ? '99+' : feedUnreadCount}
+                  </span>
+                )}
               </a>
             </nav>
           </div>
@@ -799,6 +844,7 @@ function UnifiedApp({
             <ClinicSignup
               store={clinicStore}
               playerSession={playerSession}
+              isClinicAdmin={Boolean(clinicAdminSession)}
               onNavigate={navigate}
               routeHref={routeHref}
               isClinicRunning={isClinicRunning}
@@ -822,6 +868,14 @@ function UnifiedApp({
               playerSession={playerSession}
               onNavigate={navigate}
               routeHref={routeHref}
+            />
+          ) : route === 'feed' ? (
+            <FeedPage
+              store={clinicStore}
+              playerSession={playerSession}
+              onNavigate={navigate}
+              routeHref={routeHref}
+              onUnreadCountChange={setFeedUnreadCount}
             />
           ) : route === 'opengym' ? (
             <OpenGymSignup
@@ -954,6 +1008,12 @@ function UnifiedApp({
                               ).length,
                           },
                           {
+                            id: 'announcements',
+                            label: 'Announcements',
+                            mobileLabel: 'Feed',
+                            icon: Megaphone,
+                          },
+                          {
                             id: 'people-menu',
                             label: 'People',
                             icon: Users,
@@ -1027,7 +1087,15 @@ function UnifiedApp({
                     store={clinicStore}
                     requests={clinicDashboard.promotionRequests || []}
                     feedbackSubmissions={clinicDashboard.feedbackSubmissions || []}
+                    players={clinicDashboard.players || []}
                     onRefresh={() => refreshClinicDashboard(selectedClinicSessionId)}
+                    onToast={showToast}
+                  />
+                ) : clinicAdminTab === 'announcements' ? (
+                  <AdminAnnouncementsTab
+                    store={clinicStore}
+                    scope="clinic"
+                    sessions={clinicDashboard.sessions || []}
                     onToast={showToast}
                   />
                 ) : clinicAdminTab === 'activity' ? (
@@ -1103,6 +1171,12 @@ function UnifiedApp({
                     icon: Shuffle,
                   },
                   {
+                    id: 'announcements',
+                    label: 'Announcements',
+                    mobileLabel: 'Feed',
+                    icon: Megaphone,
+                  },
+                  {
                     id: 'people-menu',
                     label: 'People',
                     icon: Users,
@@ -1156,6 +1230,13 @@ function UnifiedApp({
                   store={openGymStore}
                   data={openGymDashboard}
                   onRefresh={refreshOpenGymDashboard}
+                  onToast={showToast}
+                />
+              ) : openGymAdminTab === 'announcements' ? (
+                <AdminAnnouncementsTab
+                  store={openGymStore}
+                  scope="opengym"
+                  sessions={openGymDashboard.sessions || []}
                   onToast={showToast}
                 />
               ) : openGymAdminTab === 'players' ? (
@@ -1214,7 +1295,7 @@ function UnifiedApp({
             href={routeHref('clinic')}
             onClick={onNavClick('clinic')}
             className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
-              !isOpenGymSection && route !== 'profile' && route !== 'login' && !isAnyAdminRoute
+              !isOpenGymSection && route !== 'profile' && route !== 'login' && route !== 'feed' && !isAnyAdminRoute
                 ? 'text-emerald-300'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
@@ -1227,13 +1308,33 @@ function UnifiedApp({
             href={routeHref('opengym')}
             onClick={onNavClick('opengym')}
             className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
-              isOpenGymSection && route !== 'profile' && route !== 'login' && !isAnyAdminRoute
+              isOpenGymSection && route !== 'profile' && route !== 'login' && route !== 'feed' && !isAnyAdminRoute
                 ? 'text-emerald-300'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Users className="w-5 h-5" />
             <span>Open Gym</span>
+          </a>
+
+          <a
+            href={routeHref('feed')}
+            onClick={onNavClick('feed')}
+            className={`flex-1 relative flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
+              route === 'feed'
+                ? 'text-cyan-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <span className="relative">
+              <Bell className="w-5 h-5" />
+              {feedUnreadCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-[9px] font-bold text-white tabular-nums">
+                  {feedUnreadCount > 99 ? '99+' : feedUnreadCount}
+                </span>
+              )}
+            </span>
+            <span>Feed</span>
           </a>
 
           {authChecked &&

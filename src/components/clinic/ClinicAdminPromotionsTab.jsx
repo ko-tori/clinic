@@ -15,10 +15,13 @@ import {
   RotateCcw,
   EyeOff,
   User,
+  Reply,
+  X,
 } from 'lucide-react';
 import { formatDateTime, formatPhone } from '../../lib/clinicAlgorithms';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { FEEDBACK_CATEGORIES } from './ClinicFeedback';
+import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
 
 const CATEGORY_META = {
   general: {
@@ -47,15 +50,32 @@ export default function ClinicAdminPromotionsTab({
   store,
   requests = [],
   feedbackSubmissions = [],
+  players = [],
   onRefresh,
   onToast,
 }) {
   const [noteDrafts, setNoteDrafts] = useState({});
   const [busyState, setBusyState] = useState(null); // { id, action: 'respond' | 'approve' } | null
   const [feedbackBusyId, setFeedbackBusyId] = useState('');
+  const [replyOpenIds, setReplyOpenIds] = useState({});
+  const [replyDrafts, setReplyDrafts] = useState({});
+  const [reviewedReplyOpenIds, setReviewedReplyOpenIds] = useState({});
+  const [reviewedReplyDrafts, setReviewedReplyDrafts] = useState({});
+  const [reviewedReplyBusyId, setReviewedReplyBusyId] = useState('');
+  const [inspectingPlayer, setInspectingPlayer] = useState(null);
   const [feedbackStatusFilter, setFeedbackStatusFilter] = useState('all'); // all | unread | reviewed
   const [feedbackCategoryFilter, setFeedbackCategoryFilter] = useState('all');
   const [feedbackSearch, setFeedbackSearch] = useState('');
+
+  const playersByPhone = useMemo(
+    () => Object.fromEntries((players || []).map((p) => [p.phone, p])),
+    [players]
+  );
+
+  const openPlayerProfile = (phone, fallbackPlayer = null) => {
+    const found = (phone && playersByPhone[phone]) || fallbackPlayer || null;
+    if (found) setInspectingPlayer(found);
+  };
 
   const { pending, reviewed } = useMemo(() => {
     return {
@@ -109,6 +129,7 @@ export default function ClinicAdminPromotionsTab({
       if (q) {
         const haystack = [
           item.message,
+          item.admin_reply,
           item.submitter_name,
           item.player?.name,
           item.player_phone,
@@ -122,6 +143,54 @@ export default function ClinicAdminPromotionsTab({
       return true;
     });
   }, [feedbackSubmissions, feedbackStatusFilter, feedbackCategoryFilter, feedbackSearch]);
+
+  const handleOpenReply = (item) => {
+    setReplyOpenIds((prev) => ({ ...prev, [item.id]: true }));
+    setReplyDrafts((prev) => ({
+      ...prev,
+      [item.id]: prev[item.id] !== undefined ? prev[item.id] : item.admin_reply || '',
+    }));
+  };
+
+  const handleCancelReply = (itemId) => {
+    setReplyOpenIds((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+  };
+
+  const handleSendFeedbackReply = async (item) => {
+    const reply = (replyDrafts[item.id] || '').trim();
+    if (!reply) {
+      onToast('Please enter a reply before sending.', 'error');
+      return;
+    }
+    setFeedbackBusyId(item.id);
+    try {
+      await store.replyToFeedbackSubmission(item.id, reply);
+      setReplyOpenIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      setReplyDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      await onRefresh();
+      onToast(
+        item.admin_reply
+          ? 'Reply updated and player notified.'
+          : 'Reply sent to player profile.'
+      );
+    } catch (err) {
+      onToast(err.message || 'Could not send reply.', 'error');
+    } finally {
+      setFeedbackBusyId('');
+    }
+  };
 
   const handleToggleFeedbackReviewed = async (item) => {
     setFeedbackBusyId(item.id);
@@ -154,6 +223,34 @@ export default function ClinicAdminPromotionsTab({
       onToast(err.message || 'Could not delete feedback.', 'error');
     } finally {
       setFeedbackBusyId('');
+    }
+  };
+
+  const handleSendReviewedReply = async (req) => {
+    const text = (reviewedReplyDrafts[req.id] || '').trim();
+    if (!text) {
+      onToast('Please enter a note before sending.', 'error');
+      return;
+    }
+    setReviewedReplyBusyId(req.id);
+    try {
+      await store.addPlayerProfileNote(req.player_phone, text);
+      setReviewedReplyOpenIds((prev) => {
+        const next = { ...prev };
+        delete next[req.id];
+        return next;
+      });
+      setReviewedReplyDrafts((prev) => {
+        const next = { ...prev };
+        delete next[req.id];
+        return next;
+      });
+      await onRefresh();
+      onToast(`Sent profile note to ${req.player?.name || 'player'}.`);
+    } catch (err) {
+      onToast(err.message || 'Could not send note.', 'error');
+    } finally {
+      setReviewedReplyBusyId('');
     }
   };
 
@@ -376,7 +473,18 @@ export default function ClinicAdminPromotionsTab({
                       {displayName ? (
                         <span className="inline-flex items-center gap-1 font-semibold text-white">
                           <User className="w-3.5 h-3.5 text-slate-400" />
-                          {displayName}
+                          {!item.is_anonymous && item.player_phone && (playersByPhone[item.player_phone] || item.player) ? (
+                            <button
+                              type="button"
+                              onClick={() => openPlayerProfile(item.player_phone, item.player)}
+                              title="View player profile"
+                              className="text-left font-semibold text-white hover:text-cyan-300 hover:underline decoration-cyan-400/70 underline-offset-2 transition"
+                            >
+                              {displayName}
+                            </button>
+                          ) : (
+                            <span>{displayName}</span>
+                          )}
                           {item.player_phone && (
                             <span className="font-normal text-slate-400">
                               ({formatPhone(item.player_phone)})
@@ -396,6 +504,22 @@ export default function ClinicAdminPromotionsTab({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {!item.is_anonymous && item.player_phone && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            replyOpenIds[item.id]
+                              ? handleCancelReply(item.id)
+                              : handleOpenReply(item)
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 transition"
+                        >
+                          <Reply className="w-3 h-3" />
+                          {item.admin_reply ? 'Edit Reply' : 'Reply'}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={isBusy}
@@ -436,12 +560,87 @@ export default function ClinicAdminPromotionsTab({
                     {item.message}
                   </p>
 
-                  {item.is_reviewed && item.reviewed_at && (
-                    <div className="text-[11px] text-slate-500">
-                      Reviewed {formatDateTime(item.reviewed_at)}
-                      {item.reviewed_by_name ? ` by ${item.reviewed_by_name}` : ''}
+                  {item.admin_reply && !replyOpenIds[item.id] && (
+                    <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/25 px-3.5 py-2.5 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-cyan-300 inline-flex items-center gap-1">
+                          <Reply className="w-3 h-3" />
+                          Organizer Reply
+                          {item.replied_by_name ? ` · ${item.replied_by_name}` : ''}
+                        </span>
+                        {item.replied_at && (
+                          <span className="text-slate-400">
+                            {formatDateTime(item.replied_at)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs sm:text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">
+                        {item.admin_reply}
+                      </p>
                     </div>
                   )}
+
+                  {replyOpenIds[item.id] && (
+                    <div className="rounded-xl border border-cyan-500/30 bg-slate-900/90 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                          {item.admin_reply ? 'Edit Reply' : 'Reply to Player'}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Shown on their Profile → Feedback tab
+                        </span>
+                      </div>
+                      <textarea
+                        rows={3}
+                        maxLength={4000}
+                        value={replyDrafts[item.id] ?? ''}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({
+                            ...prev,
+                            [item.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Write a reply to this player's feedback..."
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleCancelReply(item.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700 disabled:opacity-40 transition"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || !(replyDrafts[item.id] || '').trim()}
+                          onClick={() => handleSendFeedbackReply(item)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 transition"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          {isBusy ? 'Sending...' : item.admin_reply ? 'Update Reply' : 'Send Reply'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <div>
+                      {item.is_reviewed && item.reviewed_at && (
+                        <>
+                          Reviewed {formatDateTime(item.reviewed_at)}
+                          {item.reviewed_by_name ? ` by ${item.reviewed_by_name}` : ''}
+                        </>
+                      )}
+                    </div>
+                    {(item.is_anonymous || !item.player_phone) && (
+                      <span className="text-slate-500 italic">
+                        Anonymous / no account linked — cannot reply
+                      </span>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -486,9 +685,14 @@ export default function ClinicAdminPromotionsTab({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-base font-bold text-white">
+                        <button
+                          type="button"
+                          onClick={() => openPlayerProfile(req.player_phone, player)}
+                          title="View player profile"
+                          className="text-base font-bold text-white hover:text-cyan-300 hover:underline decoration-cyan-400/70 underline-offset-2 transition text-left"
+                        >
                           {player.name || 'Unknown Player'}
-                        </span>
+                        </button>
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
                             player.skill_level === 'Intermediate'
@@ -617,54 +821,139 @@ export default function ClinicAdminPromotionsTab({
             Reviewed Requests ({reviewed.length})
           </h3>
           <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/50 overflow-hidden">
-            {reviewed.map((req) => (
-              <div
-                key={req.id}
-                className="p-3.5 flex flex-wrap items-start justify-between gap-3 text-xs"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-white">
-                      {req.player?.name || 'Unknown'}
-                    </span>
-                    <span className="text-slate-400">{formatPhone(req.player_phone)}</span>
-                    {req.reviewed_at && (
-                      <span className="text-slate-500">
-                        · Reviewed {formatDateTime(req.reviewed_at)}
-                        {req.reviewed_by_name ? ` by ${req.reviewed_by_name}` : ''}
+            {reviewed.map((req) => {
+              const isReplyOpen = Boolean(reviewedReplyOpenIds[req.id]);
+              const isReplyBusy = reviewedReplyBusyId === req.id;
+              return (
+                <div key={req.id} className="p-3.5 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openPlayerProfile(req.player_phone, req.player)}
+                          title="View player profile"
+                          className="font-semibold text-white hover:text-cyan-300 hover:underline decoration-cyan-400/70 underline-offset-2 transition text-left"
+                        >
+                          {req.player?.name || 'Unknown'}
+                        </button>
+                        <span className="text-slate-400">{formatPhone(req.player_phone)}</span>
+                        {req.reviewed_at && (
+                          <span className="text-slate-500">
+                            · Reviewed {formatDateTime(req.reviewed_at)}
+                            {req.reviewed_by_name ? ` by ${req.reviewed_by_name}` : ''}
+                          </span>
+                        )}
+                      </div>
+                      {req.admin_response && (
+                        <p className="text-slate-300 whitespace-pre-wrap">
+                          Note: {req.admin_response}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isReplyBusy}
+                        onClick={() =>
+                          setReviewedReplyOpenIds((prev) => ({
+                            ...prev,
+                            [req.id]: !prev[req.id],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 transition"
+                      >
+                        <Reply className="w-3 h-3" />
+                        Reply
+                      </button>
+
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${
+                          req.status === 'approved'
+                            ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                            : 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+                        }`}
+                      >
+                        {req.status === 'approved' ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" />
+                            Promoted
+                          </>
+                        ) : (
+                          <>
+                            <MessageSquareText className="w-3 h-3" />
+                            Responded
+                          </>
+                        )}
                       </span>
-                    )}
+                    </div>
                   </div>
-                  {req.admin_response && (
-                    <p className="text-slate-300 whitespace-pre-wrap">
-                      Note: {req.admin_response}
-                    </p>
+
+                  {isReplyOpen && (
+                    <div className="rounded-xl border border-cyan-500/30 bg-slate-900/90 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                          Send Follow-Up Profile Note
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Added to their Profile → Feedback tab
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        maxLength={4000}
+                        value={reviewedReplyDrafts[req.id] ?? ''}
+                        onChange={(e) =>
+                          setReviewedReplyDrafts((prev) => ({
+                            ...prev,
+                            [req.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Write a follow-up coach note..."
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isReplyBusy}
+                          onClick={() =>
+                            setReviewedReplyOpenIds((prev) => {
+                              const next = { ...prev };
+                              delete next[req.id];
+                              return next;
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700 disabled:opacity-40 transition"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isReplyBusy || !(reviewedReplyDrafts[req.id] || '').trim()}
+                          onClick={() => handleSendReviewedReply(req)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 transition"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          {isReplyBusy ? 'Sending...' : 'Send Note'}
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
-
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${
-                    req.status === 'approved'
-                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                      : 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
-                  }`}
-                >
-                  {req.status === 'approved' ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3" />
-                      Promoted
-                    </>
-                  ) : (
-                    <>
-                      <MessageSquareText className="w-3 h-3" />
-                      Responded
-                    </>
-                  )}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
+      )}
+
+      {inspectingPlayer && (
+        <AdminPlayerProfileModal
+          player={inspectingPlayer}
+          scope="clinic"
+          onClose={() => setInspectingPlayer(null)}
+        />
       )}
     </div>
   );
