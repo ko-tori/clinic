@@ -26,13 +26,28 @@ const AUDIENCE_LABELS = {
   personal: 'Personal',
 };
 
-function isPersonalType(itemType) {
+function isPersonalFeedbackType(itemType) {
   return (
     itemType === 'coach_note' ||
     itemType === 'feedback_reply' ||
-    itemType === 'promotion_update' ||
-    itemType === 'notification'
+    itemType === 'promotion_update'
   );
+}
+
+function isClinicSignupItem(it) {
+  return it.item_type === 'notification' && it.category === 'clinic';
+}
+
+function isOpenGymSignupItem(it) {
+  return it.item_type === 'notification' && it.category === 'opengym';
+}
+
+function isClinicAnnouncementItem(it) {
+  return it.item_type === 'announcement' && it.category === 'clinic';
+}
+
+function isOpenGymAnnouncementItem(it) {
+  return it.item_type === 'announcement' && it.category === 'opengym';
 }
 
 export default function FeedPage({
@@ -47,7 +62,7 @@ export default function FeedPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [markingAll, setMarkingAll] = useState(false);
-  const [filter, setFilter] = useState('all'); // 'all' | 'clinic' | 'opengym' | 'personal'
+  const [filter, setFilter] = useState('all'); // 'all' | 'clinic_announcements' | 'opengym_announcements' | 'clinic_signups' | 'opengym_signups' | 'personal'
   const [unreadOnly, setUnreadOnly] = useState(false);
 
   const loadFeed = useCallback(async () => {
@@ -104,23 +119,36 @@ export default function FeedPage({
   };
 
   const counts = useMemo(() => {
-    let clinic = 0;
-    let opengym = 0;
+    let clinicAnnouncements = 0;
+    let opengymAnnouncements = 0;
+    let clinicSignups = 0;
+    let opengymSignups = 0;
     let personal = 0;
     for (const it of items) {
-      if (it.category === 'clinic') clinic += 1;
-      if (it.category === 'opengym') opengym += 1;
-      if (isPersonalType(it.item_type)) personal += 1;
+      if (isClinicAnnouncementItem(it)) clinicAnnouncements += 1;
+      if (isOpenGymAnnouncementItem(it)) opengymAnnouncements += 1;
+      if (isClinicSignupItem(it)) clinicSignups += 1;
+      if (isOpenGymSignupItem(it)) opengymSignups += 1;
+      if (isPersonalFeedbackType(it.item_type)) personal += 1;
     }
-    return { all: items.length, clinic, opengym, personal };
+    return {
+      all: items.length,
+      clinicAnnouncements,
+      opengymAnnouncements,
+      clinicSignups,
+      opengymSignups,
+      personal,
+    };
   }, [items]);
 
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
       if (unreadOnly && !it.is_unread) return false;
-      if (filter === 'clinic' && it.category !== 'clinic') return false;
-      if (filter === 'opengym' && it.category !== 'opengym') return false;
-      if (filter === 'personal' && !isPersonalType(it.item_type)) return false;
+      if (filter === 'clinic_announcements' && !isClinicAnnouncementItem(it)) return false;
+      if (filter === 'opengym_announcements' && !isOpenGymAnnouncementItem(it)) return false;
+      if (filter === 'clinic_signups' && !isClinicSignupItem(it)) return false;
+      if (filter === 'opengym_signups' && !isOpenGymSignupItem(it)) return false;
+      if (filter === 'personal' && !isPersonalFeedbackType(it.item_type)) return false;
       return true;
     });
   }, [items, filter, unreadOnly]);
@@ -263,9 +291,15 @@ export default function FeedPage({
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { id: 'all', label: `All (${counts.all})` },
-              { id: 'clinic', label: `Clinic (${counts.clinic})` },
-              { id: 'opengym', label: `Open Gym (${counts.opengym})` },
-              ...(playerSession ? [{ id: 'personal', label: `Personal (${counts.personal})` }] : []),
+              { id: 'clinic_announcements', label: `Clinic Announcements (${counts.clinicAnnouncements})` },
+              { id: 'opengym_announcements', label: `Open Gym Announcements (${counts.opengymAnnouncements})` },
+              ...(playerSession
+                ? [
+                    { id: 'clinic_signups', label: `Clinic Sign-Ups (${counts.clinicSignups})` },
+                    { id: 'opengym_signups', label: `Open Gym Sign-Ups (${counts.opengymSignups})` },
+                    { id: 'personal', label: `Personal (${counts.personal})` },
+                  ]
+                : []),
             ].map((tab) => (
               <button
                 key={tab.id}
