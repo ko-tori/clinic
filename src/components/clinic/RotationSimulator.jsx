@@ -899,14 +899,20 @@ function getOverlapPairsForPhase(phaseId) {
   return OVERLAP_PAIRS;
 }
 
-function checkOverlapsForZone(positions, targetZone, candidatePos, phaseId = 'serveReceive') {
+function checkOverlapsForZone(
+  positions,
+  targetZone,
+  candidatePos,
+  phaseId = 'serveReceive',
+  tolerance = 0
+) {
   const faults = [];
   const getPos = (z) => (z === targetZone ? candidatePos : positions[z]);
   for (const pair of getOverlapPairsForPhase(phaseId)) {
     if (pair.left && pair.right && (pair.left === targetZone || pair.right === targetZone)) {
       const l = getPos(pair.left);
       const r = getPos(pair.right);
-      if (l.x >= r.x) {
+      if (l.x >= r.x + tolerance) {
         faults.push(
           pair.left === targetZone
             ? `Must stay LEFT of ${r.tag} (Zone ${pair.right})`
@@ -917,7 +923,7 @@ function checkOverlapsForZone(positions, targetZone, candidatePos, phaseId = 'se
     if (pair.front && pair.back && (pair.front === targetZone || pair.back === targetZone)) {
       const f = getPos(pair.front);
       const b = getPos(pair.back);
-      if (f.y >= b.y) {
+      if (f.y >= b.y + tolerance) {
         faults.push(
           pair.front === targetZone
             ? `Must stay IN FRONT of ${b.tag} (Zone ${pair.back})`
@@ -1844,15 +1850,35 @@ export default function RotationSimulator({
     if (!placedPoint) return;
     const target = positions[quizQuestion.targetZone];
     const dist = Math.hypot(placedPoint.x - target.x, placedPoint.y - target.y);
+    const isHiddenServeReceive =
+      quizStyle === 'hidden' && quizQuestion.phaseId === 'serveReceive';
+    const overlapTolerance = isHiddenServeReceive ? 12 : 0;
     const overlapFaults = isOverlapPhase(quizQuestion.phaseId)
-      ? checkOverlapsForZone(positions, quizQuestion.targetZone, placedPoint, quizQuestion.phaseId)
+      ? checkOverlapsForZone(
+          positions,
+          quizQuestion.targetZone,
+          placedPoint,
+          quizQuestion.phaseId,
+          overlapTolerance
+        )
       : [];
+    const strictOverlapWarnings =
+      isHiddenServeReceive && overlapFaults.length === 0
+        ? checkOverlapsForZone(
+            positions,
+            quizQuestion.targetZone,
+            placedPoint,
+            quizQuestion.phaseId,
+            0
+          )
+        : [];
 
     const isCorrect = overlapFaults.length === 0 && dist <= 22;
     setQuizFeedback({
       isCorrect,
       dist: Math.round(dist),
       overlapFaults,
+      overlapWarnings: isCorrect ? strictOverlapWarnings : [],
       target,
     });
     setQuizStats((prev) => {
@@ -3273,6 +3299,16 @@ export default function RotationSimulator({
                             <li key={i}>{f}</li>
                           ))}
                         </ul>
+                      )}
+                      {quizFeedback.overlapWarnings?.length > 0 && (
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200 space-y-0.5">
+                          <div className="font-semibold">Close to overlap (counted as correct in All Hidden):</div>
+                          <ul className="list-disc pl-4 space-y-0.5">
+                            {quizFeedback.overlapWarnings.map((w, i) => (
+                              <li key={i}>{w}</li>
+                            ))}
+                          </ul>
+                        </div>
                       )}
                       <p className="text-xs text-slate-200 leading-relaxed">{quizFeedback.target.tip}</p>
                     </>
