@@ -935,8 +935,22 @@ function checkOverlapsForZone(
   return faults;
 }
 
+function doesQuestionMatchFocusRoles(question, focusRoles) {
+  if (!Array.isArray(focusRoles) || focusRoles.length === 0) return true;
+  if (!question) return false;
+  if (focusRoles.includes(question.targetRoleId)) return true;
+  if (
+    focusRoles.includes('L') &&
+    (question.targetRoleId === 'MB1' || question.targetRoleId === 'MB2') &&
+    isBackRowZone(question.targetZone)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function pickRandomQuizQuestion(
-  focusRole,
+  focusRoles = [],
   allowedPhases = ['serveReceive'],
   prevQuestion = null,
   style = 'standard'
@@ -945,6 +959,11 @@ function pickRandomQuizQuestion(
     Array.isArray(allowedPhases) && allowedPhases.length > 0
       ? allowedPhases
       : ['serveReceive'];
+  const selectedRoles = Array.isArray(focusRoles)
+    ? focusRoles
+    : focusRoles && focusRoles !== 'ALL'
+      ? [focusRoles]
+      : [];
 
   const candidates = [];
   for (let rotationNum = 1; rotationNum <= 6; rotationNum += 1) {
@@ -953,17 +972,25 @@ function pickRandomQuizQuestion(
     let roleEntries;
     if (style === 'arrange') {
       roleEntries = [entries[0]];
-    } else if (focusRole === 'L') {
-      const found =
-        entries.find(
-          ([zStr, rId]) => (rId === 'MB1' || rId === 'MB2') && isBackRowZone(Number(zStr))
-        ) || entries[0];
-      roleEntries = [found];
-    } else if (focusRole && focusRole !== 'ALL') {
-      const found = entries.find(([, rId]) => rId === focusRole) || entries[0];
-      roleEntries = [found];
-    } else {
+    } else if (selectedRoles.length === 0) {
       roleEntries = entries;
+    } else {
+      const seenZones = new Set();
+      roleEntries = [];
+      for (const entry of entries) {
+        const z = Number(entry[0]);
+        const rId = entry[1];
+        const matchesRole =
+          selectedRoles.includes(rId) ||
+          (selectedRoles.includes('L') &&
+            (rId === 'MB1' || rId === 'MB2') &&
+            isBackRowZone(z));
+        if (matchesRole && !seenZones.has(z)) {
+          seenZones.add(z);
+          roleEntries.push(entry);
+        }
+      }
+      if (roleEntries.length === 0) roleEntries = [entries[0]];
     }
 
     for (const phaseId of phaseChoices) {
@@ -1053,10 +1080,10 @@ export default function RotationSimulator({
 
   // Quiz state
   const [quizStyle, setQuizStyle] = useState('standard'); // 'standard' | 'hidden' | 'arrange'
-  const [quizFocusRole, setQuizFocusRole] = useState('ALL');
+  const [quizFocusRoles, setQuizFocusRoles] = useState([]); // [] = All positions
   const [quizPhases, setQuizPhases] = useState(['serveReceive']);
   const [quizQuestion, setQuizQuestion] = useState(() =>
-    pickRandomQuizQuestion('ALL', ['serveReceive'])
+    pickRandomQuizQuestion([], ['serveReceive'])
   );
   const [arrangeCoords, setArrangeCoords] = useState(() => ({ ...STANDARD_ROTATION_SPOTS }));
   const [placedPoint, setPlacedPoint] = useState(null);
@@ -1249,7 +1276,7 @@ export default function RotationSimulator({
   };
 
   const handleStartNewQuestion = useCallback(
-    (nextFocus = quizFocusRole, nextPhases = quizPhases, nextStyle = quizStyle) => {
+    (nextFocus = quizFocusRoles, nextPhases = quizPhases, nextStyle = quizStyle) => {
       const phasesToUse = nextStyle === 'arrange' ? ['serveReceive'] : nextPhases;
       setQuizQuestion((prev) =>
         pickRandomQuizQuestion(nextFocus, phasesToUse, prev, nextStyle)
@@ -1260,8 +1287,19 @@ export default function RotationSimulator({
       setShowQuizHint(false);
       setDragBlockMsg('');
     },
-    [quizFocusRole, quizPhases, quizStyle]
+    [quizFocusRoles, quizPhases, quizStyle]
   );
+
+  const handleToggleQuizRole = (roleId) => {
+    setQuizFocusRoles((prev) => {
+      const exists = prev.includes(roleId);
+      const next = exists ? prev.filter((id) => id !== roleId) : [...prev, roleId];
+      if (!doesQuestionMatchFocusRoles(quizQuestion, next)) {
+        handleStartNewQuestion(next);
+      }
+      return next;
+    });
+  };
 
   const handleToggleQuizPhase = (targetPhaseId) => {
     setQuizPhases((prev) => {
@@ -1271,7 +1309,7 @@ export default function RotationSimulator({
         ? prev.filter((id) => id !== targetPhaseId)
         : [...prev, targetPhaseId];
       if (!next.includes(quizQuestion.phaseId)) {
-        handleStartNewQuestion(quizFocusRole, next);
+        handleStartNewQuestion(quizFocusRoles, next);
       }
       return next;
     });
@@ -3453,7 +3491,7 @@ export default function RotationSimulator({
                         type="button"
                         onClick={() => {
                           setQuizStyle(opt.id);
-                          handleStartNewQuestion(quizFocusRole, quizPhases, opt.id);
+                          handleStartNewQuestion(quizFocusRoles, quizPhases, opt.id);
                         }}
                         className={`rounded-xl border px-1.5 sm:px-2 py-2 sm:py-1.5 text-center transition cursor-pointer ${
                           quizStyle === opt.id
@@ -3472,41 +3510,45 @@ export default function RotationSimulator({
                 {!isArrangeQuiz && (
                   <>
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                        Practice Position
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Practice Positions{' '}
+                          <span className="text-slate-500 normal-case font-normal">
+                            ({quizFocusRoles.length === 0 ? 'All' : `${quizFocusRoles.length} selected`})
+                          </span>
+                        </label>
+                      </div>
                       <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
-                            setQuizFocusRole('ALL');
-                            handleStartNewQuestion('ALL');
+                            setQuizFocusRoles([]);
                           }}
                           className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold border cursor-pointer ${
-                            quizFocusRole === 'ALL'
+                            quizFocusRoles.length === 0
                               ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
                               : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                           }`}
                         >
                           All
                         </button>
-                        {SELECTABLE_ROLES.map((r) => (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => {
-                              setQuizFocusRole(r.id);
-                              handleStartNewQuestion(r.id);
-                            }}
-                            className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold border cursor-pointer ${
-                              quizFocusRole === r.id
-                                ? r.bg
-                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {r.short}
-                          </button>
-                        ))}
+                        {SELECTABLE_ROLES.map((r) => {
+                          const active = quizFocusRoles.includes(r.id);
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              onClick={() => handleToggleQuizRole(r.id)}
+                              className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold border cursor-pointer ${
+                                active
+                                  ? r.bg
+                                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {r.short}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -3535,7 +3577,7 @@ export default function RotationSimulator({
                               const next = ['serveReceive'];
                               setQuizPhases(next);
                               if (quizQuestion.phaseId !== 'serveReceive') {
-                                handleStartNewQuestion(quizFocusRole, next);
+                                handleStartNewQuestion(quizFocusRoles, next);
                               }
                             }}
                             disabled={quizPhases.length === 1 && quizPhases[0] === 'serveReceive'}
