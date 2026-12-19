@@ -276,59 +276,14 @@ function UnifiedApp({
     [navigate]
   );
 
-  const [lastSection, setLastSection] = useState(() => {
-    if (route === 'opengym' || route === 'opengym-admin') return 'opengym';
-    if (
-      route === 'clinic' ||
-      route === 'clinic-admin' ||
-      route === 'requirements' ||
-      route === 'rotations' ||
-      route === 'wheel' ||
-      route === 'feedback'
-    ) {
-      return 'clinic';
-    }
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const hint = params.get('from') || params.get('next') || '';
-      if (hint.includes('opengym')) return 'opengym';
-      const stored = window.sessionStorage.getItem('ccuc_last_section');
-      if (stored === 'opengym' || stored === 'clinic') return stored;
-    } catch {
-      // ignore
-    }
-    return 'clinic';
-  });
-
-  useEffect(() => {
-    if (route === 'opengym' || route === 'opengym-admin') {
-      setLastSection('opengym');
-      try {
-        window.sessionStorage.setItem('ccuc_last_section', 'opengym');
-      } catch {
-        // ignore
-      }
-    } else if (
-      route === 'clinic' ||
-      route === 'clinic-admin' ||
-      route === 'requirements' ||
-      route === 'rotations' ||
-      route === 'wheel' ||
-      route === 'feedback'
-    ) {
-      setLastSection('clinic');
-      try {
-        window.sessionStorage.setItem('ccuc_last_section', 'clinic');
-      } catch {
-        // ignore
-      }
-    }
-  }, [route]);
-
-  const isOpenGymSection =
-    route === 'opengym' ||
-    route === 'opengym-admin' ||
-    ((route === 'profile' || route === 'login' || route === 'feed') && lastSection === 'opengym');
+  const isOpenGymRoute = route === 'opengym' || route === 'opengym-admin';
+  const isClinicRoute =
+    route === 'clinic' ||
+    route === 'clinic-admin' ||
+    route === 'requirements' ||
+    route === 'rotations' ||
+    route === 'wheel' ||
+    route === 'feedback';
   const isClinicAdminRoute = route === 'clinic-admin';
   const isOpenGymAdminRoute = route === 'opengym-admin';
   const isAnyAdminRoute = isClinicAdminRoute || isOpenGymAdminRoute;
@@ -582,9 +537,20 @@ function UnifiedApp({
   };
 
   const isSignedIn = Boolean(playerSession || clinicAdminSession || openGymAdminSession);
-  const hasAdminForCurrentSection = Boolean(
-    authChecked && (isOpenGymSection ? openGymAdminSession : clinicAdminSession)
-  );
+  const adminTargetRoute = isOpenGymRoute
+    ? openGymAdminSession
+      ? 'opengym-admin'
+      : null
+    : isClinicRoute
+      ? clinicAdminSession
+        ? 'clinic-admin'
+        : null
+      : clinicAdminSession
+        ? 'clinic-admin'
+        : openGymAdminSession
+          ? 'opengym-admin'
+          : null;
+  const hasAdminForCurrentSection = Boolean(authChecked && adminTargetRoute);
 
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 flex flex-col pb-safe">
@@ -603,13 +569,13 @@ function UnifiedApp({
         <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-6 min-w-0">
             <a
-              href={routeHref(isOpenGymSection ? 'opengym' : 'clinic')}
-              onClick={onNavClick(isOpenGymSection ? 'opengym' : 'clinic')}
+              href={routeHref(isOpenGymRoute ? 'opengym' : 'clinic')}
+              onClick={onNavClick(isOpenGymRoute ? 'opengym' : 'clinic')}
               className="flex items-center gap-3 hover:opacity-90 active:scale-[0.98] transition shrink-0"
             >
               <CcucLogo className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 shadow-md rounded-full" />
               <div className="font-bold text-sm sm:text-base text-white leading-tight truncate">
-                {isOpenGymSection ? 'CCUC Open Gym' : 'CCUC Clinic'}
+                {isOpenGymRoute ? 'CCUC Open Gym' : isClinicRoute ? 'CCUC Clinic' : 'CCUC Volleyball'}
               </div>
             </a>
 
@@ -618,7 +584,7 @@ function UnifiedApp({
                 href={routeHref('clinic')}
                 onClick={onNavClick('clinic')}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                  !isOpenGymSection && route !== 'feed'
+                  isClinicRoute
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
                 }`}
@@ -629,7 +595,7 @@ function UnifiedApp({
                 href={routeHref('opengym')}
                 onClick={onNavClick('opengym')}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                  isOpenGymSection && route !== 'feed'
+                  isOpenGymRoute
                     ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
                 }`}
@@ -658,36 +624,31 @@ function UnifiedApp({
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Admin link for the respective section */}
-            {authChecked && !isAnyAdminRoute && (
-              isOpenGymSection ? (
-                openGymAdminSession && (
-                  <a
-                    href={routeHref('opengym-admin')}
-                    onClick={onNavClick('opengym-admin')}
-                    title="Open Gym Admin"
-                    aria-label="Open Gym Admin"
-                    className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Admin</span>
-                  </a>
-                )
-              ) : (
-                clinicAdminSession && (
-                  <a
-                    href={routeHref('clinic-admin')}
-                    onClick={onNavClick('clinic-admin')}
-                    title={isClinicHostOnly ? 'Manage Hosted Clinic' : 'Clinic Admin'}
-                    aria-label={isClinicHostOnly ? 'Manage Hosted Clinic' : 'Clinic Admin'}
-                    className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>
-                      {isClinicHostOnly ? 'Host' : 'Admin'}
-                    </span>
-                  </a>
-                )
-              )
+            {hasAdminForCurrentSection && !isAnyAdminRoute && (
+              <a
+                href={routeHref(adminTargetRoute)}
+                onClick={onNavClick(adminTargetRoute)}
+                title={
+                  adminTargetRoute === 'opengym-admin'
+                    ? 'Open Gym Admin'
+                    : isClinicHostOnly
+                      ? 'Manage Hosted Clinic'
+                      : 'Clinic Admin'
+                }
+                aria-label={
+                  adminTargetRoute === 'opengym-admin'
+                    ? 'Open Gym Admin'
+                    : isClinicHostOnly
+                      ? 'Manage Hosted Clinic'
+                      : 'Clinic Admin'
+                }
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {adminTargetRoute === 'clinic-admin' && isClinicHostOnly ? 'Host' : 'Admin'}
+                </span>
+              </a>
             )}
 
             {/* My Profile / Log In */}
@@ -695,8 +656,8 @@ function UnifiedApp({
               (playerSession ? (
                 route !== 'profile' && (
                   <a
-                    href={routeHref('profile', isOpenGymSection ? '?from=opengym' : '')}
-                    onClick={onNavClick('profile', isOpenGymSection ? '?from=opengym' : '')}
+                    href={routeHref('profile')}
+                    onClick={onNavClick('profile')}
                     title={
                       hasUnseenPromotion
                         ? "You've been promoted to Intermediate! Visit your profile"
@@ -1297,7 +1258,7 @@ function UnifiedApp({
             href={routeHref('clinic')}
             onClick={onNavClick('clinic')}
             className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
-              !isOpenGymSection && route !== 'profile' && route !== 'login' && route !== 'feed' && !isAnyAdminRoute
+              isClinicRoute && !isAnyAdminRoute
                 ? 'text-emerald-300'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
@@ -1310,7 +1271,7 @@ function UnifiedApp({
             href={routeHref('opengym')}
             onClick={onNavClick('opengym')}
             className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
-              isOpenGymSection && route !== 'profile' && route !== 'login' && route !== 'feed' && !isAnyAdminRoute
+              isOpenGymRoute && !isAnyAdminRoute
                 ? 'text-emerald-300'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
@@ -1342,8 +1303,8 @@ function UnifiedApp({
           {authChecked &&
             (playerSession ? (
               <a
-                href={routeHref('profile', isOpenGymSection ? '?from=opengym' : '')}
-                onClick={onNavClick('profile', isOpenGymSection ? '?from=opengym' : '')}
+                href={routeHref('profile')}
+                onClick={onNavClick('profile')}
                 className={`flex-1 relative flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
                   route === 'profile'
                     ? 'text-emerald-300'
@@ -1385,8 +1346,8 @@ function UnifiedApp({
 
           {hasAdminForCurrentSection && (
             <a
-              href={routeHref(isOpenGymSection ? 'opengym-admin' : 'clinic-admin')}
-              onClick={onNavClick(isOpenGymSection ? 'opengym-admin' : 'clinic-admin')}
+              href={routeHref(adminTargetRoute)}
+              onClick={onNavClick(adminTargetRoute)}
               className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[54px] py-1.5 text-[11px] font-semibold active:scale-[0.96] transition ${
                 isAnyAdminRoute
                   ? 'text-cyan-300'
@@ -1394,7 +1355,7 @@ function UnifiedApp({
               }`}
             >
               <ShieldCheck className="w-5 h-5" />
-              <span>{!isOpenGymSection && isClinicHostOnly ? 'Host' : 'Admin'}</span>
+              <span>{adminTargetRoute === 'clinic-admin' && isClinicHostOnly ? 'Host' : 'Admin'}</span>
             </a>
           )}
         </div>
