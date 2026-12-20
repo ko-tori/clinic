@@ -67,7 +67,7 @@ export default function ClinicAdminPromotionsTab({
   const [reviewedReplyDrafts, setReviewedReplyDrafts] = useState({});
   const [reviewedReplyBusyId, setReviewedReplyBusyId] = useState('');
   const [inspectingPlayer, setInspectingPlayer] = useState(null);
-  const [feedbackStatusFilter, setFeedbackStatusFilter] = useState('all'); // all | unread | reviewed
+  const [feedbackStatusFilter, setFeedbackStatusFilter] = useState('unread'); // all | unread | reviewed
   const [feedbackCategoryFilter, setFeedbackCategoryFilter] = useState('all');
   const [feedbackSearch, setFeedbackSearch] = useState('');
 
