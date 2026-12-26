@@ -1362,8 +1362,8 @@ export function generateRoundRobinMatchups(numTeams = 4) {
  *  R4: Loser(R1) vs Loser(R2) (21)
  *  R5: T1 vs whoever T1 hasn't played yet (21)
  *  R6: T2 vs whoever T2 hasn't played yet (21)
- *  R7: T1 vs T2 (25)
- *  R8: T3 vs T4 (25)
+ *  R7: Bottom 2 performing teams after R1–R6 (#3 vs #4) (25)
+ *  R8: Top 2 performing teams after R1–R6 (#1 vs #2) (25)
  * Falls back to standard round-robin when numTeams !== 4.
  */
 export function generateDynamicOpenGymMatchups(numTeams = 4, matches = []) {
@@ -1438,6 +1438,57 @@ export function generateDynamicOpenGymMatchups(numTeams = 4, matches = []) {
     r6Opp = r1Winner === 2 ? r2Loser : r2Winner;
   }
 
+  // R7 (Bottom 2) & R8 (Top 2) are seeded from standings after the first 6 games (R1–R6)
+  // so recording R7 does not alter the R7/R8 pairings.
+  const finalsReady = chronological.length >= 6;
+  let bottomA = null;
+  let bottomB = null;
+  let topA = null;
+  let topB = null;
+
+  if (finalsReady) {
+    const table = {
+      1: { team: 1, wins: 0, losses: 0, pf: 0, pa: 0 },
+      2: { team: 2, wins: 0, losses: 0, pf: 0, pa: 0 },
+      3: { team: 3, wins: 0, losses: 0, pf: 0, pa: 0 },
+      4: { team: 4, wins: 0, losses: 0, pf: 0, pa: 0 },
+    };
+    for (const m of chronological.slice(0, 6)) {
+      const tA = Number(m.team_a);
+      const tB = Number(m.team_b);
+      const sA = Number(m.score_a);
+      const sB = Number(m.score_b);
+      if (table[tA]) {
+        table[tA].pf += sA;
+        table[tA].pa += sB;
+      }
+      if (table[tB]) {
+        table[tB].pf += sB;
+        table[tB].pa += sA;
+      }
+      if (sA > sB) {
+        if (table[tA]) table[tA].wins += 1;
+        if (table[tB]) table[tB].losses += 1;
+      } else if (sB > sA) {
+        if (table[tB]) table[tB].wins += 1;
+        if (table[tA]) table[tA].losses += 1;
+      }
+    }
+    const ranked = Object.values(table).sort(
+      (a, b) =>
+        b.wins - a.wins ||
+        (b.pf - b.pa) - (a.pf - a.pa) ||
+        b.pf - a.pf ||
+        a.team - b.team
+    );
+    topA = ranked[0].team;
+    topB = ranked[1].team;
+    bottomA = ranked[2].team;
+    bottomB = ranked[3].team;
+  }
+
+  const postSeedMatches = chronological.slice(6);
+
   return [
     {
       id: 'r1',
@@ -1506,22 +1557,30 @@ export function generateDynamicOpenGymMatchups(numTeams = 4, matches = []) {
     {
       id: 'r7',
       round: 7,
-      teamA: 1,
-      teamB: 2,
-      label: 'R7: T1 vs T2',
+      teamA: bottomA,
+      teamB: bottomB,
+      label: finalsReady ? `R7: T${bottomA} vs T${bottomB}` : 'R7: #3 vs #4',
+      subtitle: 'Bottom 2',
       defaultWinningScore: 25,
-      ready: true,
-      played: pair12Matches.length >= 2,
+      ready: finalsReady,
+      lockedReason: 'Record R1–R6 results first to unlock this matchup',
+      played: Boolean(
+        finalsReady && postSeedMatches.some((m) => isPair(m, bottomA, bottomB))
+      ),
     },
     {
       id: 'r8',
       round: 8,
-      teamA: 3,
-      teamB: 4,
-      label: 'R8: T3 vs T4',
+      teamA: topA,
+      teamB: topB,
+      label: finalsReady ? `R8: T${topA} vs T${topB}` : 'R8: #1 vs #2',
+      subtitle: 'Top 2',
       defaultWinningScore: 25,
-      ready: true,
-      played: pair34Matches.length >= 2,
+      ready: finalsReady,
+      lockedReason: 'Record R1–R6 results first to unlock this matchup',
+      played: Boolean(
+        finalsReady && postSeedMatches.some((m) => isPair(m, topA, topB))
+      ),
     },
   ];
 }

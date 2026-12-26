@@ -306,6 +306,7 @@ function UnifiedApp({
 
   // Open Gym Admin state
   const [openGymAdminTab, setOpenGymAdminTab] = useState('lottery');
+  const [selectedOpenGymSessionId, setSelectedOpenGymSessionId] = useState(null);
   const [openGymDashboard, setOpenGymDashboard] = useState(null);
   const [loadingOpenGymDash, setLoadingOpenGymDash] = useState(false);
 
@@ -485,24 +486,33 @@ function UnifiedApp({
   }, [isClinicAdminRoute, clinicAdminSession]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Open Gym admin dashboard loader
-  const refreshOpenGymDashboard = useCallback(async () => {
-    if (!openGymAdminSession) return;
-    setLoadingOpenGymDash(true);
-    try {
-      const data = await openGymStore.loadAdminDashboard();
-      setOpenGymDashboard(data);
-    } catch (err) {
-      showToast(err.message || 'Failed to load open gym admin data.', 'error');
-    } finally {
-      setLoadingOpenGymDash(false);
-    }
-  }, [openGymStore, openGymAdminSession, showToast]);
+  const refreshOpenGymDashboard = useCallback(
+    async (overrideSessionId = selectedOpenGymSessionId) => {
+      if (!openGymAdminSession) return;
+      setLoadingOpenGymDash(true);
+      try {
+        const data = await openGymStore.loadAdminDashboard(overrideSessionId);
+        setOpenGymDashboard(data);
+        if (
+          data.activeSession &&
+          (!overrideSessionId || overrideSessionId !== data.activeSession.id)
+        ) {
+          setSelectedOpenGymSessionId(data.activeSession.id);
+        }
+      } catch (err) {
+        showToast(err.message || 'Failed to load open gym admin data.', 'error');
+      } finally {
+        setLoadingOpenGymDash(false);
+      }
+    },
+    [openGymStore, openGymAdminSession, selectedOpenGymSessionId, showToast]
+  );
 
   useEffect(() => {
     if (isOpenGymAdminRoute && openGymAdminSession) {
-      refreshOpenGymDashboard();
+      refreshOpenGymDashboard(selectedOpenGymSessionId);
     }
-  }, [isOpenGymAdminRoute, openGymAdminSession, refreshOpenGymDashboard]);
+  }, [isOpenGymAdminRoute, openGymAdminSession]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleAccountDeleted = async () => {
     await unsubscribeBrowserFromPush().catch(() => {});
@@ -544,7 +554,9 @@ function UnifiedApp({
     : isClinicRoute
       ? clinicAdminSession
         ? 'clinic-admin'
-        : null
+        : openGymAdminSession
+          ? 'opengym-admin'
+          : null
       : clinicAdminSession
         ? 'clinic-admin'
         : openGymAdminSession
@@ -1124,7 +1136,7 @@ function UnifiedApp({
               <AdminTabBar
                 activeTab={openGymAdminTab}
                 onSelectTab={setOpenGymAdminTab}
-                onRefresh={refreshOpenGymDashboard}
+                onRefresh={() => refreshOpenGymDashboard(selectedOpenGymSessionId)}
                 refreshing={loadingOpenGymDash}
                 tabs={[
                   {
@@ -1192,6 +1204,7 @@ function UnifiedApp({
                 <OpenGymAdminLotteryTab
                   store={openGymStore}
                   data={openGymDashboard}
+                  onSelectSession={setSelectedOpenGymSessionId}
                   onRefresh={refreshOpenGymDashboard}
                   onToast={showToast}
                 />

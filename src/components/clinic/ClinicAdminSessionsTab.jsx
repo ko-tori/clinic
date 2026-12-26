@@ -39,6 +39,7 @@ import {
   getDefaultSignupClosesAt,
   getNextAlternatingSessionDefaults,
   getSessionWindowState,
+  normalizePhone,
   playerLotteryWeight,
   toDateTimeLocalValue,
 } from '../../lib/clinicAlgorithms';
@@ -46,6 +47,15 @@ import PlayerSelector from '../PlayerSelector';
 import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
 import ClinicSchedule, { DEFAULT_CLINIC_SCHEDULE_TEMPLATE } from './ClinicSchedule';
 import { confirmDialog } from '../../lib/confirmDialog';
+
+const SIGNUP_STATUS_LABELS = {
+  confirmed: 'Confirmed',
+  lottery_pending: 'Intermediate Lottery',
+  selected: 'Selected (Intermediate)',
+  waitlisted: 'Waitlisted',
+  helper: 'Helper',
+  spectator: 'Spectator',
+};
 
 export default function AdminSessionsTab({
   store,
@@ -137,15 +147,23 @@ export default function AdminSessionsTab({
   const [addStatus, setAddStatus] = useState('confirmed');
   const [inspectingPlayer, setInspectingPlayer] = useState(null);
 
-  const signedUpPhones = useMemo(
-    () => new Set(signups.map((s) => s.player_phone)),
-    [signups]
-  );
+  const signupsByPhone = useMemo(() => {
+    const map = new Map();
+    for (const s of signups) {
+      if (s.player_phone) {
+        map.set(s.player_phone, s);
+        const norm = normalizePhone(s.player_phone);
+        if (norm) map.set(norm, s);
+      }
+    }
+    return map;
+  }, [signups]);
 
-  const availableExistingPlayers = useMemo(
-    () => players.filter((p) => !signedUpPhones.has(p.phone)),
-    [players, signedUpPhones]
-  );
+  const existingSignupForForm = useMemo(() => {
+    const lookupKey = addExistingPhone || normalizePhone(addPhone);
+    if (!lookupKey) return null;
+    return signupsByPhone.get(lookupKey) || signupsByPhone.get(normalizePhone(lookupKey)) || null;
+  }, [addExistingPhone, addPhone, signupsByPhone]);
 
   const stats = useMemo(() => {
     const confirmed = signups.filter((s) => s.status === 'confirmed');
@@ -434,6 +452,27 @@ export default function AdminSessionsTab({
         phone = found.phone;
         skillLevel = found.skill_level;
       }
+    }
+
+    if (existingSignupForForm) {
+      const displayName = name || existingSignupForForm.player?.name || formatPhone(existingSignupForForm.player_phone);
+      const maxWaitlistOrder = stats.waitlisted.reduce(
+        (max, item) => Math.max(max, Number(item.waitlist_order) || 0),
+        0
+      );
+      const nextWaitlistOrder =
+        addStatus === 'waitlisted'
+          ? existingSignupForForm.waitlist_order || maxWaitlistOrder + 1
+          : null;
+
+      await runAction(async () => {
+        await store.updateSignupStatus(existingSignupForForm.id, addStatus, nextWaitlistOrder);
+        setAddExistingPhone('');
+        setAddName('');
+        setAddPhone('');
+        setShowAddPlayer(false);
+      }, `Updated ${displayName}'s status to ${SIGNUP_STATUS_LABELS[addStatus] || addStatus}.`);
+      return;
     }
 
     await runAction(async () => {
@@ -881,7 +920,7 @@ export default function AdminSessionsTab({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  Add Player
+                  Add / Edit Player
                 </button>
 
                 {(stats.confirmed.length > 0 || stats.selected.length > 0) && (
@@ -1179,22 +1218,32 @@ export default function AdminSessionsTab({
               </form>
             )}
 
-            {/* Manual Add Player Form */}
+            {/* Manual Add / Edit Player Form */}
             {showAddPlayer && (
               <form
                 onSubmit={handleManualAdd}
                 className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 space-y-3"
               >
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Manually Add Player to Session
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    {existingSignupForForm ? 'Edit Signed-Up Player' : 'Add or Edit Player in Session'}
+                  </h3>
+                  {existingSignupForForm && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-cyan-200">
+                      Already signed up — current status:{' '}
+                      <strong className="font-semibold">
+                        {SIGNUP_STATUS_LABELS[existingSignupForForm.status] || existingSignupForForm.status}
+                      </strong>
+                    </span>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div className="sm:col-span-2">
                     <label className="block text-xs text-slate-400 mb-1">
                       Existing Player (optional)
                     </label>
                     <PlayerSelector
-                      players={availableExistingPlayers}
+                      players={players}
                       value={players.find((item) => item.phone === addExistingPhone) || null}
                       onChange={(p) => {
                         if (p) {
@@ -1202,13 +1251,19 @@ export default function AdminSessionsTab({
                           setAddName(p.name);
                           setAddPhone(p.phone);
                           setAddSkillLevel(p.skill_level);
+                          const existing =
+                            signupsByPhone.get(p.phone) ||
+                            signupsByPhone.get(normalizePhone(p.phone));
+                          if (existing) {
+                            setAddStatus(existing.status);
+                          }
                         } else {
                           setAddExistingPhone('');
                           setAddName('');
                           setAddPhone('');
                         }
                       }}
-                      placeholder="Search existing player by name or phone..."
+                      placeholder="Search player by name or phone (new or already signed up)..."
                     />
                   </div>
 
@@ -1264,7 +1319,7 @@ export default function AdminSessionsTab({
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  {!addExistingPhone && (
+                  {!(addExistingPhone || existingSignupForForm) && (
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-slate-400">New Player Level:</span>
                       <select
@@ -1287,10 +1342,15 @@ export default function AdminSessionsTab({
                     </button>
                     <button
                       type="submit"
-                      disabled={busy}
-                      className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                      disabled={
+                        busy ||
+                        Boolean(
+                          existingSignupForForm && existingSignupForForm.status === addStatus
+                        )
+                      }
+                      className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
                     >
-                      Add to Roster
+                      {existingSignupForForm ? 'Update Status' : 'Add Player'}
                     </button>
                   </div>
                 </div>

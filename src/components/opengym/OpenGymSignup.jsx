@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Users,
   CheckCircle2,
@@ -56,8 +56,21 @@ function getTeamScoreText(teamNumber) {
   return TEAM_SCORE_TEXT[Math.max(0, (Number(teamNumber) || 1) - 1) % TEAM_SCORE_TEXT.length];
 }
 
+function formatChipDate(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 export default function PublicSignup({ store, clinicStore, playerSession, onNavigate }) {
   const [state, setState] = useState(null);
+  const [selectedSessionId, setSelectedSessionId] = useState(null);
+  const selectedSessionIdRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [primaryName, setPrimaryName] = useState('');
@@ -80,19 +93,43 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   const [liveGame, setLiveGame] = useState(null);
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
 
-  const loadState = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await store.getPublicState();
-      setState(data);
-      setLiveGame(data?.live_game || null);
-    } catch (err) {
-      setError(err.message || 'Failed to load open gym status.');
-    } finally {
-      setLoading(false);
-    }
-  }, [store]);
+  const loadState = useCallback(
+    async (overrideSessionId) => {
+      const targetId =
+        overrideSessionId !== undefined ? overrideSessionId : selectedSessionIdRef.current;
+      setLoading(true);
+      setError('');
+      try {
+        const data = await store.getPublicState(targetId);
+        setState(data);
+        setLiveGame(data?.live_game || null);
+        const resolvedId = data?.session?.id || null;
+        selectedSessionIdRef.current = resolvedId;
+        setSelectedSessionId(resolvedId);
+      } catch (err) {
+        setError(err.message || 'Failed to load open gym status.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [store]
+  );
+
+  const handleSelectSession = useCallback(
+    (sessionId) => {
+      if (!sessionId || sessionId === selectedSessionIdRef.current) return;
+      selectedSessionIdRef.current = sessionId;
+      setSelectedSessionId(sessionId);
+      setResult(null);
+      setWithdrawResult(null);
+      setError('');
+      setLateWithdrawConfirm(null);
+      setPendingGuestWarning(false);
+      setScoreboardOpen(false);
+      loadState(sessionId);
+    },
+    [loadState]
+  );
 
   useEffect(() => {
     loadState();
@@ -339,6 +376,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
   };
 
   const session = state?.session;
+  const activeSessions = state?.active_sessions || [];
   const publicVisibility = session?.public_visibility || 'hidden';
   const resultsVisible = Boolean(
     session?.lottery_drawn_at &&
@@ -408,6 +446,63 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
+      {/* Live Session Switcher Chips (hidden when 0 or 1 active session) */}
+      {activeSessions.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Live Open Gym sessions"
+          className="flex flex-wrap items-center gap-2"
+        >
+          {activeSessions.map((s) => {
+            const isSelected = s.id === (selectedSessionId || session?.id);
+            const chipVis = s.public_visibility || 'hidden';
+            const chipResultsVisible = Boolean(
+              s.lottery_drawn_at && (chipVis === 'roster' || chipVis === 'teams')
+            );
+            const chipScheduled =
+              !s.is_open &&
+              s.raw_is_open !== false &&
+              Boolean(s.signup_opens_at) &&
+              new Date(s.signup_opens_at).getTime() > Date.now();
+
+            return (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => handleSelectSession(s.id)}
+                className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  isSelected
+                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 shadow-sm shadow-emerald-500/15'
+                    : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                }`}
+              >
+                {s.is_open ? (
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                ) : chipScheduled ? (
+                  <Clock className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                ) : chipResultsVisible ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                ) : (
+                  <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                )}
+                <span>{formatChipDate(s.session_date)}</span>
+                {s.title && (
+                  <span
+                    className={`font-normal ${
+                      isSelected ? 'text-emerald-200/80' : 'text-slate-400'
+                    }`}
+                  >
+                    · {s.title}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Session Header Card */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -478,7 +573,7 @@ export default function PublicSignup({ store, clinicStore, playerSession, onNavi
 
             <button
               type="button"
-              onClick={loadState}
+              onClick={() => loadState()}
               className="rounded-lg border border-slate-700 bg-slate-800/80 p-2 text-slate-300 hover:bg-slate-700 transition"
               title="Refresh"
             >

@@ -23,6 +23,7 @@ import {
   BookOpen,
   Gamepad2,
   ChevronDown,
+  X,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -57,6 +58,17 @@ export default function PublicSignup({
   // Logged-in player info
   const [loggedInProfile, setLoggedInProfile] = useState(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
+
+  // Spectator policy modal
+  const [spectatorPolicyOpen, setSpectatorPolicyOpen] = useState(false);
+  useEffect(() => {
+    if (!spectatorPolicyOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSpectatorPolicyOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [spectatorPolicyOpen]);
 
   // Optional Intermediate groupmates selected via PlayerSelector (up to 3 -> 4 total)
   const [groupmates, setGroupmates] = useState([]);
@@ -589,6 +601,17 @@ export default function PublicSignup({
                 )}
               </div>
             )}
+
+            <div className="mt-3">
+              <button
+                type="button"
+                onClick={() => setSpectatorPolicyOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 hover:border-cyan-400/50 transition cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5 text-cyan-400" />
+                Spectator Policy
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -1040,6 +1063,82 @@ export default function PublicSignup({
               ? 'The Intermediate lottery has been drawn for this clinic. Check the roster below!'
               : 'Sign-ups are closed for this session. Check back once lottery results are posted or when the next week opens.'}
           </p>
+
+          {session && (
+            playerSession ? (
+              activeSignupForLoggedIn ? (
+                activeSignupForLoggedIn.status === 'spectator' && (
+                  <p className="pt-3 text-xs font-medium text-emerald-300 inline-flex items-center justify-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    You&apos;re signed up as a spectator for this clinic.
+                  </p>
+                )
+              ) : (
+                <div className="border-t border-slate-800 pt-4 mt-4 space-y-3">
+                  <p className="text-xs text-slate-400">
+                    Want to watch? You can still sign up as a spectator.
+                  </p>
+                  {loadingProfile && !loggedInPlayer ? (
+                    <div className="inline-flex items-center justify-center gap-2 text-xs text-slate-400">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      Loading your account...
+                    </div>
+                  ) : !loggedInPlayer?.name ? (
+                    <div className="max-w-md mx-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="relative flex-1">
+                        <User className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          required
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="Full Name"
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => submitSignup(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 transition shrink-0"
+                      >
+                        <Eye className="w-4 h-4 text-cyan-400" />
+                        {submitting ? 'Signing Up...' : 'Sign Up as Spectator'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => submitSignup(true)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 transition"
+                    >
+                      <Eye className="w-4 h-4 text-cyan-400" />
+                      {submitting ? 'Signing Up...' : 'Sign Up as Spectator'}
+                    </button>
+                  )}
+                </div>
+              )
+            ) : (
+              <div className="border-t border-slate-800 pt-4 mt-4 space-y-3">
+                <p className="text-xs text-slate-400">
+                  Want to watch? Log in to sign up as a spectator.
+                </p>
+                <a
+                  href="./login/"
+                  onClick={(e) => {
+                    if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    onNavigate('login');
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 transition"
+                >
+                  <LogIn className="w-4 h-4 text-cyan-400" />
+                  Log In to Spectate
+                </a>
+              </div>
+            )
+          )}
         </div>
       )}
 
@@ -1178,6 +1277,51 @@ export default function PublicSignup({
                 </span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {spectatorPolicyOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4"
+          onClick={() => setSpectatorPolicyOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="spectator-policy-title"
+            className="max-w-md w-full rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2
+                id="spectator-policy-title"
+                className="text-base font-semibold text-white flex items-center gap-2"
+              >
+                <Eye className="w-5 h-5 text-cyan-400 shrink-0" />
+                Spectator Policy
+              </h2>
+              <button
+                type="button"
+                aria-label="Close spectator policy"
+                onClick={() => setSpectatorPolicyOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Spectators will be allowed to practice with a ball as long as they do not disrupt. Spectators should not have an expectation of participating in the drills no matter how many people are signed up. I may allow spectators to play a bit between drills depending on schedule, but don&apos;t count on it.
+            </p>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setSpectatorPolicyOpen(false)}
+                className="rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

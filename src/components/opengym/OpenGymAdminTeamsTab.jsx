@@ -1656,8 +1656,8 @@ export default function AdminTeamsTab({
                       disabled={!m.ready}
                       title={
                         !m.ready
-                          ? 'Record R1 and R2 results first to unlock this matchup'
-                          : `${m.label} (first to ${m.defaultWinningScore})`
+                          ? m.lockedReason || 'Record R1 and R2 results first to unlock this matchup'
+                          : `${m.label}${m.subtitle ? ` (${m.subtitle})` : ''} (first to ${m.defaultWinningScore})`
                       }
                       onClick={() => {
                         if (!m.ready) return;

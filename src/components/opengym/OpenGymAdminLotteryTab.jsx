@@ -149,6 +149,69 @@ function MobileRowActionMenu({ actions = [], disabled = false }) {
   );
 }
 
+const WORKFLOW_STEPS = [
+  { id: 'lottery', label: '1. Lottery', phaseIndex: 0 },
+  { id: 'teams', label: '2. Teams', phaseIndex: 1 },
+  { id: 'scoring', label: '3. Scoring', phaseIndex: 2 },
+];
+
+function WorkflowSteps({ currentPhaseIndex, effectiveStage, onSelectStage }) {
+  return (
+    <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold shrink-0 whitespace-nowrap flex-wrap">
+      {WORKFLOW_STEPS.map((step, idx) => {
+        const isLocked = step.phaseIndex > currentPhaseIndex;
+        const isViewing = effectiveStage === step.id;
+        const isCompleted = step.phaseIndex < currentPhaseIndex;
+        const isCurrentPhase = step.phaseIndex === currentPhaseIndex;
+
+        const cls = isViewing
+          ? step.id === 'scoring'
+            ? 'border-emerald-400/70 bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-400/40'
+            : 'border-cyan-400/70 bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/40'
+          : isCompleted
+            ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 hover:border-emerald-400/60 cursor-pointer'
+            : isCurrentPhase
+              ? step.id === 'scoring'
+                ? 'border-emerald-400/50 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 cursor-pointer'
+                : 'border-cyan-400/50 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 cursor-pointer'
+              : 'border-slate-700 bg-slate-950 text-slate-500 cursor-not-allowed opacity-70';
+
+        const title = isLocked
+          ? 'Advance the session phase to unlock this step'
+          : isViewing
+            ? isCurrentPhase
+              ? 'Current session phase'
+              : 'Viewing previous step (session phase unchanged)'
+            : isCurrentPhase
+              ? 'Return to current session phase'
+              : 'View this step without changing the session phase';
+
+        return (
+          <React.Fragment key={step.id}>
+            {idx > 0 && <ArrowRight className="w-3 h-3 text-slate-600 shrink-0" />}
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={() => {
+                if (!isLocked) onSelectStage(step.id);
+              }}
+              aria-current={isViewing ? 'step' : undefined}
+              title={title}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 transition ${cls}`}
+            >
+              {isCompleted && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+              {isCurrentPhase && !isViewing && (
+                <span className="h-1.5 w-1.5 rounded-full bg-current shrink-0" />
+              )}
+              <span>{step.label}</span>
+            </button>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
 function MobileWorkflowNav({
   publicVisibility,
   busy,
@@ -164,11 +227,12 @@ function MobileWorkflowNav({
         <button
           type="button"
           disabled={busy}
+          title="Hide lottery results on the sign-up page"
           onClick={onBackToLottery}
-          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition whitespace-nowrap"
         >
-          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-          <span>Lottery</span>
+          <ArrowLeft className="w-3 h-3 shrink-0" />
+          <span>Hide Roster</span>
         </button>
       )}
 
@@ -176,11 +240,12 @@ function MobileWorkflowNav({
         <button
           type="button"
           disabled={busy}
+          title="Hide teams on the sign-up page"
           onClick={onBackToTeams}
-          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
+          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition whitespace-nowrap"
         >
-          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-          <span>Teams</span>
+          <ArrowLeft className="w-3 h-3 shrink-0" />
+          <span>Hide Teams</span>
         </button>
       )}
 
@@ -188,11 +253,12 @@ function MobileWorkflowNav({
         <button
           type="button"
           disabled={busy}
+          title="Publish lottery results to the sign-up page"
           onClick={onConfirmShowLottery}
-          className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-sm shadow-cyan-500/20"
+          className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-sm shadow-cyan-500/20 whitespace-nowrap"
         >
-          <span>Teams</span>
-          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+          <span>Show Roster</span>
+          <ArrowRight className="w-3 h-3 shrink-0" />
         </button>
       )}
 
@@ -203,13 +269,13 @@ function MobileWorkflowNav({
           title={
             !hasAssignedTeams
               ? 'Assign or autobalance teams first'
-              : 'Publish teams and open Scoring'
+              : 'Publish teams to the sign-up page and open Scoring'
           }
           onClick={onConfirmShowTeams}
-          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm shadow-emerald-500/20"
+          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm shadow-emerald-500/20 whitespace-nowrap"
         >
-          <span>Scoring</span>
-          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+          <span>Show Teams</span>
+          <ArrowRight className="w-3 h-3 shrink-0" />
         </button>
       )}
     </div>
@@ -219,6 +285,7 @@ function MobileWorkflowNav({
 export default function AdminLotteryTab({
   store,
   data,
+  onSelectSession,
   onRefresh,
   onToast,
 }) {
@@ -274,11 +341,35 @@ export default function AdminLotteryTab({
     [players, signedUpPhones]
   );
 
+  const liveSessions = useMemo(
+    () => sessions.filter((s) => s.is_active),
+    [sessions]
+  );
+
   const windowState = getSessionWindowState(activeSession);
   const isEffectivelyOpen = windowState === 'open';
   const publicVisibility = activeSession?.public_visibility || 'hidden';
   const hasDrawn = Boolean(activeSession?.lottery_drawn_at);
   const isLotteryStage = !hasDrawn || publicVisibility === 'hidden';
+  const currentPhase = isLotteryStage
+    ? 'lottery'
+    : publicVisibility === 'roster'
+      ? 'teams'
+      : 'scoring';
+  const currentPhaseIndex =
+    currentPhase === 'lottery' ? 0 : currentPhase === 'teams' ? 1 : 2;
+  const [viewingStage, setViewingStage] = useState(currentPhase);
+
+  useEffect(() => {
+    setViewingStage(currentPhase);
+  }, [currentPhase, activeSession?.id]);
+
+  const effectiveStage =
+    (viewingStage === 'scoring' && currentPhaseIndex < 2) ||
+    (viewingStage === 'teams' && currentPhaseIndex < 1)
+      ? currentPhase
+      : viewingStage;
+
   const isDesktopViewport = () =>
     typeof window !== 'undefined' && window.innerWidth >= 640;
   const [sessionPanelOpen, setSessionPanelOpen] = useState(
@@ -483,35 +574,50 @@ export default function AdminLotteryTab({
     setNewClosesAt(win.closesLocal);
   };
 
-  const handleCreateSession = async (e) => {
-    e.preventDefault();
+  const createSession = async (activate = true) => {
     const opensISO = fromDateTimeLocalValue(newOpensAt);
     const closesISO = fromDateTimeLocalValue(newClosesAt);
     if (opensISO && closesISO && new Date(closesISO) <= new Date(opensISO)) {
       onToast('Close time must be after open time.', 'error');
       return;
     }
-    await runAction(
-      () =>
-        store.createNewSession({
-          title: newTitle.trim() || 'Thursday Open Gym',
-          sessionDate: newDate,
-          eventTime: newEventTime.trim() || '7:00-10:15pm',
-          location: newLocation.trim() || 'CCUC Chinatown',
-          capacity: Number(newCapacity) || 32,
-          isOpen: true,
-          signupOpensAt: opensISO,
-          signupClosesAt: closesISO,
-        }),
-      'New open gym session created with sign-up window.'
-    );
-    setShowNewForm(false);
-    setNewTitle('');
-    const nextThu = getFollowingThursdayISO(newDate);
-    const nextWin = getDefaultSignupWindow(nextThu);
-    setNewDate(nextThu);
-    setNewOpensAt(nextWin.opensLocal);
-    setNewClosesAt(nextWin.closesLocal);
+    setBusy(true);
+    try {
+      const created = await store.createNewSession({
+        title: newTitle.trim() || 'Thursday Open Gym',
+        sessionDate: newDate,
+        eventTime: newEventTime.trim() || '7:00-10:15pm',
+        location: newLocation.trim() || 'CCUC Chinatown',
+        capacity: Number(newCapacity) || 32,
+        isOpen: true,
+        isActive: activate,
+        signupOpensAt: opensISO,
+        signupClosesAt: closesISO,
+      });
+      onSelectSession?.(created.id);
+      await onRefresh(created.id);
+      onToast(
+        activate
+          ? 'New open gym session created and set live.'
+          : 'New open gym session created (not live yet).'
+      );
+      setShowNewForm(false);
+      setNewTitle('');
+      const nextThu = getFollowingThursdayISO(newDate);
+      const nextWin = getDefaultSignupWindow(nextThu);
+      setNewDate(nextThu);
+      setNewOpensAt(nextWin.opensLocal);
+      setNewClosesAt(nextWin.closesLocal);
+    } catch (err) {
+      onToast(err.message || 'Action failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateSession = async (e) => {
+    e.preventDefault();
+    await createSession(true);
   };
 
   const handleSaveWindow = async (e) => {
@@ -640,42 +746,12 @@ export default function AdminLotteryTab({
       {/* Desktop Session Workflow Controls */}
       {activeSession && hasDrawn && (
         <div className="hidden sm:flex rounded-xl border border-cyan-500/30 bg-slate-900/90 px-4 py-2.5 items-center justify-between gap-2 overflow-x-auto flex-nowrap shadow-lg shadow-cyan-950/20">
-          {/* Compact 3-Step Indicator */}
-          <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold shrink-0 whitespace-nowrap">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 ${
-                publicVisibility === 'hidden'
-                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-                  : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
-              }`}
-            >
-              {publicVisibility !== 'hidden' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-              1. Lottery
-            </span>
-            <ArrowRight className="w-3 h-3 text-slate-600 shrink-0" />
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 ${
-                publicVisibility === 'roster'
-                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-                  : publicVisibility === 'teams'
-                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-700 bg-slate-950 text-slate-400'
-              }`}
-            >
-              {publicVisibility === 'teams' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-              2. Teams
-            </span>
-            <ArrowRight className="w-3 h-3 text-slate-600 shrink-0" />
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1 ${
-                publicVisibility === 'teams'
-                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                  : 'border-slate-700 bg-slate-950 text-slate-400'
-              }`}
-            >
-              3. Scoring
-            </span>
-          </div>
+          {/* Interactive 3-Step Indicator (click any unlocked step without changing phase) */}
+          <WorkflowSteps
+            currentPhaseIndex={currentPhaseIndex}
+            effectiveStage={effectiveStage}
+            onSelectStage={setViewingStage}
+          />
 
           {/* Stage Transition Buttons */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap">
@@ -763,6 +839,18 @@ export default function AdminLotteryTab({
                   {activeSession.title} ({formatSessionDate(activeSession.session_date)})
                 </span>
               )}
+              {activeSession && (
+                activeSession.is_active ? (
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    Live{liveSessions.length > 1 ? ` (${liveSessions.length} active)` : ''}
+                  </span>
+                ) : (
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-400">
+                    Not Live
+                  </span>
+                )
+              )}
               {windowState === 'open' ? (
                 <span className="hidden sm:inline-block rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                   Form Open
@@ -820,26 +908,81 @@ export default function AdminLotteryTab({
 
         {sessionPanelOpen && (
           <div className="px-4 pb-4 pt-3 sm:px-5 sm:pb-5 border-t border-slate-800/80 space-y-4">
+            {/* Mobile Workflow Steps inside Collapsible Active Session */}
+            {activeSession && hasDrawn && (
+              <div className="sm:hidden pb-3 border-b border-slate-800/80 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span>Workflow Steps</span>
+                  {effectiveStage !== currentPhase && (
+                    <span className="text-[10px] normal-case font-medium text-cyan-300">
+                      Viewing earlier step
+                    </span>
+                  )}
+                </div>
+                <WorkflowSteps
+                  currentPhaseIndex={currentPhaseIndex}
+                  effectiveStage={effectiveStage}
+                  onSelectStage={setViewingStage}
+                />
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
               <select
                 value={activeSession?.id || ''}
                 disabled={busy}
-                onChange={(e) =>
-                  runAction(
-                    () => store.setActiveSession(e.target.value),
-                    'Switched active session.'
-                  )
-                }
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  onSelectSession?.(nextId);
+                  onRefresh(nextId);
+                }}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-medium text-white focus:border-cyan-500 focus:outline-none"
               >
                 {sessions.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.title} ({formatSessionDate(s.session_date)})
+                    {s.is_active ? ' ★ Live' : ''}
                   </option>
                 ))}
               </select>
+
+              {activeSession && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction(
+                      () =>
+                        store.toggleSessionActive(
+                          activeSession.id,
+                          !activeSession.is_active
+                        ),
+                      activeSession.is_active
+                        ? `Removed "${activeSession.title}" from the public sign-up page.`
+                        : `Set "${activeSession.title}" live on the public sign-up page.`
+                    )
+                  }
+                  title={
+                    activeSession.is_active
+                      ? 'Click to remove this session from the public sign-up page'
+                      : 'Show this session on the public sign-up page (multiple sessions can be live at once)'
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                    activeSession.is_active
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:border-amber-500/40 hover:bg-amber-500/15 hover:text-amber-200'
+                      : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-emerald-500/40 hover:bg-emerald-500/15 hover:text-emerald-200'
+                  }`}
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 ${
+                      activeSession.is_active ? 'fill-current' : ''
+                    }`}
+                  />
+                  {activeSession.is_active ? 'Live (Unset)' : 'Set Live'}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -908,10 +1051,17 @@ export default function AdminLotteryTab({
                         tone: 'danger',
                       })
                     ) {
-                      runAction(
-                        () => store.deleteSession(activeSession.id),
-                        `Deleted session "${activeSession.title}".`
-                      );
+                      setBusy(true);
+                      try {
+                        await store.deleteSession(activeSession.id);
+                        onSelectSession?.(null);
+                        await onRefresh(null);
+                        onToast(`Deleted session "${activeSession.title}".`);
+                      } catch (err) {
+                        onToast(err.message || 'Action failed.', 'error');
+                      } finally {
+                        setBusy(false);
+                      }
                     }
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition"
@@ -1103,7 +1253,7 @@ export default function AdminLotteryTab({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
               <div>
                 <label className="block text-xs text-slate-400 mb-1">
                   Sign-Ups Open (default Tue 10:00 AM)
@@ -1126,12 +1276,24 @@ export default function AdminLotteryTab({
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-cyan-500 focus:outline-none"
                 />
               </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={(e) => {
+                  if (e.currentTarget.form?.reportValidity()) createSession(false);
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-1.5 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50 transition"
+              >
+                Create (Don&apos;t Activate)
+              </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition"
+                className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
               >
-                Create Session
+                Create &amp; Activate
               </button>
             </div>
           </form>
@@ -1165,8 +1327,8 @@ export default function AdminLotteryTab({
         )}
       </div>
 
-      {/* Stage 2: Team Creation UI (when roster is public) */}
-      {hasDrawn && publicVisibility === 'roster' ? (
+      {/* Stage 2: Team Creation UI */}
+      {hasDrawn && effectiveStage === 'teams' ? (
         <OpenGymAdminTeamsTab
           store={store}
           data={data}
@@ -1174,8 +1336,8 @@ export default function AdminLotteryTab({
           onToast={onToast}
           view="teams"
         />
-      ) : hasDrawn && publicVisibility === 'teams' ? (
-        /* Stage 3: Scoring UI (when teams are public) */
+      ) : hasDrawn && effectiveStage === 'scoring' ? (
+        /* Stage 3: Scoring UI */
         <OpenGymAdminTeamsTab
           store={store}
           data={data}

@@ -84,10 +84,21 @@ export function createStore() {
   return {
     isDemo: false,
 
-    async getPublicState() {
-      const { data, error } = await supabase.rpc('get_public_opengym_state');
+    async getPublicState(sessionId = null) {
+      const { data, error } = await supabase.rpc(
+        'get_public_opengym_state',
+        sessionId ? { p_session_id: sessionId } : {}
+      );
       if (error) throw error;
-      return data || { session: null, signup_count: 0, selected_players: [], waitlisted_players: [] };
+      return (
+        data || {
+          session: null,
+          active_sessions: [],
+          signup_count: 0,
+          selected_players: [],
+          waitlisted_players: [],
+        }
+      );
     },
 
     async listRegisteredPlayers() {
@@ -219,7 +230,7 @@ export function createStore() {
       if (error) throw error;
     },
 
-    async loadAdminDashboard() {
+    async loadAdminDashboard(selectedSessionId = null) {
       // Ensure any active session whose signup_closes_at has passed is auto-drawn first
       try {
         await supabase.rpc('get_public_opengym_state');
@@ -271,7 +282,11 @@ export function createStore() {
         }
       }
 
-      const activeSession = sessions.find((s) => s.is_active) || sessions[0] || null;
+      const activeSession =
+        (selectedSessionId && sessions.find((s) => s.id === selectedSessionId)) ||
+        sessions.find((s) => s.is_active) ||
+        sessions[0] ||
+        null;
 
       // Chronologically newest-first team assignments from sessions prior to activeSession
       const pastTeamHistory = activeSession
@@ -502,14 +517,10 @@ export function createStore() {
       location = 'CCUC Chinatown',
       capacity = DEFAULT_CAPACITY,
       isOpen = true,
+      isActive = true,
       signupOpensAt = null,
       signupClosesAt = null,
     }) {
-      await supabase
-        .from('opengym_sessions')
-        .update({ is_active: false, is_open: false })
-        .eq('is_active', true);
-
       const { data, error } = await supabase
         .from('opengym_sessions')
         .insert({
@@ -518,7 +529,7 @@ export function createStore() {
           event_time: eventTime || '7:00-10:15pm',
           location: location || 'CCUC Chinatown',
           is_open: isOpen,
-          is_active: true,
+          is_active: Boolean(isActive),
           capacity: Number(capacity) || DEFAULT_CAPACITY,
           signup_opens_at: signupOpensAt,
           signup_closes_at: signupClosesAt,
@@ -534,13 +545,14 @@ export function createStore() {
         targetType: 'session',
         targetId: data.id,
         targetLabel: label,
-        summary: `Created Open Gym session "${label}" (capacity ${data.capacity})`,
+        summary: `Created Open Gym session "${label}" (capacity ${data.capacity}${data.is_active ? ', live' : ', not live'})`,
         metadata: {
           session_date: data.session_date,
           event_time: data.event_time,
           location: data.location,
           capacity: data.capacity,
           is_open: data.is_open,
+          is_active: data.is_active,
         },
       });
 
@@ -548,7 +560,7 @@ export function createStore() {
         Boolean(data.is_open) &&
         (!data.signup_opens_at || new Date(data.signup_opens_at).getTime() <= Date.now()) &&
         (!data.signup_closes_at || new Date(data.signup_closes_at).getTime() > Date.now());
-      if (opensNow) {
+      if (Boolean(data.is_active) && opensNow) {
         dispatchPushNotification({
           type: 'opengym_signup',
           sessionId: data.id,
@@ -560,31 +572,35 @@ export function createStore() {
       return data;
     },
 
-    async setActiveSession(sessionId) {
+    async toggleSessionActive(sessionId, isActive) {
+      const nextActive = Boolean(isActive);
       const { data: sess } = await supabase
         .from('opengym_sessions')
         .select('title, session_date, is_open, signup_opens_at, signup_closes_at')
         .eq('id', sessionId)
         .maybeSingle();
 
-      await supabase.from('opengym_sessions').update({ is_active: false }).neq('id', sessionId);
       const { error } = await supabase
         .from('opengym_sessions')
-        .update({ is_active: true })
+        .update({ is_active: nextActive })
         .eq('id', sessionId);
       if (error) throw error;
 
       const label = sess ? `${sess.title} (${sess.session_date})` : sessionId;
       await logAudit({
         category: 'session',
-        action: 'session.set_active',
+        action: nextActive ? 'session.set_live' : 'session.unset_live',
         targetType: 'session',
         targetId: sessionId,
         targetLabel: label,
-        summary: `Set "${label}" as the active Open Gym session`,
+        summary: nextActive
+          ? `Set "${label}" live on the Open Gym sign-up page`
+          : `Removed "${label}" from the Open Gym sign-up page`,
+        metadata: { is_active: nextActive },
       });
 
       const isNowOpen =
+        nextActive &&
         Boolean(sess?.is_open) &&
         (!sess?.signup_opens_at || new Date(sess.signup_opens_at).getTime() <= Date.now()) &&
         (!sess?.signup_closes_at || new Date(sess.signup_closes_at).getTime() > Date.now());
@@ -597,6 +613,10 @@ export function createStore() {
           eventKey: `opengym_signup:${sessionId}`,
         });
       }
+    },
+
+    async setActiveSession(sessionId) {
+      return this.toggleSessionActive(sessionId, true);
     },
 
     async deleteSession(sessionId) {
@@ -624,16 +644,23 @@ export function createStore() {
       });
 
       if (target?.is_active) {
-        const { data: nextSessions } = await supabase
+        const { data: remainingLive } = await supabase
           .from('opengym_sessions')
           .select('id')
-          .order('session_date', { ascending: false })
+          .eq('is_active', true)
           .limit(1);
-        if (nextSessions?.[0]?.id) {
-          await supabase
+        if (!remainingLive?.length) {
+          const { data: nextSessions } = await supabase
             .from('opengym_sessions')
-            .update({ is_active: true })
-            .eq('id', nextSessions[0].id);
+            .select('id')
+            .order('session_date', { ascending: false })
+            .limit(1);
+          if (nextSessions?.[0]?.id) {
+            await supabase
+              .from('opengym_sessions')
+              .update({ is_active: true })
+              .eq('id', nextSessions[0].id);
+          }
         }
       }
     },
