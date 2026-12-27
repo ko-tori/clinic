@@ -231,18 +231,19 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // Enrich session title/date from DB if not provided
-    if (sessionId && (!sessionTitle || !sessionDate)) {
+    // Verify session is live (is_active) and enrich title/date from DB
+    if (sessionId) {
       const table = type.startsWith("opengym") ? "opengym_sessions" : "clinic_sessions";
       const { data: sess } = await serviceClient
         .from(table)
-        .select("title, session_date")
+        .select("title, session_date, is_active")
         .eq("id", sessionId)
         .maybeSingle();
-      if (sess) {
-        sessionTitle = sessionTitle || sess.title || "";
-        sessionDate = sessionDate || sess.session_date || "";
+      if (!sess || !sess.is_active) {
+        return jsonResponse({ ok: true, skipped: true, reason: "session_not_live" });
       }
+      sessionTitle = sessionTitle || sess.title || "";
+      sessionDate = sessionDate || sess.session_date || "";
     }
 
     const { data: targets, error: targetsErr } = await serviceClient.rpc(

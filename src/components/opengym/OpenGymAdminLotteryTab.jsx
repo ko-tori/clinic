@@ -589,7 +589,7 @@ export default function AdminLotteryTab({
         eventTime: newEventTime.trim() || '7:00-10:15pm',
         location: newLocation.trim() || 'CCUC Chinatown',
         capacity: Number(newCapacity) || 32,
-        isOpen: true,
+        isOpen: Boolean(activate),
         isActive: activate,
         signupOpensAt: opensISO,
         signupClosesAt: closesISO,

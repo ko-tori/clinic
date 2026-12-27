@@ -31,6 +31,7 @@ import {
   formatDateTime,
   formatPhone,
   formatSessionDate,
+  getDropPenaltyStartsAt,
   isClinicSessionRunning,
   normalizePhone,
   playerLotteryWeight,
@@ -192,6 +193,21 @@ export default function PublicSignup({
     }, delay + 500);
     return () => clearTimeout(timer);
   }, [activeSessionIsOpen, activeSessionDrawnAt, activeSessionClosesAt, loadState]);
+
+  // Automatically refresh once the 24-hour penalty-free drop window ends so waitlist auto-fill updates live
+  const activeDropPenaltyStartsAt = getDropPenaltyStartsAt(state?.session);
+  const activeWaitlistAutoFilledAt = state?.session?.waitlist_auto_filled_at;
+  useEffect(() => {
+    if (activeWaitlistAutoFilledAt || !activeDropPenaltyStartsAt) return;
+    const penaltyMs = new Date(activeDropPenaltyStartsAt).getTime();
+    if (Number.isNaN(penaltyMs)) return;
+    const delay = penaltyMs - Date.now();
+    if (delay < 0 || delay > 24 * 60 * 60 * 1000) return;
+    const timer = setTimeout(() => {
+      loadState();
+    }, delay + 500);
+    return () => clearTimeout(timer);
+  }, [activeDropPenaltyStartsAt, activeWaitlistAutoFilledAt, loadState]);
 
   useEffect(() => {
     loadLoggedInProfile();
@@ -427,7 +443,12 @@ export default function PublicSignup({
     if (!state?.session?.id) return;
     const myStatus = state?.my_signup?.status;
     const isPlayingStatus = ['confirmed', 'selected', 'lottery_pending'].includes(myStatus);
-    if (!state.session.is_open && isPlayingStatus) {
+    const penaltyIso = getDropPenaltyStartsAt(state.session);
+    const penaltyMs = penaltyIso ? new Date(penaltyIso).getTime() : NaN;
+    const pastPenaltyCutoff = !Number.isNaN(penaltyMs)
+      ? Date.now() >= penaltyMs
+      : !state.session.is_open;
+    if (pastPenaltyCutoff && isPlayingStatus) {
       setLateWithdrawConfirm({ withdrawGroup });
       return;
     }
@@ -519,6 +540,16 @@ export default function PublicSignup({
     session.raw_is_open !== false &&
     Boolean(session.signup_opens_at) &&
     new Date(session.signup_opens_at).getTime() > Date.now();
+  const dropPenaltyStartsAtISO = getDropPenaltyStartsAt(session);
+  const dropPenaltyMs = dropPenaltyStartsAtISO
+    ? new Date(dropPenaltyStartsAtISO).getTime()
+    : NaN;
+  const isInGraceWindow =
+    Boolean(session) &&
+    !session.is_open &&
+    !isScheduledFuture &&
+    !Number.isNaN(dropPenaltyMs) &&
+    Date.now() < dropPenaltyMs;
 
   const clinicRunning =
     typeof isClinicRunningProp === 'boolean'
@@ -756,6 +787,15 @@ export default function PublicSignup({
                       {session.signup_closes_at
                         ? formatDateTime(session.signup_closes_at)
                         : 'Until closed'}
+                      {dropPenaltyStartsAtISO && (
+                        <>
+                          {' '}
+                          · Free drops until:{' '}
+                          <span className={isInGraceWindow ? 'text-emerald-300 font-medium' : 'text-slate-300'}>
+                            {formatDateTime(dropPenaltyStartsAtISO)}
+                          </span>
+                        </>
+                      )}
                     </span>
                   </div>
                 )}
@@ -851,8 +891,14 @@ export default function PublicSignup({
               }`}
             />
             <span>
-              <strong className="text-white">Drop Policy:</strong> Dropping as a playing spot
-              after sign-ups close adds <strong>+1 warning</strong>. Every player gets{' '}
+              <strong className="text-white">Drop Policy:</strong> Sign-ups close and the lottery
+              draws at <strong>12:00 PM Thursday</strong>
+              {session?.signup_closes_at ? ` (${formatDateTime(session.signup_closes_at)})` : ''},
+              followed by a <strong>24-hour penalty-free drop window</strong> until{' '}
+              <strong>12:00 PM Friday</strong>
+              {dropPenaltyStartsAtISO ? ` (${formatDateTime(dropPenaltyStartsAtISO)})` : ''}. At
+              that point, remaining spots are automatically filled from the waitlist and dropping a
+              playing spot adds <strong>+1 warning</strong>. Every player gets{' '}
               <strong>1 warning</strong> before an automatic{' '}
               <strong>1-month clinic ban</strong> on the next late drop (spectators and
               waitlisted players are exempt).
@@ -1521,7 +1567,23 @@ export default function PublicSignup({
 
       {/* Withdraw from Clinic Option (logged-in players when sign-ups are closed) */}
       {session && playerSession && !isSessionHost && !session.is_open && activeSignupForLoggedIn && (
-        <div className="rounded-2xl border border-slate-800/90 bg-slate-900/50 p-4">
+        <div
+          className={`rounded-2xl border p-4 space-y-2.5 ${
+            isInGraceWindow
+              ? 'border-emerald-500/35 bg-emerald-500/10'
+              : 'border-slate-800/90 bg-slate-900/50'
+          }`}
+        >
+          {isInGraceWindow && (
+            <p className="text-xs text-emerald-200 flex items-start gap-2">
+              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-emerald-300" />
+              <span>
+                <strong>24-hour penalty-free drop window</strong> open until{' '}
+                <strong>{formatDateTime(dropPenaltyStartsAtISO)}</strong> — no warning if you drop
+                now. Remaining spots fill from the waitlist at that time.
+              </span>
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-slate-400">
               Can&apos;t make it anymore? Withdraw your sign-up for this clinic.
@@ -1814,6 +1876,8 @@ export default function PublicSignup({
         blacklistThreshold={1}
         banDurationLabel="1-month"
         banNoun="clinic ban"
+        subtitleText={`The 24-hour penalty-free drop window for ${session?.title || 'Clinic'} has ended.`}
+        cutoffLabel="after the 24-hour drop window"
         onCancel={() => setLateWithdrawConfirm(null)}
         onConfirm={() => executeWithdraw(Boolean(lateWithdrawConfirm?.withdrawGroup))}
       />

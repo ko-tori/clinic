@@ -16,6 +16,7 @@ import {
   Inbox,
 } from 'lucide-react';
 import { formatDateTime } from '../lib/clinicAlgorithms';
+import MarkdownText from './MarkdownText';
 
 const AUDIENCE_LABELS = {
   all: 'All Users',
@@ -422,11 +423,17 @@ export default function FeedPage({
                       {item.title}
                     </h2>
 
-                    {item.body && (
-                      <p className="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
-                        {item.body}
-                      </p>
-                    )}
+                    {item.body &&
+                      (item.item_type === 'announcement' ? (
+                        <MarkdownText
+                          text={item.body}
+                          className="text-xs sm:text-sm text-slate-200 leading-relaxed"
+                        />
+                      ) : (
+                        <p className="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+                          {item.body}
+                        </p>
+                      ))}
 
                     {/* Original feedback quote for organizer replies */}
                     {item.item_type === 'feedback_reply' && item.meta?.original_message && (

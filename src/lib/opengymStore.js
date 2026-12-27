@@ -428,7 +428,7 @@ export function createStore() {
     async toggleSessionOpen(sessionId, isOpen) {
       const { data: current } = await supabase
         .from('opengym_sessions')
-        .select('title, session_date, signup_opens_at, signup_closes_at')
+        .select('title, session_date, is_active, signup_opens_at, signup_closes_at')
         .eq('id', sessionId)
         .single();
       const updates = { is_open: isOpen };
@@ -458,7 +458,7 @@ export function createStore() {
         metadata: updates,
       });
 
-      if (isOpen) {
+      if (isOpen && Boolean(current?.is_active)) {
         dispatchPushNotification({
           type: 'opengym_signup',
           sessionId,
@@ -472,7 +472,7 @@ export function createStore() {
     async updateSessionWindow(sessionId, { signupOpensAt, signupClosesAt }) {
       const { data: sess } = await supabase
         .from('opengym_sessions')
-        .select('title, session_date')
+        .select('title, session_date, is_active')
         .eq('id', sessionId)
         .maybeSingle();
       const { error } = await supabase
@@ -499,7 +499,7 @@ export function createStore() {
       const isNowOpen =
         (!signupOpensAt || new Date(signupOpensAt).getTime() <= Date.now()) &&
         (!signupClosesAt || new Date(signupClosesAt).getTime() > Date.now());
-      if (isNowOpen) {
+      if (isNowOpen && Boolean(sess?.is_active)) {
         dispatchPushNotification({
           type: 'opengym_signup',
           sessionId,
@@ -604,7 +604,7 @@ export function createStore() {
         Boolean(sess?.is_open) &&
         (!sess?.signup_opens_at || new Date(sess.signup_opens_at).getTime() <= Date.now()) &&
         (!sess?.signup_closes_at || new Date(sess.signup_closes_at).getTime() > Date.now());
-      if (isNowOpen) {
+      if (isNowOpen && Boolean(sess?.is_active)) {
         dispatchPushNotification({
           type: 'opengym_signup',
           sessionId,
@@ -642,27 +642,6 @@ export function createStore() {
         summary: `Deleted Open Gym session "${label}"`,
         metadata: target || {},
       });
-
-      if (target?.is_active) {
-        const { data: remainingLive } = await supabase
-          .from('opengym_sessions')
-          .select('id')
-          .eq('is_active', true)
-          .limit(1);
-        if (!remainingLive?.length) {
-          const { data: nextSessions } = await supabase
-            .from('opengym_sessions')
-            .select('id')
-            .order('session_date', { ascending: false })
-            .limit(1);
-          if (nextSessions?.[0]?.id) {
-            await supabase
-              .from('opengym_sessions')
-              .update({ is_active: true })
-              .eq('id', nextSessions[0].id);
-          }
-        }
-      }
     },
 
     async toggleGroupGuaranteed(groupId, isGuaranteed) {
@@ -897,7 +876,7 @@ export function createStore() {
       }
       const { data: sess } = await supabase
         .from('opengym_sessions')
-        .select('title, session_date, public_visibility')
+        .select('title, session_date, is_active, public_visibility')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -942,7 +921,7 @@ export function createStore() {
         metadata: { from_visibility: prev, public_visibility: visibility },
       });
 
-      if (prev === 'hidden' && (visibility === 'roster' || visibility === 'teams')) {
+      if (Boolean(sess?.is_active) && prev === 'hidden' && (visibility === 'roster' || visibility === 'teams')) {
         dispatchPushNotification({
           type: 'opengym_lottery_results',
           sessionId,

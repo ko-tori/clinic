@@ -38,6 +38,7 @@ import {
   fromDateTimeLocalValue,
   getAlternatingLevelForDate,
   getDefaultSignupClosesAt,
+  getDropPenaltyStartsAt,
   getNextAlternatingSessionDefaults,
   getSessionWindowState,
   normalizePhone,
@@ -534,6 +535,19 @@ export default function AdminSessionsTab({
     );
   };
 
+  const handleFillWaitlist = async () => {
+    if (!activeSession) return;
+    await runAction(async () => {
+      const res = await store.fillClinicWaitlist(activeSession.id);
+      const count = res?.promoted_count || 0;
+      onToast(
+        count > 0
+          ? `Promoted ${count} player${count === 1 ? '' : 's'} from the waitlist.`
+          : 'No eligible waitlisted players fit the remaining open spots.'
+      );
+    });
+  };
+
   const handleManualAdd = async (e) => {
     e.preventDefault();
     if (!activeSession) return;
@@ -930,6 +944,18 @@ export default function AdminSessionsTab({
                       {activeSession.signup_closes_at
                         ? formatDateTime(activeSession.signup_closes_at)
                         : 'Manual close'}
+                    </span>
+                  )}
+                  {getDropPenaltyStartsAt(activeSession) && (
+                    <span className="inline-flex items-center gap-1 text-emerald-300">
+                      <Clock className="w-3.5 h-3.5" />
+                      Free drops until {formatDateTime(getDropPenaltyStartsAt(activeSession))}
+                    </span>
+                  )}
+                  {activeSession.waitlist_auto_filled_at && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Waitlist Filled
                     </span>
                   )}
                 </div>
@@ -1564,6 +1590,19 @@ export default function AdminSessionsTab({
                       Reset
                     </button>
                   )}
+                  {activeSession.lottery_drawn_at &&
+                    stats.mainWaitlisted.length > 0 &&
+                    stats.mainSelected.length < (activeSession.slot_cap ?? DEFAULT_BEGINNER_CAP) && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleFillWaitlist}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 transition"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Fill Waitlist
+                      </button>
+                    )}
                   {activeSession.lottery_drawn_at && (
                     <button
                       type="button"
@@ -1919,6 +1958,20 @@ export default function AdminSessionsTab({
                     <Shuffle className="w-3.5 h-3.5" />
                     Draw Lottery ({stats.lotteryPending.length})
                   </button>
+
+                  {activeSession.lottery_drawn_at &&
+                    stats.waitlisted.length > 0 &&
+                    stats.selected.length < (activeSession.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP) && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleFillWaitlist}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 transition"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Fill Waitlist
+                      </button>
+                    )}
 
                   {activeSession.lottery_drawn_at && (
                     activeSession.lottery_results_visible ? (

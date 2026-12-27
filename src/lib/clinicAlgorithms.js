@@ -300,16 +300,17 @@ export function fromDateTimeLocalValue(localStr) {
 }
 
 /**
- * Default sign-up close time: Friday at 12:00 PM (noon) local time before the clinic.
+ * Default sign-up close time: Thursday at 12:00 PM (noon) local time before the clinic.
  * Sign-ups open immediately on creation (signup_opens_at = null, is_open = true).
+ * Players have a 24-hour penalty-free drop window until Friday at 12:00 PM.
  */
 export function getDefaultSignupClosesAt(sessionDateStr) {
   const base = parseISODateLocal(sessionDateStr || FIRST_SESSION_DATE) || new Date();
-  const daysBackToFriday = (base.getDay() - 5 + 7) % 7;
+  const daysBackToThursday = (base.getDay() - 4 + 7) % 7;
   const closes = new Date(
     base.getFullYear(),
     base.getMonth(),
-    base.getDate() - daysBackToFriday,
+    base.getDate() - daysBackToThursday,
     12,
     0,
     0,
@@ -319,6 +320,20 @@ export function getDefaultSignupClosesAt(sessionDateStr) {
     closesLocal: toDateTimeLocalValue(closes),
     closesISO: closes.toISOString(),
   };
+}
+
+/**
+ * Returns the ISO timestamp when late-withdrawal penalties begin (24 hours after
+ * sign-ups close / lottery draw), or null if no close/draw timestamp is available.
+ */
+export function getDropPenaltyStartsAt(session) {
+  if (!session) return null;
+  if (session.drop_penalty_starts_at) return session.drop_penalty_starts_at;
+  const anchor = session.signup_closes_at || session.lottery_drawn_at;
+  if (!anchor) return null;
+  const ms = new Date(anchor).getTime();
+  if (Number.isNaN(ms)) return null;
+  return new Date(ms + 24 * 60 * 60 * 1000).toISOString();
 }
 
 export function formatDateTime(isoStr) {

@@ -8,9 +8,11 @@ import {
   RefreshCw,
   Users,
   Calendar,
+  AlertTriangle,
 } from 'lucide-react';
 import { formatDateTime, formatShortSessionDate } from '../lib/clinicAlgorithms';
 import { confirmDialog } from '../lib/confirmDialog';
+import MarkdownText from './MarkdownText';
 
 const CLINIC_AUDIENCES = [
   { id: 'all', label: 'All App Users', desc: 'Visible to everyone (including new users)' },
@@ -57,6 +59,7 @@ export default function AdminAnnouncementsTab({
   const [audience, setAudience] = useState('all');
   const [sessionId, setSessionId] = useState(activeSession?.id || '');
   const [isPinned, setIsPinned] = useState(false);
+  const [previewBody, setPreviewBody] = useState(false);
 
   useEffect(() => {
     if (!sessionId && activeSession?.id) {
@@ -83,6 +86,13 @@ export default function AdminAnnouncementsTab({
   const needsSession =
     audience === 'current_session' || audience === 'current_session_confirmed';
 
+  const selectedTargetSession = needsSession
+    ? sessions.find((s) => s.id === sessionId) || null
+    : null;
+  const isTargetSessionOffline = Boolean(
+    selectedTargetSession && !selectedTargetSession.is_active
+  );
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!title.trim() || !body.trim()) {
@@ -97,6 +107,15 @@ export default function AdminAnnouncementsTab({
     const chosenSess = needsSession
       ? sessions.find((s) => s.id === sessionId) || null
       : null;
+    if (chosenSess && !chosenSess.is_active) {
+      const ok = await confirmDialog({
+        title: 'Post to Non-Live Session?',
+        message: `"${chosenSess.title}" (${formatShortSessionDate(chosenSess.session_date)}) is not currently live. Players who signed up for it will still see this announcement in their feed.`,
+        confirmLabel: 'Post Announcement',
+        tone: 'amber',
+      });
+      if (!ok) return;
+    }
     const sessionLabel = chosenSess
       ? `${chosenSess.title} · ${formatShortSessionDate(chosenSess.session_date)}`
       : null;
@@ -254,22 +273,72 @@ export default function AdminAnnouncementsTab({
                   ))
                 )}
               </select>
+              {isTargetSessionOffline && (
+                <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200 leading-snug">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                  <span>
+                    Warning: This session is not currently live. Players who signed up for it will still see this announcement in their feed.
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Message <span className="text-rose-400">*</span>
-            </label>
-            <textarea
-              rows={4}
-              required
-              maxLength={4000}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="Write your announcement..."
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none leading-relaxed"
-            />
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-slate-300">
+                Message <span className="text-rose-400">*</span>
+              </label>
+              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setPreviewBody(false)}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    !previewBody
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Write
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewBody(true)}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                    previewBody
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Preview
+                </button>
+              </div>
+            </div>
+            {previewBody ? (
+              <div className="min-h-[104px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5">
+                {body.trim() ? (
+                  <MarkdownText
+                    text={body}
+                    className="text-xs sm:text-sm text-slate-200 leading-relaxed"
+                  />
+                ) : (
+                  <p className="text-xs text-slate-500 italic">Nothing to preview yet.</p>
+                )}
+              </div>
+            ) : (
+              <textarea
+                rows={4}
+                required
+                maxLength={4000}
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder="Write your announcement..."
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none leading-relaxed"
+              />
+            )}
+            <p className="text-[11px] text-slate-500 mt-1">
+              Supports Markdown (**bold**, *italic*, - lists, ### headings, [links](url))
+            </p>
           </div>
         </div>
 
@@ -391,9 +460,10 @@ export default function AdminAnnouncementsTab({
                     </div>
                   </div>
 
-                  <p className="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
-                    {ann.body}
-                  </p>
+                  <MarkdownText
+                    text={ann.body}
+                    className="text-xs sm:text-sm text-slate-200 leading-relaxed"
+                  />
 
                   <div className="text-[11px] text-slate-500">
                     Posted {formatDateTime(ann.created_at)}

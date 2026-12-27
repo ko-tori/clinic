@@ -17,6 +17,8 @@ export default function LateWithdrawalModal({
   blacklistThreshold = 2,
   banDurationLabel = '4-week',
   banNoun = 'blacklist',
+  subtitleText = null,
+  cutoffLabel = 'after sign-ups close',
 }) {
   if (!open) return null;
 
@@ -58,8 +60,12 @@ export default function LateWithdrawalModal({
                   : 'Late Withdrawal Warning'}
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Sign-ups for <strong className="text-slate-200">{sessionTitle}</strong> have
-                already closed.
+                {subtitleText || (
+                  <>
+                    Sign-ups for <strong className="text-slate-200">{sessionTitle}</strong> have
+                    already closed.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -76,7 +82,7 @@ export default function LateWithdrawalModal({
         </div>
 
         <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-          Withdrawing after sign-ups close adds <strong className="text-amber-300">+1 warning</strong>{' '}
+          Withdrawing {cutoffLabel} adds <strong className="text-amber-300">+1 warning</strong>{' '}
           {isGroup ? 'to each player in your group' : 'to your profile'}. After{' '}
           {blacklistThreshold} {blacklistThreshold === 1 ? 'warning' : 'warnings'}, withdrawing
           triggers an automatic{' '}

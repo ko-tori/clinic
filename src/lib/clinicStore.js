@@ -923,7 +923,7 @@ function createSupabaseStore() {
         Boolean(data.is_open) &&
         (!data.signup_opens_at || new Date(data.signup_opens_at).getTime() <= Date.now()) &&
         (!data.signup_closes_at || new Date(data.signup_closes_at).getTime() > Date.now());
-      if (opensNow) {
+      if (Boolean(data.is_active) && opensNow) {
         const notifType =
           data.level === 'Intermediate'
             ? 'intermediate_clinic_signup'
@@ -992,7 +992,7 @@ function createSupabaseStore() {
     async updateSession(sessionId, patch) {
       const { data: before } = await supabase
         .from('clinic_sessions')
-        .select('title, session_date, event_time, location, level, is_open, is_lottery, slot_cap, extras_active, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone, schedule')
+        .select('title, session_date, event_time, location, level, is_active, is_open, is_lottery, slot_cap, extras_active, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone, schedule')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -1043,7 +1043,9 @@ function createSupabaseStore() {
         (!nextOpensAt || new Date(nextOpensAt).getTime() <= Date.now()) &&
         (!nextClosesAt || new Date(nextClosesAt).getTime() > Date.now());
 
-      if (!wasOpen && isNowOpen) {
+      const nextIsActive =
+        patch.is_active !== undefined ? Boolean(patch.is_active) : Boolean(before?.is_active);
+      if (nextIsActive && !wasOpen && isNowOpen) {
         const nextLevel = patch.level || before?.level || 'Beginner';
         const notifType =
           nextLevel === 'Intermediate'
@@ -1448,7 +1450,11 @@ function createSupabaseStore() {
       if ((remainingDrawn || 0) === 0) {
         const { error: updErr } = await supabase
           .from('clinic_sessions')
-          .update({ lottery_drawn_at: null, lottery_results_visible: false })
+          .update({
+            lottery_drawn_at: null,
+            lottery_results_visible: false,
+            waitlist_auto_filled_at: null,
+          })
           .eq('id', sessionId);
         if (updErr) throw updErr;
       }
@@ -1468,6 +1474,26 @@ function createSupabaseStore() {
 
     async resetIntermediateLottery(sessionId) {
       return this.resetClinicLottery(sessionId, 'intermediate');
+    },
+
+    async fillClinicWaitlist(sessionId) {
+      const { data, error } = await supabase.rpc('auto_fill_clinic_waitlist', {
+        p_session_id: sessionId,
+        p_force: true,
+      });
+      if (error) throw error;
+      if (!data?.ok) {
+        throw new Error(data?.error || 'Could not fill waitlist.');
+      }
+      await logAudit({
+        category: 'lottery',
+        action: 'lottery.fill_waitlist',
+        targetType: 'session',
+        targetId: sessionId,
+        summary: `Filled open clinic spots from waitlist (${data.promoted_count || 0} promoted)`,
+        metadata: { promoted_count: data.promoted_count || 0, promoted: data.promoted || [] },
+      });
+      return data;
     },
 
     async updatePlayerClinicSanctions(phone, { warnings, blacklistedUntil }) {
@@ -1509,7 +1535,7 @@ function createSupabaseStore() {
       const nextVisible = Boolean(visible);
       const { data: sess } = await supabase
         .from('clinic_sessions')
-        .select('title, session_date')
+        .select('title, session_date, is_active')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -1530,7 +1556,7 @@ function createSupabaseStore() {
         metadata: { lottery_results_visible: nextVisible },
       });
 
-      if (nextVisible) {
+      if (nextVisible && Boolean(sess?.is_active)) {
         dispatchPushNotification({
           type: 'beginner_clinic_lottery_results',
           sessionId,
