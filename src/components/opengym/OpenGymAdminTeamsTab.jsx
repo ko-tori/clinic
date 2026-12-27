@@ -402,6 +402,7 @@ export default function AdminTeamsTab({
     }
   };
 
+  const isLive = Boolean(activeSession?.is_active);
   const publicVisibility = activeSession?.public_visibility || 'hidden';
   const teamAssignmentMode =
     activeSession?.team_assignment_mode === 'autobalanced' ? 'autobalanced' : 'manual';
@@ -438,9 +439,9 @@ export default function AdminTeamsTab({
       const isFromHidden = publicVisibility === 'hidden';
       const unassignedCount = teamBuckets.unassigned.length;
       const auditWarnings = manualAudit.warnings || [];
-      if (isFromHidden || unassignedCount > 0 || auditWarnings.length > 0) {
+      if ((isLive && isFromHidden) || unassignedCount > 0 || auditWarnings.length > 0) {
         const parts = [];
-        if (isFromHidden) {
+        if (isLive && isFromHidden) {
           parts.push(
             'Lottery results are currently hidden — showing teams will also publish the selected roster and waitlist on the sign-up page.'
           );
@@ -467,14 +468,23 @@ export default function AdminTeamsTab({
         }
         if (
           !(await confirmDialog({
-            title:
-              auditWarnings.length > 0
+            title: isLive
+              ? auditWarnings.length > 0
                 ? `Show Teams (${auditWarnings.length} Audit ${
                     auditWarnings.length === 1 ? 'Warning' : 'Warnings'
                   })?`
-                : 'Show Teams?',
-            message: `${parts.join('\n\n')}\n\nContinue publishing teams to the sign-up page?`,
-            confirmLabel: 'Show Teams Anyway',
+                : 'Show Teams?'
+              : auditWarnings.length > 0
+                ? `Start Scoring (${auditWarnings.length} Audit ${
+                    auditWarnings.length === 1 ? 'Warning' : 'Warnings'
+                  })?`
+                : 'Start Scoring?',
+            message: `${parts.join('\n\n')}\n\n${
+              isLive
+                ? 'Continue publishing teams to the sign-up page?'
+                : 'Continue to Scoring anyway?'
+            }`,
+            confirmLabel: isLive ? 'Show Teams Anyway' : 'Start Scoring Anyway',
             tone: 'amber',
           }))
         ) {
@@ -488,8 +498,12 @@ export default function AdminTeamsTab({
       await onRefresh();
       onToast(
         showTeams
-          ? 'Teams are now visible on the sign-up page!'
-          : 'Teams hidden on the sign-up page (roster remains visible).'
+          ? isLive
+            ? 'Teams are now visible on the sign-up page!'
+            : 'Teams confirmed! Ready for scoring.'
+          : isLive
+            ? 'Teams hidden on the sign-up page (roster remains visible).'
+            : 'Returned to Team Creation.'
       );
     } catch (err) {
       onToast(err.message || 'Failed to update team visibility.', 'error');
@@ -998,8 +1012,12 @@ export default function AdminTeamsTab({
                     Autobalance · Rating spread:{' '}
                     <strong className="text-cyan-300">{ratingSpread} pts</strong> ·{' '}
                     {teamsVisible
-                      ? 'Visible on public sign-up page'
-                      : 'Hidden on public sign-up page until you click Confirm and Show Teams'}
+                      ? isLive
+                        ? 'Visible on public sign-up page'
+                        : 'Teams confirmed for scoring (not live)'
+                      : isLive
+                        ? 'Hidden on public sign-up page until you click Confirm and Show Teams'
+                        : 'Finalize teams, then click Start Scoring'}
                     {swapSource && (
                       <span className="ml-2 text-amber-300">
                         · Click another player to swap with {swapSource.player?.name}
@@ -1046,7 +1064,7 @@ export default function AdminTeamsTab({
                     className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
                   >
                     <EyeOff className="w-4 h-4" />
-                    Hide Teams
+                    {isLive ? 'Hide Teams' : 'Back to Teams'}
                   </button>
                 ) : (
                   <button
@@ -1056,7 +1074,7 @@ export default function AdminTeamsTab({
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shadow-lg shadow-emerald-500/15"
                   >
                     <Eye className="w-4 h-4" />
-                    Show Teams
+                    {isLive ? 'Show Teams' : 'Start Scoring'}
                   </button>
                 )
               )}
@@ -1289,11 +1307,22 @@ export default function AdminTeamsTab({
                 <EyeOff className="w-5 h-5 text-violet-300 shrink-0 mt-0.5" />
                 <div>
                   <p className="text-sm font-semibold text-white">
-                    Teams Are Currently Hidden on the Sign-Up Page
+                    {isLive
+                      ? 'Teams Are Currently Hidden on the Sign-Up Page'
+                      : 'Teams Ready to Finalize'}
                   </p>
                   <p className="text-xs text-violet-200/85 mt-0.5">
-                    Finalize team assignments below, then click <strong>Show Teams</strong> when
-                    you&apos;re ready for players to see their teams.
+                    {isLive ? (
+                      <>
+                        Finalize team assignments below, then click <strong>Show Teams</strong> when
+                        you&apos;re ready for players to see their teams.
+                      </>
+                    ) : (
+                      <>
+                        Finalize team assignments below, then click <strong>Start Scoring</strong> when
+                        you&apos;re ready to record matches.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1304,7 +1333,7 @@ export default function AdminTeamsTab({
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition shrink-0"
               >
                 <Eye className="w-4 h-4" />
-                Show Teams
+                {isLive ? 'Show Teams' : 'Start Scoring'}
               </button>
             </div>
           )}

@@ -214,6 +214,7 @@ function WorkflowSteps({ currentPhaseIndex, effectiveStage, onSelectStage }) {
 
 function MobileWorkflowNav({
   publicVisibility,
+  isLive = true,
   busy,
   hasAssignedTeams,
   onConfirmShowLottery,
@@ -227,12 +228,16 @@ function MobileWorkflowNav({
         <button
           type="button"
           disabled={busy}
-          title="Hide lottery results on the sign-up page"
+          title={
+            isLive
+              ? 'Hide lottery results on the sign-up page'
+              : 'Return to Lottery step'
+          }
           onClick={onBackToLottery}
           className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition whitespace-nowrap"
         >
           <ArrowLeft className="w-3 h-3 shrink-0" />
-          <span>Hide Roster</span>
+          <span>{isLive ? 'Hide Roster' : 'Back: Lottery'}</span>
         </button>
       )}
 
@@ -240,12 +245,16 @@ function MobileWorkflowNav({
         <button
           type="button"
           disabled={busy}
-          title="Hide teams on the sign-up page"
+          title={
+            isLive
+              ? 'Hide teams on the sign-up page'
+              : 'Return to Team Creation step'
+          }
           onClick={onBackToTeams}
           className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition whitespace-nowrap"
         >
           <ArrowLeft className="w-3 h-3 shrink-0" />
-          <span>Hide Teams</span>
+          <span>{isLive ? 'Hide Teams' : 'Back: Teams'}</span>
         </button>
       )}
 
@@ -253,11 +262,15 @@ function MobileWorkflowNav({
         <button
           type="button"
           disabled={busy}
-          title="Publish lottery results to the sign-up page"
+          title={
+            isLive
+              ? 'Publish lottery results to the sign-up page'
+              : 'Confirm roster and move to Team Creation'
+          }
           onClick={onConfirmShowLottery}
           className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-sm shadow-cyan-500/20 whitespace-nowrap"
         >
-          <span>Show Roster</span>
+          <span>{isLive ? 'Show Roster' : 'Build Teams'}</span>
           <ArrowRight className="w-3 h-3 shrink-0" />
         </button>
       )}
@@ -269,12 +282,14 @@ function MobileWorkflowNav({
           title={
             !hasAssignedTeams
               ? 'Assign or autobalance teams first'
-              : 'Publish teams to the sign-up page and open Scoring'
+              : isLive
+                ? 'Publish teams to the sign-up page and open Scoring'
+                : 'Confirm teams and open Scoring'
           }
           onClick={onConfirmShowTeams}
           className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm shadow-emerald-500/20 whitespace-nowrap"
         >
-          <span>Show Teams</span>
+          <span>{isLive ? 'Show Teams' : 'Start Scoring'}</span>
           <ArrowRight className="w-3 h-3 shrink-0" />
         </button>
       )}
@@ -674,6 +689,7 @@ export default function AdminLotteryTab({
     setAddGroupId('');
   };
 
+  const isLive = Boolean(activeSession?.is_active);
   const selectedWithTeamsCount = groupedStats.selected.filter(
     (s) => s.team_number != null
   ).length;
@@ -683,17 +699,29 @@ export default function AdminLotteryTab({
   const handleConfirmShowLottery = async () => {
     if (!activeSession) return;
     if (
-      await confirmDialog({
-        title: 'Publish Lottery Results?',
-        message:
-          'Confirm and publish lottery results to the sign-up page? Players will immediately see who was selected and waitlisted.',
-        confirmLabel: 'Show Results',
-        tone: 'primary',
-      })
+      await confirmDialog(
+        isLive
+          ? {
+              title: 'Publish Lottery Results?',
+              message:
+                'Confirm and publish lottery results to the sign-up page? Players will immediately see who was selected and waitlisted.',
+              confirmLabel: 'Show Results',
+              tone: 'primary',
+            }
+          : {
+              title: 'Confirm Roster?',
+              message:
+                'Confirm this roster and move to Team Creation? (This session is not live and will not appear on the sign-up page.)',
+              confirmLabel: 'Continue',
+              tone: 'primary',
+            }
+      )
     ) {
       runAction(
         () => store.setPublicVisibility(activeSession.id, 'roster'),
-        'Lottery results are now live! Arrange teams below.'
+        isLive
+          ? 'Lottery results are now live! Arrange teams below.'
+          : 'Roster confirmed! Arrange teams below.'
       );
     }
   };
@@ -701,18 +729,27 @@ export default function AdminLotteryTab({
   const handleConfirmShowTeams = async () => {
     if (!activeSession) return;
     if (!hasAssignedTeams) {
-      onToast('Assign or autobalance teams before showing teams.', 'error');
+      onToast(
+        isLive
+          ? 'Assign or autobalance teams before showing teams.'
+          : 'Assign or autobalance teams before starting scoring.',
+        'error'
+      );
       return;
     }
     if (unassignedSelectedCount > 0) {
       const msg = `${unassignedSelectedCount} selected player${
         unassignedSelectedCount === 1 ? ' is' : 's are'
-      } still unassigned to a team. Confirm and show teams on the sign-up page anyway?`;
+      } still unassigned to a team. ${
+        isLive
+          ? 'Confirm and show teams on the sign-up page anyway?'
+          : 'Move to Scoring anyway?'
+      }`;
       if (
         !(await confirmDialog({
           title: 'Unassigned Players Remaining',
           message: msg,
-          confirmLabel: 'Show Teams Anyway',
+          confirmLabel: isLive ? 'Show Teams Anyway' : 'Start Scoring Anyway',
           tone: 'amber',
         }))
       ) {
@@ -721,7 +758,9 @@ export default function AdminLotteryTab({
     }
     runAction(
       () => store.setPublicVisibility(activeSession.id, 'teams'),
-      'Teams are now live on the sign-up page! Ready for scoring.'
+      isLive
+        ? 'Teams are now live on the sign-up page! Ready for scoring.'
+        : 'Teams confirmed! Ready for scoring.'
     );
   };
 
@@ -729,7 +768,9 @@ export default function AdminLotteryTab({
     if (!activeSession) return;
     runAction(
       () => store.setPublicVisibility(activeSession.id, 'hidden'),
-      'Lottery results hidden on the sign-up page.'
+      isLive
+        ? 'Lottery results hidden on the sign-up page.'
+        : 'Returned to Lottery step.'
     );
   };
 
@@ -737,7 +778,9 @@ export default function AdminLotteryTab({
     if (!activeSession) return;
     runAction(
       () => store.setPublicVisibility(activeSession.id, 'roster'),
-      'Teams hidden on the sign-up page (roster remains visible).'
+      isLive
+        ? 'Teams hidden on the sign-up page (roster remains visible).'
+        : 'Returned to Team Creation step.'
     );
   };
 
@@ -759,11 +802,20 @@ export default function AdminLotteryTab({
               <button
                 type="button"
                 disabled={busy}
+                title={
+                  isLive
+                    ? 'Publish lottery results to the sign-up page'
+                    : 'Confirm roster and move to Team Creation'
+                }
                 onClick={handleConfirmShowLottery}
                 className="inline-flex items-center gap-1.5 rounded-lg sm:rounded-xl bg-cyan-500 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition shadow-md shadow-cyan-500/20"
               >
                 <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span>Confirm and Show Lottery Results</span>
+                <span>
+                  {isLive
+                    ? 'Confirm and Show Lottery Results'
+                    : 'Confirm Roster & Build Teams'}
+                </span>
                 <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               </button>
             )}
@@ -774,12 +826,18 @@ export default function AdminLotteryTab({
                   type="button"
                   disabled={busy}
                   onClick={handleBackToLottery}
-                  title="Go back to Lottery Results and hide roster on sign-up page"
+                  title={
+                    isLive
+                      ? 'Go back to Lottery Results and hide roster on sign-up page'
+                      : 'Return to Lottery step'
+                  }
                   className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
                 >
                   <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">Hide Roster</span>
-                  <span className="hidden sm:inline">Back (Hide Roster)</span>
+                  <span className="sm:hidden">{isLive ? 'Hide Roster' : 'Lottery'}</span>
+                  <span className="hidden sm:inline">
+                    {isLive ? 'Back (Hide Roster)' : 'Back to Lottery'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -787,13 +845,19 @@ export default function AdminLotteryTab({
                   title={
                     !hasAssignedTeams
                       ? 'Assign or autobalance teams first'
-                      : 'Publish teams to the sign-up page and open Scoring'
+                      : isLive
+                        ? 'Publish teams to the sign-up page and open Scoring'
+                        : 'Confirm teams and open Scoring'
                   }
                   onClick={handleConfirmShowTeams}
                   className="inline-flex items-center gap-1.5 rounded-lg sm:rounded-xl bg-emerald-500 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-md shadow-emerald-500/20"
                 >
                   <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>Confirm and Show Teams</span>
+                  <span>
+                    {isLive
+                      ? 'Confirm and Show Teams'
+                      : 'Confirm Teams & Start Scoring'}
+                  </span>
                   <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 </button>
               </>
@@ -804,12 +868,18 @@ export default function AdminLotteryTab({
                 type="button"
                 disabled={busy}
                 onClick={handleBackToTeams}
-                title="Go back to Team Creation and hide teams on sign-up page"
+                title={
+                  isLive
+                    ? 'Go back to Team Creation and hide teams on sign-up page'
+                    : 'Return to Team Creation step'
+                }
                 className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden">Hide Teams</span>
-                <span className="hidden sm:inline">Back to Teams (Hide Teams)</span>
+                <span className="sm:hidden">{isLive ? 'Hide Teams' : 'Teams'}</span>
+                <span className="hidden sm:inline">
+                  {isLive ? 'Back to Teams (Hide Teams)' : 'Back to Teams'}
+                </span>
               </button>
             )}
           </div>
@@ -867,18 +937,18 @@ export default function AdminLotteryTab({
               {activeSession?.lottery_drawn_at && (
                 publicVisibility === 'teams' ? (
                   <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                    <Eye className="w-3 h-3" />
-                    Teams Public
+                    {isLive && <Eye className="w-3 h-3" />}
+                    {isLive ? 'Teams Public' : 'Scoring'}
                   </span>
                 ) : publicVisibility === 'roster' ? (
                   <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
-                    <Eye className="w-3 h-3" />
-                    Roster Public
+                    {isLive && <Eye className="w-3 h-3" />}
+                    {isLive ? 'Roster Public' : 'Team Setup'}
                   </span>
                 ) : (
                   <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
-                    <EyeOff className="w-3 h-3" />
-                    Results Hidden
+                    {isLive && <EyeOff className="w-3 h-3" />}
+                    {isLive ? 'Results Hidden' : 'Lottery Draft'}
                   </span>
                 )
               )}
@@ -896,6 +966,7 @@ export default function AdminLotteryTab({
           {activeSession && hasDrawn && (
             <MobileWorkflowNav
               publicVisibility={publicVisibility}
+              isLive={isLive}
               busy={busy}
               hasAssignedTeams={hasAssignedTeams}
               onConfirmShowLottery={handleConfirmShowLottery}
