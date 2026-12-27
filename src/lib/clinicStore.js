@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import {
+  DEFAULT_BEGINNER_CAP,
   DEFAULT_EVENT_TIME,
   DEFAULT_INTERMEDIATE_CAP,
   DEFAULT_LOCATION,
@@ -518,6 +519,21 @@ function createSupabaseStore() {
       return data;
     },
 
+    async listRegisteredPlayers() {
+      const { data, error } = await supabase.rpc('list_registered_players');
+      if (error) throw error;
+      return Array.isArray(data) ? data : [];
+    },
+
+    async submitMainGroupSignup(sessionId, members) {
+      const { data, error } = await supabase.rpc('submit_clinic_group_signup', {
+        p_session_id: sessionId,
+        p_members: members,
+      });
+      if (error) throw error;
+      return data;
+    },
+
     async listIntermediatePlayers() {
       const { data, error } = await supabase.rpc('list_intermediate_players');
       if (error) throw error;
@@ -562,6 +578,7 @@ function createSupabaseStore() {
         promoReqRes,
         feedbackRes,
         pushSubsRes,
+        ogRatingsRes,
       ] = await Promise.all([
           supabase
             .from('clinic_sessions')
@@ -574,10 +591,10 @@ function createSupabaseStore() {
             .order('name', { ascending: true }),
           supabase
             .from('clinic_player_profiles')
-            .select('player_phone, extra_tickets, consecutive_losses, notes, updated_at'),
+            .select('player_phone, extra_tickets, consecutive_losses, late_withdrawal_warnings, blacklisted_until, notes, updated_at'),
           supabase
             .from('clinic_signups')
-            .select('id, session_id, player_phone, group_id, is_guaranteed, status, waitlist_order, lottery_weight, previous_extra_tickets, heard_about_clinic, self_reported_skill, withdrawn_at, created_at')
+            .select('id, session_id, player_phone, group_id, is_guaranteed, status, lottery_pool, waitlist_order, lottery_weight, previous_extra_tickets, heard_about_clinic, self_reported_skill, withdrawn_at, created_at')
             .order('created_at', { ascending: true })
             .range(0, 9999),
           isHostOnly
@@ -603,6 +620,9 @@ function createSupabaseStore() {
             : supabase
                 .from('push_subscriptions')
                 .select('player_phone, user_agent, updated_at'),
+          supabase
+            .rpc('get_clinic_scrim_ratings')
+            .then((r) => r, () => ({ data: [], error: null })),
         ]);
 
       if (sessionsRes.error) throw sessionsRes.error;
@@ -733,8 +753,16 @@ function createSupabaseStore() {
         pushDevicesByPhone[sub.player_phone].push(label);
       }
 
+      const ogRatingsByPhone = Object.fromEntries(
+        (Array.isArray(ogRatingsRes?.data) ? ogRatingsRes.data : []).map((row) => [
+          row.player_phone,
+          row,
+        ])
+      );
+
       const players = (playersRes.data || []).map((p) => {
         const prof = profilesByPhone[p.phone] || {};
+        const ogRow = ogRatingsByPhone[p.phone];
         const pushDevices = pushDevicesByPhone[p.phone] || [];
         return {
           phone: p.phone,
@@ -753,7 +781,11 @@ function createSupabaseStore() {
           updated_at: p.updated_at,
           extra_tickets: prof.extra_tickets ?? 0,
           consecutive_losses: prof.consecutive_losses ?? 0,
+          clinic_warnings: prof.late_withdrawal_warnings ?? 0,
+          clinic_blacklisted_until: prof.blacklisted_until || null,
           notes: prof.notes ?? '',
+          opengym_rating: ogRow?.rating != null ? Number(ogRow.rating) : null,
+          opengym_matches_played: Number(ogRow?.matches_played) || 0,
           attendance_count: attendanceByPhone[p.phone] || 0,
           clinic_history: historyByPhone[p.phone] || [],
           profile_notes: notesByPhone[p.phone] || [],
@@ -812,6 +844,8 @@ function createSupabaseStore() {
       sessionDate,
       eventTime,
       location,
+      isLottery,
+      slotCap,
       intermediateSlotCap,
       pityTicketsGain,
       isOpen,
@@ -837,16 +871,23 @@ function createSupabaseStore() {
         .eq('is_active', true);
       if (deactErr) throw deactErr;
 
+      const resolvedLevel = level || 'Beginner';
+      const resolvedIsLottery =
+        isLottery !== undefined ? Boolean(isLottery) : resolvedLevel === 'Beginner';
+      const resolvedSlotCap = Number(slotCap ?? DEFAULT_BEGINNER_CAP);
+
       const { data, error } = await supabase
         .from('clinic_sessions')
         .insert({
-          title: title || `${level} Clinic`,
-          level: level || 'Beginner',
+          title: title || `${resolvedLevel} Clinic`,
+          level: resolvedLevel,
           session_date: sessionDate || FIRST_SESSION_DATE,
           event_time: eventTime || DEFAULT_EVENT_TIME,
           location: location || DEFAULT_LOCATION,
           is_open: Boolean(isOpen),
           is_active: true,
+          is_lottery: resolvedIsLottery,
+          slot_cap: resolvedSlotCap,
           intermediate_slot_cap: Number(intermediateSlotCap ?? DEFAULT_INTERMEDIATE_CAP),
           pity_tickets_gain: Number(pityTicketsGain ?? DEFAULT_PITY_TICKETS_GAIN),
           signup_opens_at: signupOpensAt || null,
@@ -863,13 +904,15 @@ function createSupabaseStore() {
         targetType: 'session',
         targetId: data.id,
         targetLabel: `${data.title} (${data.session_date})`,
-        summary: `Created ${data.level} session "${data.title}" for ${data.session_date}`,
+        summary: `Created ${data.level} session "${data.title}" for ${data.session_date}${data.is_lottery ? ` (lottery, cap ${data.slot_cap})` : ''}`,
         metadata: {
           level: data.level,
           session_date: data.session_date,
           event_time: data.event_time,
           location: data.location,
           is_open: data.is_open,
+          is_lottery: data.is_lottery,
+          slot_cap: data.slot_cap,
           intermediate_slot_cap: data.intermediate_slot_cap,
           pity_tickets_gain: data.pity_tickets_gain,
           host_phone: data.host_phone,
@@ -949,7 +992,7 @@ function createSupabaseStore() {
     async updateSession(sessionId, patch) {
       const { data: before } = await supabase
         .from('clinic_sessions')
-        .select('title, session_date, event_time, location, level, is_open, extras_active, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone, schedule')
+        .select('title, session_date, event_time, location, level, is_open, is_lottery, slot_cap, extras_active, intermediate_slot_cap, pity_tickets_gain, signup_opens_at, signup_closes_at, host_phone, schedule')
         .eq('id', sessionId)
         .maybeSingle();
 
@@ -1213,21 +1256,27 @@ function createSupabaseStore() {
       });
     },
 
-    async runIntermediateLottery(sessionId, cap, pityGain) {
+    async runClinicLottery(sessionId, { pool = 'main', cap, pityGain } = {}) {
+      const targetPool = pool === 'intermediate' ? 'intermediate' : 'main';
       const [{ data: session, error: sessErr }, { data: signups, error: sigErr }] =
         await Promise.all([
           supabase.from('clinic_sessions').select('*').eq('id', sessionId).single(),
           supabase
             .from('clinic_signups')
-            .select('id, player_phone, group_id, is_guaranteed, status')
+            .select('id, player_phone, group_id, is_guaranteed, status, lottery_pool')
             .eq('session_id', sessionId)
+            .eq('lottery_pool', targetPool)
             .is('withdrawn_at', null),
         ]);
       if (sessErr) throw sessErr;
       if (sigErr) throw sigErr;
 
       const alreadySelectedCount = (signups || []).filter((s) => s.status === 'selected').length;
-      const effectiveCap = Number(cap ?? session.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP);
+      const defaultCap =
+        targetPool === 'main'
+          ? session.slot_cap ?? DEFAULT_BEGINNER_CAP
+          : session.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP;
+      const effectiveCap = Number(cap ?? defaultCap);
       const availableSlots = Math.max(0, effectiveCap - alreadySelectedCount);
       const gain = Math.max(0, Number(pityGain ?? session.pity_tickets_gain ?? DEFAULT_PITY_TICKETS_GAIN));
 
@@ -1309,27 +1358,32 @@ function createSupabaseStore() {
         }),
       ]);
 
+      const sessionPatch = {
+        lottery_drawn_at: now,
+        lottery_results_visible: false,
+        is_open: false,
+        pity_tickets_gain: gain,
+      };
+      if (targetPool === 'main') sessionPatch.slot_cap = effectiveCap;
+      else sessionPatch.intermediate_slot_cap = effectiveCap;
+
       const { error: updErr } = await supabase
         .from('clinic_sessions')
-        .update({
-          lottery_drawn_at: now,
-          lottery_results_visible: false,
-          is_open: false,
-          intermediate_slot_cap: effectiveCap,
-          pity_tickets_gain: gain,
-        })
+        .update(sessionPatch)
         .eq('id', sessionId);
       if (updErr) throw updErr;
 
       const sessLabel = `${session.title} (${session.session_date})`;
+      const poolLabel = targetPool === 'main' ? 'Main / Beginner' : 'Intermediate';
       await logAudit({
         category: 'lottery',
         action: 'lottery.run',
         targetType: 'session',
         targetId: sessionId,
         targetLabel: sessLabel,
-        summary: `Ran Intermediate lottery for "${sessLabel}" — ${selected.length} selected, ${waitlisted.length} waitlisted (cap ${effectiveCap}, +${gain} pity tickets)`,
+        summary: `Ran ${poolLabel} lottery for "${sessLabel}" — ${selected.length} selected, ${waitlisted.length} waitlisted (cap ${effectiveCap}, +${gain} pity tickets)`,
         metadata: {
+          pool: targetPool,
           selected_count: selected.length,
           waitlisted_count: waitlisted.length,
           cap: effectiveCap,
@@ -1340,13 +1394,19 @@ function createSupabaseStore() {
       return { selectedCount: selected.length, waitlistedCount: waitlisted.length };
     },
 
-    async resetIntermediateLottery(sessionId) {
+    async runIntermediateLottery(sessionId, cap, pityGain) {
+      return this.runClinicLottery(sessionId, { pool: 'intermediate', cap, pityGain });
+    },
+
+    async resetClinicLottery(sessionId, pool = 'main') {
+      const targetPool = pool === 'intermediate' ? 'intermediate' : 'main';
       const [{ data: sess }, { data: signups, error: sigErr }] = await Promise.all([
         supabase.from('clinic_sessions').select('title, session_date').eq('id', sessionId).maybeSingle(),
         supabase
           .from('clinic_signups')
-          .select('id, player_phone, status, previous_extra_tickets')
+          .select('id, player_phone, status, previous_extra_tickets, lottery_pool')
           .eq('session_id', sessionId)
+          .eq('lottery_pool', targetPool)
           .in('status', ['selected', 'waitlisted']),
       ]);
       if (sigErr) throw sigErr;
@@ -1378,21 +1438,70 @@ function createSupabaseStore() {
           ),
       ]);
 
-      const { error: updErr } = await supabase
-        .from('clinic_sessions')
-        .update({ lottery_drawn_at: null, lottery_results_visible: false })
-        .eq('id', sessionId);
-      if (updErr) throw updErr;
+      // Clear lottery_drawn_at only if no other pool still has drawn rows
+      const { count: remainingDrawn } = await supabase
+        .from('clinic_signups')
+        .select('id', { count: 'exact', head: true })
+        .eq('session_id', sessionId)
+        .in('status', ['selected', 'waitlisted']);
+
+      if ((remainingDrawn || 0) === 0) {
+        const { error: updErr } = await supabase
+          .from('clinic_sessions')
+          .update({ lottery_drawn_at: null, lottery_results_visible: false })
+          .eq('id', sessionId);
+        if (updErr) throw updErr;
+      }
 
       const sessLabel = sess ? `${sess.title} (${sess.session_date})` : sessionId;
+      const poolLabel = targetPool === 'main' ? 'Main / Beginner' : 'Intermediate';
       await logAudit({
         category: 'lottery',
         action: 'lottery.reset',
         targetType: 'session',
         targetId: sessionId,
         targetLabel: sessLabel,
-        summary: `Reset Intermediate lottery for "${sessLabel}" (${(signups || []).length} sign-ups restored to pending)`,
-        metadata: { restored_count: (signups || []).length },
+        summary: `Reset ${poolLabel} lottery for "${sessLabel}" (${(signups || []).length} sign-ups restored to pending)`,
+        metadata: { pool: targetPool, restored_count: (signups || []).length },
+      });
+    },
+
+    async resetIntermediateLottery(sessionId) {
+      return this.resetClinicLottery(sessionId, 'intermediate');
+    },
+
+    async updatePlayerClinicSanctions(phone, { warnings, blacklistedUntil }) {
+      const cleanPhone = normalizePhone(phone);
+      const patch = {
+        player_phone: cleanPhone,
+        updated_at: new Date().toISOString(),
+      };
+      if (warnings !== undefined) {
+        patch.late_withdrawal_warnings = Math.max(0, Math.round(Number(warnings) || 0));
+      }
+      if (blacklistedUntil !== undefined) {
+        patch.blacklisted_until = blacklistedUntil || null;
+      }
+
+      const { error } = await supabase
+        .from('clinic_player_profiles')
+        .upsert(patch, { onConflict: 'player_phone' });
+      if (error) throw error;
+
+      const { data: pl } = await supabase
+        .from('players')
+        .select('name')
+        .eq('phone', cleanPhone)
+        .maybeSingle();
+
+      await logAudit({
+        category: 'player',
+        action: 'player.update_sanctions',
+        targetType: 'player',
+        targetId: cleanPhone,
+        targetLabel: pl?.name || cleanPhone,
+        summary: `Updated clinic warnings/ban for ${pl?.name || cleanPhone}`,
+        metadata: { warnings: patch.late_withdrawal_warnings, blacklisted_until: patch.blacklisted_until },
       });
     },
 

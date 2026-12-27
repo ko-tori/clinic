@@ -14,11 +14,14 @@ export default function LateWithdrawalModal({
   busy = false,
   onCancel,
   onConfirm,
+  blacklistThreshold = 2,
+  banDurationLabel = '4-week',
+  banNoun = 'blacklist',
 }) {
   if (!open) return null;
 
   const willBlacklist = affectedPlayers.filter(
-    (p) => (p.late_withdrawal_warnings ?? 0) >= 2
+    (p) => (p.late_withdrawal_warnings ?? 0) >= blacklistThreshold
   );
   const hasBlacklist = willBlacklist.length > 0;
 
@@ -51,7 +54,7 @@ export default function LateWithdrawalModal({
             <div>
               <h3 className="text-base font-bold text-white">
                 {hasBlacklist
-                  ? 'Automatic 4-Week Blacklist Warning'
+                  ? `Automatic ${banDurationLabel} ${banNoun === 'blacklist' ? 'Blacklist' : 'Ban'} Warning`
                   : 'Late Withdrawal Warning'}
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -74,8 +77,12 @@ export default function LateWithdrawalModal({
 
         <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
           Withdrawing after sign-ups close adds <strong className="text-amber-300">+1 warning</strong>{' '}
-          {isGroup ? 'to each player in your group' : 'to your profile'}. After 2 warnings,
-          withdrawing triggers an automatic <strong className="text-rose-300">4-week blacklist</strong>{' '}
+          {isGroup ? 'to each player in your group' : 'to your profile'}. After{' '}
+          {blacklistThreshold} {blacklistThreshold === 1 ? 'warning' : 'warnings'}, withdrawing
+          triggers an automatic{' '}
+          <strong className="text-rose-300">
+            {banDurationLabel} {banNoun}
+          </strong>{' '}
           (warnings do not reset).
         </p>
 
@@ -84,7 +91,7 @@ export default function LateWithdrawalModal({
           {affectedPlayers.map((p, idx) => {
             const current = p.late_withdrawal_warnings ?? 0;
             const next = current + 1;
-            const triggersBlacklist = current >= 2;
+            const triggersBlacklist = current >= blacklistThreshold;
             return (
               <div
                 key={p.phone || p.name || idx}
@@ -103,7 +110,7 @@ export default function LateWithdrawalModal({
                   </span>
                   {triggersBlacklist && (
                     <span className="rounded-full bg-rose-500/20 border border-rose-500/45 px-2 py-0.5 text-[10px] font-bold text-rose-200">
-                      4-wk Blacklist
+                      {banDurationLabel} {banNoun === 'blacklist' ? 'Blacklist' : 'Ban'}
                     </span>
                   )}
                 </div>
@@ -120,13 +127,13 @@ export default function LateWithdrawalModal({
               <strong>
                 {willBlacklist.map((p) => p.name).join(', ')}
               </strong>{' '}
-              will be automatically blacklisted for <strong>4 weeks</strong> if you confirm this
-              withdrawal.
+              will be automatically placed on a <strong>{banDurationLabel} {banNoun}</strong> if
+              you confirm this withdrawal.
             </span>
           </div>
         ) : (
           <div className="rounded-xl border border-slate-800 bg-slate-950/50 px-3.5 py-2 text-xs text-slate-400">
-            No one will be blacklisted from this withdrawal.
+            No one will be banned from this withdrawal.
           </div>
         )}
 

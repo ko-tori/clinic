@@ -26,6 +26,7 @@ import {
   ListOrdered,
 } from 'lucide-react';
 import {
+  DEFAULT_BEGINNER_CAP,
   DEFAULT_EVENT_TIME,
   DEFAULT_INTERMEDIATE_CAP,
   DEFAULT_LOCATION,
@@ -85,6 +86,8 @@ export default function AdminSessionsTab({
   const [newEventTime, setNewEventTime] = useState(DEFAULT_EVENT_TIME);
   const [newLocation, setNewLocation] = useState(DEFAULT_LOCATION);
   const [newCap, setNewCap] = useState(DEFAULT_INTERMEDIATE_CAP);
+  const [newIsLottery, setNewIsLottery] = useState(nextDefaults.level === 'Beginner');
+  const [newSlotCap, setNewSlotCap] = useState(DEFAULT_BEGINNER_CAP);
   const [newPityGain, setNewPityGain] = useState(DEFAULT_PITY_TICKETS_GAIN);
   const [newOpensAt, setNewOpensAt] = useState('');
   const [newClosesAt, setNewClosesAt] = useState(
@@ -98,6 +101,8 @@ export default function AdminSessionsTab({
       setNewDate(nextDefaults.sessionDate);
       setNewLevel(nextDefaults.level);
       setNewTitle(nextDefaults.title);
+      setNewIsLottery(nextDefaults.level === 'Beginner');
+      setNewSlotCap(DEFAULT_BEGINNER_CAP);
       setNewOpensAt('');
       setNewClosesAt(getDefaultSignupClosesAt(nextDefaults.sessionDate).closesLocal);
       setNewIsOpen(true);
@@ -112,6 +117,8 @@ export default function AdminSessionsTab({
   const [editDate, setEditDate] = useState('');
   const [editEventTime, setEditEventTime] = useState('');
   const [editLocation, setEditLocation] = useState('');
+  const [editIsLottery, setEditIsLottery] = useState(false);
+  const [editSlotCap, setEditSlotCap] = useState(DEFAULT_BEGINNER_CAP);
   const [editOpensAt, setEditOpensAt] = useState('');
   const [editClosesAt, setEditClosesAt] = useState('');
   const [editHostPhone, setEditHostPhone] = useState('');
@@ -126,6 +133,9 @@ export default function AdminSessionsTab({
   }, [activeSession?.id]);
 
   // Lottery controls
+  const [mainLotteryCap, setMainLotteryCap] = useState(
+    activeSession?.slot_cap ?? DEFAULT_BEGINNER_CAP
+  );
   const [lotteryCap, setLotteryCap] = useState(
     activeSession?.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP
   );
@@ -134,9 +144,15 @@ export default function AdminSessionsTab({
   );
 
   useEffect(() => {
+    setMainLotteryCap(activeSession?.slot_cap ?? DEFAULT_BEGINNER_CAP);
     setLotteryCap(activeSession?.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP);
     setPityGain(activeSession?.pity_tickets_gain ?? DEFAULT_PITY_TICKETS_GAIN);
-  }, [activeSession?.id, activeSession?.intermediate_slot_cap, activeSession?.pity_tickets_gain]);
+  }, [
+    activeSession?.id,
+    activeSession?.slot_cap,
+    activeSession?.intermediate_slot_cap,
+    activeSession?.pity_tickets_gain,
+  ]);
 
   // Manual add player form
   const [showAddPlayer, setShowAddPlayer] = useState(false);
@@ -167,18 +183,34 @@ export default function AdminSessionsTab({
 
   const stats = useMemo(() => {
     const confirmed = signups.filter((s) => s.status === 'confirmed');
+    const isIntPool = (s) => s.lottery_pool === 'intermediate';
+
+    const mainLotteryPending = signups
+      .filter((s) => s.status === 'lottery_pending' && !isIntPool(s))
+      .sort(
+        (a, b) =>
+          (b.player?.extra_tickets || 0) - (a.player?.extra_tickets || 0) ||
+          a.player.name.localeCompare(b.player.name)
+      );
+    const mainSelected = signups
+      .filter((s) => s.status === 'selected' && !isIntPool(s))
+      .sort((a, b) => a.player.name.localeCompare(b.player.name));
+    const mainWaitlisted = signups
+      .filter((s) => s.status === 'waitlisted' && !isIntPool(s))
+      .sort((a, b) => (a.waitlist_order || 999) - (b.waitlist_order || 999));
+
     const lotteryPending = signups
-      .filter((s) => s.status === 'lottery_pending')
+      .filter((s) => s.status === 'lottery_pending' && isIntPool(s))
       .sort(
         (a, b) =>
           (b.player?.extra_tickets || 0) - (a.player?.extra_tickets || 0) ||
           a.player.name.localeCompare(b.player.name)
       );
     const selected = signups
-      .filter((s) => s.status === 'selected')
+      .filter((s) => s.status === 'selected' && isIntPool(s))
       .sort((a, b) => a.player.name.localeCompare(b.player.name));
     const waitlisted = signups
-      .filter((s) => s.status === 'waitlisted')
+      .filter((s) => s.status === 'waitlisted' && isIntPool(s))
       .sort((a, b) => (a.waitlist_order || 999) - (b.waitlist_order || 999));
     const helpers = signups
       .filter((s) => s.status === 'helper')
@@ -202,9 +234,14 @@ export default function AdminSessionsTab({
     }
 
     const guaranteedPendingCount = lotteryPending.filter((s) => s.is_guaranteed).length;
+    const mainGuaranteedPendingCount = mainLotteryPending.filter((s) => s.is_guaranteed).length;
 
     return {
       confirmed,
+      mainLotteryPending,
+      mainSelected,
+      mainWaitlisted,
+      mainGuaranteedPendingCount,
       lotteryPending,
       selected,
       waitlisted,
@@ -223,6 +260,24 @@ export default function AdminSessionsTab({
       })`,
       activeSession.location || DEFAULT_LOCATION,
     ];
+
+    if (stats.mainSelected.length > 0) {
+      lines.push(
+        '',
+        `*${isBeginnerSession ? 'Selected Beginners' : 'Selected Players'} (${stats.mainSelected.length}/${activeSession.slot_cap ?? DEFAULT_BEGINNER_CAP}):*`,
+        ...stats.mainSelected.map((s, idx) => `${idx + 1}. ${s.player.name}`)
+      );
+    }
+
+    if (stats.mainWaitlisted.length > 0) {
+      lines.push(
+        '',
+        `*${isBeginnerSession ? 'Beginner Waitlist' : 'Waitlist'} (${stats.mainWaitlisted.length}):*`,
+        ...stats.mainWaitlisted.map(
+          (s, idx) => `#${s.waitlist_order ?? idx + 1} ${s.player.name}`
+        )
+      );
+    }
 
     if (stats.confirmed.length > 0) {
       lines.push(
@@ -299,6 +354,7 @@ export default function AdminSessionsTab({
     setNewDate(dateStr);
     const suggestedLevel = getAlternatingLevelForDate(dateStr);
     setNewLevel(suggestedLevel);
+    setNewIsLottery(suggestedLevel === 'Beginner');
     setNewClosesAt(getDefaultSignupClosesAt(dateStr).closesLocal);
     if (isDefaultClinicTitle(newTitle)) {
       setNewTitle(getDefaultTitleForLevel(suggestedLevel));
@@ -307,6 +363,7 @@ export default function AdminSessionsTab({
 
   const handleNewLevelChange = (lvl) => {
     setNewLevel(lvl);
+    setNewIsLottery(lvl === 'Beginner');
     if (isDefaultClinicTitle(newTitle)) {
       setNewTitle(getDefaultTitleForLevel(lvl));
     }
@@ -329,6 +386,8 @@ export default function AdminSessionsTab({
         sessionDate: newDate,
         eventTime: newEventTime.trim() || DEFAULT_EVENT_TIME,
         location: newLocation.trim() || DEFAULT_LOCATION,
+        isLottery: newIsLottery,
+        slotCap: Number(newSlotCap) || DEFAULT_BEGINNER_CAP,
         intermediateSlotCap: Number(newCap) || DEFAULT_INTERMEDIATE_CAP,
         pityTicketsGain: Number(newPityGain) || DEFAULT_PITY_TICKETS_GAIN,
         isOpen: newIsOpen,
@@ -364,6 +423,8 @@ export default function AdminSessionsTab({
       session_date: editDate || activeSession.session_date,
       event_time: editEventTime.trim() || DEFAULT_EVENT_TIME,
       location: editLocation.trim() || DEFAULT_LOCATION,
+      is_lottery: Boolean(editIsLottery),
+      slot_cap: Math.max(1, Number(editSlotCap) || DEFAULT_BEGINNER_CAP),
       signup_opens_at: opensISO,
       signup_closes_at: closesISO,
     };
@@ -398,6 +459,42 @@ export default function AdminSessionsTab({
     );
     setEditSchedule('');
     setShowScheduleEditor(false);
+  };
+
+  const handleDrawMainLottery = async () => {
+    if (!activeSession) return;
+    if (stats.mainLotteryPending.length === 0) {
+      onToast('No pending lottery sign-ups to draw.', 'error');
+      return;
+    }
+    await runAction(async () => {
+      const res = await store.runClinicLottery(activeSession.id, {
+        pool: 'main',
+        cap: Number(mainLotteryCap) || DEFAULT_BEGINNER_CAP,
+        pityGain: Number(pityGain) >= 0 ? Number(pityGain) : DEFAULT_PITY_TICKETS_GAIN,
+      });
+      onToast(
+        `Main lottery drawn! Selected ${res.selectedCount} player(s), waitlisted ${res.waitlistedCount} (+${pityGain} pity ticket${Number(pityGain) === 1 ? '' : 's'}). Results remain hidden until you click "Show Lottery Results".`
+      );
+    });
+  };
+
+  const handleResetMainLottery = async () => {
+    if (!activeSession) return;
+    if (
+      !(await confirmDialog({
+        title: 'Reset Main Lottery?',
+        message: 'Reset all selected and waitlisted players in the main lottery back to pending and restore pity tickets?',
+        confirmLabel: 'Reset Lottery',
+        tone: 'amber',
+      }))
+    ) {
+      return;
+    }
+    await runAction(
+      () => store.resetClinicLottery(activeSession.id, 'main'),
+      'Main lottery reset and pity tickets restored.'
+    );
   };
 
   const handleDrawLottery = async () => {
@@ -636,6 +733,31 @@ export default function AdminSessionsTab({
                   placeholder="CCUC South"
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
                 />
+              </div>
+
+              <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-cyan-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newIsLottery}
+                    onChange={(e) => setNewIsLottery(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
+                  />
+                  <span>Lottery System (1–4 Player Groups)</span>
+                </label>
+                {newIsLottery && (
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                    <span>{newLevel === 'Beginner' ? 'Beginner Cap:' : 'Slot Cap:'}</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      value={newSlotCap}
+                      onChange={(e) => setNewSlotCap(e.target.value)}
+                      className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-white text-center focus:border-cyan-500 focus:outline-none"
+                    />
+                  </label>
+                )}
               </div>
 
               {newLevel === 'Beginner' && (
@@ -903,6 +1025,8 @@ export default function AdminSessionsTab({
                     setEditDate(activeSession.session_date || '');
                     setEditEventTime(activeSession.event_time || DEFAULT_EVENT_TIME);
                     setEditLocation(activeSession.location || DEFAULT_LOCATION);
+                    setEditIsLottery(Boolean(activeSession.is_lottery));
+                    setEditSlotCap(activeSession.slot_cap ?? DEFAULT_BEGINNER_CAP);
                     setEditOpensAt(toDateTimeLocalValue(activeSession.signup_opens_at));
                     setEditClosesAt(toDateTimeLocalValue(activeSession.signup_closes_at));
                     setEditHostPhone(activeSession.host_phone || '');
@@ -1187,6 +1311,30 @@ export default function AdminSessionsTab({
                       />
                     </div>
                   )}
+                  <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-cyan-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editIsLottery}
+                        onChange={(e) => setEditIsLottery(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
+                      />
+                      <span>Lottery System (Group Sign-Ups)</span>
+                    </label>
+                    {editIsLottery && (
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+                        <span>{editLevel === 'Beginner' ? 'Beginner Cap:' : 'Slot Cap:'}</span>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          value={editSlotCap}
+                          onChange={(e) => setEditSlotCap(e.target.value)}
+                          className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white text-center focus:border-cyan-500 focus:outline-none"
+                        />
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -1357,6 +1505,328 @@ export default function AdminSessionsTab({
               </form>
             )}
           </div>
+
+          {/* Main / Beginner Lottery Panel (when is_lottery is enabled) */}
+          {activeSession.is_lottery && (
+            <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-base font-bold text-white flex flex-wrap items-center gap-2">
+                    <Ticket className="w-5 h-5 text-emerald-400" />
+                    {isBeginnerSession ? 'Beginner Player Lottery' : 'Clinic Player Lottery'} (Groups of 1–4)
+                    {activeSession.lottery_drawn_at &&
+                      (activeSession.lottery_results_visible ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-xs font-semibold text-cyan-300">
+                          <Eye className="w-3 h-3" />
+                          Results Public
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                          <EyeOff className="w-3 h-3" />
+                          Results Hidden
+                        </span>
+                      ))}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Weighted group lottery (default cap <strong className="text-slate-200">24</strong>). Winners reset to 0 pity tickets; waitlisted players gain <strong className="text-cyan-300">+{pityGain}</strong>.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-300">
+                    <span>Max Slots:</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      value={mainLotteryCap}
+                      onChange={(e) => setMainLotteryCap(e.target.value)}
+                      className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white text-center"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || stats.mainLotteryPending.length === 0}
+                    onClick={handleDrawMainLottery}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    Draw ({stats.mainLotteryPending.length})
+                  </button>
+                  {(stats.mainSelected.length > 0 || stats.mainWaitlisted.length > 0) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleResetMainLottery}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 transition"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset
+                    </button>
+                  )}
+                  {activeSession.lottery_drawn_at && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          () =>
+                            store.setLotteryResultsVisible(
+                              activeSession.id,
+                              !activeSession.lottery_results_visible
+                            ),
+                          activeSession.lottery_results_visible
+                            ? 'Lottery results hidden.'
+                            : 'Lottery results published!'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition"
+                    >
+                      {activeSession.lottery_results_visible ? (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5" />
+                          Hide Results
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3.5 h-3.5" />
+                          Show Results
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {stats.mainLotteryPending.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                    Pending Lottery Entries ({stats.mainLotteryPending.length})
+                  </div>
+                  <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                    {stats.mainLotteryPending.map((s) => (
+                      <div
+                        key={s.id}
+                        className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setInspectingPlayer(s.player)}
+                            className="font-medium text-white hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                          >
+                            {s.player.name}
+                          </button>
+                          <span className="text-xs text-slate-400">
+                            {formatPhone(s.player_phone)}
+                          </span>
+                          {s.group_id && stats.groupLabels[s.group_id] && (
+                            <span className="rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                              {stats.groupLabels[s.group_id]}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-cyan-300">
+                            {playerLotteryWeight(s.player?.extra_tickets || 0)}x
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () =>
+                                  store.toggleLotteryGuaranteed(activeSession.id, {
+                                    signupId: s.id,
+                                    groupId: s.group_id,
+                                    isGuaranteed: !s.is_guaranteed,
+                                  }),
+                                s.is_guaranteed
+                                  ? 'Removed guaranteed spot.'
+                                  : 'Marked guaranteed spot.'
+                              )
+                            }
+                            className={`rounded-lg border p-1.5 transition ${
+                              s.is_guaranteed
+                                ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
+                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-amber-300'
+                            }`}
+                            title={s.is_guaranteed ? 'Remove guaranteed spot' : 'Guarantee spot'}
+                          >
+                            <Star className={`w-3.5 h-3.5 ${s.is_guaranteed ? 'fill-amber-300' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.updateSignupStatus(s.id, 'selected', null),
+                                `Selected ${s.player.name}.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            Select
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.removeSignup(s.id),
+                                `Removed ${s.player.name}.`
+                              )
+                            }
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {stats.mainSelected.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                    Selected ({stats.mainSelected.length}/{activeSession.slot_cap ?? DEFAULT_BEGINNER_CAP})
+                  </div>
+                  <div className="divide-y divide-slate-800/80 rounded-xl border border-emerald-500/25 bg-emerald-950/15 overflow-hidden">
+                    {stats.mainSelected.map((s, idx) => (
+                      <div
+                        key={s.id}
+                        className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-emerald-400/70 w-5">{idx + 1}.</span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectingPlayer(s.player)}
+                            className="font-medium text-white hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                          >
+                            {s.player.name}
+                          </button>
+                          <span className="text-xs text-slate-400">
+                            {formatPhone(s.player_phone)}
+                          </span>
+                          {s.group_id && stats.groupLabels[s.group_id] && (
+                            <span className="rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                              {stats.groupLabels[s.group_id]}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () =>
+                                  store.updateSignupStatus(
+                                    s.id,
+                                    'waitlisted',
+                                    stats.mainWaitlisted.length + 1
+                                  ),
+                                `Moved ${s.player.name} to waitlist.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/20"
+                          >
+                            <ArrowDownCircle className="w-3.5 h-3.5" />
+                            Waitlist
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.removeSignup(s.id),
+                                `Removed ${s.player.name}.`
+                              )
+                            }
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {stats.mainWaitlisted.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    Waitlist ({stats.mainWaitlisted.length})
+                  </div>
+                  <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+                    {stats.mainWaitlisted.map((s, idx) => (
+                      <div
+                        key={s.id}
+                        className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-slate-500 w-7">
+                            #{s.waitlist_order ?? idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectingPlayer(s.player)}
+                            className="font-medium text-slate-200 hover:text-cyan-300 hover:underline underline-offset-2 text-left transition"
+                          >
+                            {s.player.name}
+                          </button>
+                          <span className="text-xs text-slate-400">
+                            {formatPhone(s.player_phone)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.updateSignupStatus(s.id, 'selected', null),
+                                `Promoted ${s.player.name} from waitlist.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            <ArrowUpCircle className="w-3.5 h-3.5" />
+                            Promote
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                () => store.removeSignup(s.id),
+                                `Removed ${s.player.name}.`
+                              )
+                            }
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {stats.mainLotteryPending.length === 0 &&
+                stats.mainSelected.length === 0 &&
+                stats.mainWaitlisted.length === 0 && (
+                  <p className="text-xs text-slate-500 italic">
+                    No players have entered this lottery yet.
+                  </p>
+                )}
+            </div>
+          )}
 
           {/* Beginner Clinic: Intermediate Pity Lottery Panel */}
           {isBeginnerSession && (

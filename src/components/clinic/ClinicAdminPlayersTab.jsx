@@ -13,12 +13,15 @@ import {
   Plus,
   Calendar,
   Bell,
+  AlertTriangle,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   formatDateTime,
   formatPhone,
   formatSessionDate,
   hasSessionHappened,
+  isClinicPlayerBlacklisted,
   playerLotteryWeight,
 } from '../../lib/clinicAlgorithms';
 import { confirmDialog } from '../../lib/confirmDialog';
@@ -454,6 +457,17 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                             : ''}
                         </span>
                       )}
+                      {isClinicPlayerBlacklisted(player) ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/45 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
+                          <ShieldAlert className="w-3 h-3" />
+                          Clinic Ban
+                        </span>
+                      ) : (player.clinic_warnings || 0) > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                          <AlertTriangle className="w-3 h-3" />
+                          {player.clinic_warnings} warn
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-400">
@@ -689,6 +703,87 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                             <Save className="w-3.5 h-3.5" />
                             Save
                           </button>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-slate-300">Clinic Drop Warnings</span>
+                          <span className="font-semibold text-amber-300">
+                            {player.clinic_warnings || 0}
+                          </span>
+                        </div>
+                        {isClinicPlayerBlacklisted(player) && (
+                          <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+                            Banned until {formatDateTime(player.clinic_blacklisted_until)}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyPhone === player.phone || (player.clinic_warnings || 0) === 0}
+                            onClick={async () => {
+                              setBusyPhone(player.phone);
+                              try {
+                                await store.updatePlayerClinicSanctions(player.phone, {
+                                  warnings: Math.max(0, (player.clinic_warnings || 0) - 1),
+                                });
+                                await onRefresh();
+                                onToast(`Decremented clinic warnings for ${player.name}.`);
+                              } catch (err) {
+                                onToast(err.message || 'Failed to update warnings.', 'error');
+                              } finally {
+                                setBusyPhone(null);
+                              }
+                            }}
+                            className="flex-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                          >
+                            -1 Warn
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyPhone === player.phone}
+                            onClick={async () => {
+                              setBusyPhone(player.phone);
+                              try {
+                                await store.updatePlayerClinicSanctions(player.phone, {
+                                  warnings: (player.clinic_warnings || 0) + 1,
+                                });
+                                await onRefresh();
+                                onToast(`Added +1 clinic warning for ${player.name}.`);
+                              } catch (err) {
+                                onToast(err.message || 'Failed to update warnings.', 'error');
+                              } finally {
+                                setBusyPhone(null);
+                              }
+                            }}
+                            className="flex-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                          >
+                            +1 Warn
+                          </button>
+                          {isClinicPlayerBlacklisted(player) && (
+                            <button
+                              type="button"
+                              disabled={busyPhone === player.phone}
+                              onClick={async () => {
+                                setBusyPhone(player.phone);
+                                try {
+                                  await store.updatePlayerClinicSanctions(player.phone, {
+                                    blacklistedUntil: null,
+                                  });
+                                  await onRefresh();
+                                  onToast(`Cleared clinic ban for ${player.name}.`);
+                                } catch (err) {
+                                  onToast(err.message || 'Failed to clear ban.', 'error');
+                                } finally {
+                                  setBusyPhone(null);
+                                }
+                              }}
+                              className="w-full rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                            >
+                              Lift 1-Month Clinic Ban
+                            </button>
+                          )}
                         </div>
                       </div>
 

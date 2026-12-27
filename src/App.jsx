@@ -18,6 +18,7 @@ import {
   WifiOff,
   Trophy,
   Megaphone,
+  Wrench,
 } from 'lucide-react';
 import { createStore as createClinicStore } from './lib/clinicStore';
 import { createStore as createOpenGymStore } from './lib/opengymStore';
@@ -43,6 +44,9 @@ const ClinicAdminPromotionsTab = lazy(() =>
 );
 const ClinicAdminHistoryTab = lazy(() =>
   import('./components/clinic/ClinicAdminHistoryTab')
+);
+const ClinicAdminScrimPlannerTab = lazy(() =>
+  import('./components/clinic/ClinicAdminScrimPlannerTab')
 );
 const AdminAuditLogTab = lazy(() =>
   import('./components/AdminAuditLogTab')
@@ -474,7 +478,8 @@ function UnifiedApp({
   );
 
   useEffect(() => {
-    if (isClinicHostOnly && clinicAdminTab !== 'sessions') {
+    const HOST_ALLOWED_CLINIC_TABS = ['sessions', 'scrim-planner'];
+    if (isClinicHostOnly && !HOST_ALLOWED_CLINIC_TABS.includes(clinicAdminTab)) {
       setClinicAdminTab('sessions');
     }
   }, [isClinicHostOnly, clinicAdminTab]);
@@ -968,6 +973,18 @@ function UnifiedApp({
                       mobileLabel: isClinicHostOnly ? 'Clinic' : 'Weeks',
                       icon: Calendar,
                     },
+                    {
+                      id: 'tools-menu',
+                      label: 'Tools',
+                      icon: Wrench,
+                      children: [
+                        {
+                          id: 'scrim-planner',
+                          label: 'Scrim Planner',
+                          icon: Shuffle,
+                        },
+                      ],
+                    },
                     ...(!isClinicHostOnly
                       ? [
                           {
@@ -1039,6 +1056,11 @@ function UnifiedApp({
 
                 {!clinicDashboard ? (
                   <LoadingSpinner label="Loading clinic dashboard..." />
+                ) : clinicAdminTab === 'scrim-planner' ? (
+                  <ClinicAdminScrimPlannerTab
+                    data={clinicDashboard}
+                    onToast={showToast}
+                  />
                 ) : clinicAdminTab === 'sessions' || isClinicHostOnly ? (
                   <ClinicAdminSessionsTab
                     store={clinicStore}

@@ -5,6 +5,7 @@
 
 export const FIRST_SESSION_DATE = '2026-12-05'; // Saturday, Dec 5, 2026 (Beginner)
 export const FIRST_SESSION_LEVEL = 'Beginner';
+export const DEFAULT_BEGINNER_CAP = 24;
 export const DEFAULT_INTERMEDIATE_CAP = 6;
 export const DEFAULT_PITY_TICKETS_GAIN = 1;
 export const DEFAULT_EVENT_TIME = '9am-1pm';
@@ -22,6 +23,12 @@ export const VOLLEYBALL_POSITIONS = [
  * Returns true if a player's name is missing or looks incomplete
  * (e.g. blank, single word without a last name, or first/last initial only).
  */
+export function isClinicPlayerBlacklisted(player, now = new Date()) {
+  const until = player?.clinic_blacklisted_until || player?.blacklisted_until;
+  if (!until) return false;
+  return new Date(until).getTime() > now.getTime();
+}
+
 export function isNameIncomplete(name) {
   const trimmed = String(name || '').trim();
   if (!trimmed) return true;
@@ -479,4 +486,353 @@ export function runWeightedIntermediateLottery(
   }
 
   return { selected, waitlisted };
+}
+
+const SCRIM_POSITION_ORDER = {
+  Setter: 0,
+  'Outside Hitter': 1,
+  Opposite: 2,
+  'Middle Blocker': 3,
+  'Libero / DS': 4,
+};
+
+const DEFAULT_OG_RATING = 1400;
+
+/**
+ * Autobalances Clinic scrimmage teams prioritizing:
+ *   1. Skill level balance (Intermediate vs Beginner counts) — highest weight
+ *   2. Position balance (especially Setters, plus OH/OPP/MB/L-DS) — high weight
+ *   3. Open Gym rating (shrunk gently toward 1400 by matches played) — lesser tie-breaker weight
+ *
+ * @param {Array<{
+ *   id: string,
+ *   name: string,
+ *   skill_level?: string,
+ *   preferred_position?: string | null,
+ *   preferred_positions?: string[],
+ *   opengym_rating?: number | null,
+ *   opengym_matches_played?: number,
+ * }>} players
+ * @param {number} numTeams
+ */
+export function autoBalanceClinicScrimTeams(players = [], numTeams = 2) {
+  const validPlayers = Array.isArray(players) ? players : [];
+  if (validPlayers.length === 0) {
+    return {
+      teams: [],
+      assignments: {},
+      teamSummaries: {},
+      ratingSpread: 0,
+    };
+  }
+
+  const maxAllowed = Math.max(1, Math.min(6, validPlayers.length));
+  const count = Math.max(
+    validPlayers.length >= 2 ? 2 : 1,
+    Math.min(maxAllowed, Math.round(Number(numTeams) || 2))
+  );
+
+  const normalized = validPlayers.map((p) => {
+    const posList =
+      Array.isArray(p.preferred_positions) && p.preferred_positions.length > 0
+        ? p.preferred_positions
+        : p.preferred_position
+          ? [p.preferred_position]
+          : [];
+    const primaryPosition = posList[0] || null;
+    const secondaryPosition = posList[1] || null;
+    const isIntermediate = p.skill_level === 'Intermediate';
+    const hasOgRating = p.opengym_rating != null && !Number.isNaN(Number(p.opengym_rating));
+    const matchesPlayed = Number(p.opengym_matches_played) || 0;
+    const rawRating = hasOgRating ? Number(p.opengym_rating) : DEFAULT_OG_RATING;
+    const confidence = Math.min(1, matchesPlayed / 5);
+    const effectiveRating = hasOgRating
+      ? DEFAULT_OG_RATING + (rawRating - DEFAULT_OG_RATING) * (0.35 + 0.65 * confidence)
+      : DEFAULT_OG_RATING;
+
+    return {
+      ...p,
+      isIntermediate,
+      primaryPosition,
+      secondaryPosition,
+      effectiveRating,
+    };
+  });
+
+  const totalPrimarySetters = normalized.filter((p) => p.primaryPosition === 'Setter').length;
+  const activePositions = [
+    'Outside Hitter',
+    'Opposite',
+    'Middle Blocker',
+    'Libero / DS',
+  ];
+
+  // Phase 1: Initial snake draft sorted by Level -> Setter -> Position -> Effective OG Rating
+  const sorted = [...normalized].sort((a, b) => {
+    if (a.isIntermediate !== b.isIntermediate) return a.isIntermediate ? -1 : 1;
+    const aIsSetter = a.primaryPosition === 'Setter';
+    const bIsSetter = b.primaryPosition === 'Setter';
+    if (aIsSetter !== bIsSetter) return aIsSetter ? -1 : 1;
+    const posA = a.primaryPosition || 'zzz';
+    const posB = b.primaryPosition || 'zzz';
+    if (posA !== posB) return posA.localeCompare(posB);
+    return b.effectiveRating - a.effectiveRating;
+  });
+
+  const teams = Array.from({ length: count }, () => []);
+  sorted.forEach((player, idx) => {
+    const round = Math.floor(idx / count);
+    const offset = idx % count;
+    const teamIdx = round % 2 === 0 ? offset : count - 1 - offset;
+    teams[teamIdx].push(player);
+  });
+
+  const varianceOf = (values) => {
+    if (values.length === 0) return 0;
+    const mean = values.reduce((s, v) => s + v, 0) / values.length;
+    return values.reduce((s, v) => s + (v - mean) * (v - mean), 0) / values.length;
+  };
+
+  const objective = () => {
+    // 1. Level balance (highest priority)
+    const interCounts = teams.map((t) => t.filter((p) => p.isIntermediate).length);
+    const interSpread = Math.max(...interCounts) - Math.min(...interCounts);
+    const levelPenalty =
+      varianceOf(interCounts) * 8000 + Math.max(0, interSpread - 1) * 50000;
+
+    // 2. Position balance (high priority)
+    const setterCounts = teams.map(
+      (t) => t.filter((p) => p.primaryPosition === 'Setter').length
+    );
+    const setterSpread = Math.max(...setterCounts) - Math.min(...setterCounts);
+    let posPenalty =
+      varianceOf(setterCounts) * 6000 + Math.max(0, setterSpread - 1) * 20000;
+
+    if (totalPrimarySetters >= 1) {
+      for (const team of teams) {
+        const primarySetters = team.filter((p) => p.primaryPosition === 'Setter').length;
+        if (primarySetters === 0) {
+          const hasSecondarySetter = team.some((p) => p.secondaryPosition === 'Setter');
+          posPenalty += hasSecondarySetter ? 4000 : 12000;
+        }
+      }
+    }
+
+    for (const pos of activePositions) {
+      const counts = teams.map((t) => t.filter((p) => p.primaryPosition === pos).length);
+      const spread = Math.max(...counts) - Math.min(...counts);
+      let stackPenalty = 0;
+      for (const c of counts) {
+        if (c > 2) stackPenalty += (c - 2) * 3500;
+      }
+      posPenalty +=
+        varianceOf(counts) * 2500 + Math.max(0, spread - 1) * 8000 + stackPenalty;
+    }
+
+    // 3. Open Gym rating balance (lesser tie-breaker priority)
+    const avgRatings = teams.map((t) =>
+      t.length > 0
+        ? t.reduce((s, p) => s + p.effectiveRating, 0) / t.length
+        : DEFAULT_OG_RATING
+    );
+    const ratingSpread = Math.max(...avgRatings) - Math.min(...avgRatings);
+    const ratingPenalty = varianceOf(avgRatings) * 0.6 + ratingSpread * 8;
+
+    return levelPenalty + posPenalty + ratingPenalty;
+  };
+
+  // Phase 2: Pairwise swap local search (up to 150 iterations)
+  let improved = true;
+  let iterations = 0;
+  while (improved && iterations < 150 && count >= 2) {
+    improved = false;
+    iterations++;
+    let bestScore = objective();
+
+    for (let t1 = 0; t1 < count; t1++) {
+      for (let t2 = t1 + 1; t2 < count; t2++) {
+        for (let i = 0; i < teams[t1].length; i++) {
+          for (let j = 0; j < teams[t2].length; j++) {
+            const tmp = teams[t1][i];
+            teams[t1][i] = teams[t2][j];
+            teams[t2][j] = tmp;
+
+            const newScore = objective();
+            if (newScore < bestScore - 1e-6) {
+              bestScore = newScore;
+              improved = true;
+            } else {
+              teams[t2][j] = teams[t1][i];
+              teams[t1][i] = tmp;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const sortTeamPlayers = (list) =>
+    [...list].sort((a, b) => {
+      if (a.isIntermediate !== b.isIntermediate) return a.isIntermediate ? -1 : 1;
+      const rankA = SCRIM_POSITION_ORDER[a.primaryPosition] ?? 99;
+      const rankB = SCRIM_POSITION_ORDER[b.primaryPosition] ?? 99;
+      if (rankA !== rankB) return rankA - rankB;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+  const assignments = {};
+  const teamSummaries = {};
+  const finalTeams = teams.map((team, idx) => {
+    const teamNum = idx + 1;
+    const ordered = sortTeamPlayers(team);
+    const positionCounts = {};
+    let intermediateCount = 0;
+    let beginnerCount = 0;
+    let ratingSum = 0;
+
+    for (const p of ordered) {
+      assignments[p.id] = teamNum;
+      if (p.isIntermediate) intermediateCount += 1;
+      else beginnerCount += 1;
+      if (p.primaryPosition) {
+        positionCounts[p.primaryPosition] = (positionCounts[p.primaryPosition] || 0) + 1;
+      }
+      ratingSum += p.effectiveRating;
+    }
+
+    teamSummaries[teamNum] = {
+      count: ordered.length,
+      intermediateCount,
+      beginnerCount,
+      positionCounts,
+      avgRating:
+        ordered.length > 0
+          ? Math.round((ratingSum / ordered.length) * 10) / 10
+          : DEFAULT_OG_RATING,
+    };
+
+    return ordered;
+  });
+
+  const activeAvgs = Object.values(teamSummaries)
+    .filter((s) => s.count > 0)
+    .map((s) => s.avgRating);
+  const ratingSpread =
+    activeAvgs.length >= 2
+      ? Math.round((Math.max(...activeAvgs) - Math.min(...activeAvgs)) * 10) / 10
+      : 0;
+
+  return {
+    teams: finalTeams,
+    assignments,
+    teamSummaries,
+    ratingSpread,
+  };
+}
+
+export const SCRIM_COURT_SLOTS = [
+  { id: 'lf', label: 'OH1', rowLabel: 'LF', row: 'front', accepts: ['Outside Hitter'] },
+  { id: 'mf', label: 'MB1', rowLabel: 'MF', row: 'front', accepts: ['Middle Blocker'] },
+  { id: 'rf', label: 'OPP', rowLabel: 'RF', row: 'front', accepts: ['Opposite'] },
+  { id: 'lb', label: 'OH2', rowLabel: 'LB', row: 'back', accepts: ['Outside Hitter'] },
+  { id: 'mb', label: 'L / MB2', rowLabel: 'MB', row: 'back', accepts: ['Libero / DS', 'Middle Blocker'] },
+  { id: 'rb', label: 'S', rowLabel: 'RB', row: 'back', accepts: ['Setter'] },
+];
+
+function scorePlayerForCourtSlot(player, slot) {
+  const posList =
+    Array.isArray(player.preferred_positions) && player.preferred_positions.length > 0
+      ? player.preferred_positions
+      : player.preferred_position
+        ? [player.preferred_position]
+        : [];
+
+  if (posList.length === 0) {
+    if (slot.id === 'rb') {
+      return player.skill_level === 'Intermediate' ? 20 : 15;
+    }
+    return 20;
+  }
+
+  let best = 0;
+  for (let idx = 0; idx < posList.length; idx++) {
+    const pos = posList[idx];
+    if (slot.accepts.includes(pos)) {
+      let pts = 35;
+      if (idx === 0) {
+        pts = slot.id === 'mb' && pos === 'Middle Blocker' ? 95 : 100;
+      } else if (idx === 1) {
+        pts = 60;
+      }
+      if (pts > best) best = pts;
+    } else if (
+      (pos === 'Outside Hitter' && slot.id === 'rf') ||
+      (pos === 'Opposite' && (slot.id === 'lf' || slot.id === 'lb'))
+    ) {
+      if (25 > best) best = 25;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Optimally assigns up to 6 players on a team to the 6 volleyball base positions
+ * (OH1, MB1, OPP, OH2, L/MB2, S) using exact bitmask DP over the 6 slots.
+ * Returns { lf, mf, rf, lb, mb, rb } mapping each slot ID to a player ID (or null).
+ */
+export function suggestTeamLineup(teamPlayers = []) {
+  const empty = { lf: null, mf: null, rf: null, lb: null, mb: null, rb: null };
+  if (!Array.isArray(teamPlayers) || teamPlayers.length === 0) return empty;
+
+  // Prefer players with explicit positions first when > 6 players compete for 6 slots,
+  // then Intermediate before Beginner, then name for deterministic tie-breaking.
+  const ordered = [...teamPlayers].sort((a, b) => {
+    const aHasPos = Boolean(
+      (Array.isArray(a.preferred_positions) && a.preferred_positions.length > 0) ||
+        a.preferred_position
+    );
+    const bHasPos = Boolean(
+      (Array.isArray(b.preferred_positions) && b.preferred_positions.length > 0) ||
+        b.preferred_position
+    );
+    if (aHasPos !== bHasPos) return aHasPos ? -1 : 1;
+    const aInt = a.skill_level === 'Intermediate';
+    const bInt = b.skill_level === 'Intermediate';
+    if (aInt !== bInt) return aInt ? -1 : 1;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+
+  const numSlots = SCRIM_COURT_SLOTS.length; // 6
+  const fullMask = 1 << numSlots; // 64
+  const dp = new Array(fullMask).fill(-1);
+  const assign = Array.from({ length: fullMask }, () => null);
+  dp[0] = 0;
+  assign[0] = empty;
+
+  for (const player of ordered) {
+    for (let mask = fullMask - 1; mask >= 0; mask--) {
+      if (dp[mask] < 0) continue;
+      for (let s = 0; s < numSlots; s++) {
+        if (mask & (1 << s)) continue;
+        const nextMask = mask | (1 << s);
+        const slot = SCRIM_COURT_SLOTS[s];
+        const candidateScore = dp[mask] + 10000 + scorePlayerForCourtSlot(player, slot);
+        if (candidateScore > dp[nextMask]) {
+          dp[nextMask] = candidateScore;
+          assign[nextMask] = {
+            ...assign[mask],
+            [slot.id]: player.id,
+          };
+        }
+      }
+    }
+  }
+
+  let bestMask = 0;
+  for (let mask = 1; mask < fullMask; mask++) {
+    if (dp[mask] > dp[bestMask]) bestMask = mask;
+  }
+
+  return assign[bestMask] || empty;
 }
