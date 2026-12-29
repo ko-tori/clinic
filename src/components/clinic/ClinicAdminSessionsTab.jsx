@@ -222,22 +222,31 @@ export default function AdminSessionsTab({
 
     const groupCounts = {};
     const groupPools = {};
+    const groupMembers = {};
     for (const s of signups) {
       if (s.group_id) {
         groupCounts[s.group_id] = (groupCounts[s.group_id] || 0) + 1;
         if (!groupPools[s.group_id]) groupPools[s.group_id] = new Set();
         groupPools[s.group_id].add(isIntPool(s) ? 'intermediate' : 'main');
+        if (!groupMembers[s.group_id]) groupMembers[s.group_id] = [];
+        groupMembers[s.group_id].push(s);
       }
     }
     const groupLabels = {};
+    const groupsList = [];
     let groupIdx = 0;
     for (const [gid, count] of Object.entries(groupCounts)) {
       if (count > 1) {
         const letter = String.fromCharCode(65 + (groupIdx % 26));
         const isMixed = groupPools[gid]?.size > 1;
-        groupLabels[gid] = isMixed
+        const label = isMixed
           ? `Group ${letter} (${count} · Mixed)`
           : `Group ${letter} (${count})`;
+        groupLabels[gid] = label;
+        const members = [...(groupMembers[gid] || [])].sort((a, b) =>
+          (a.player?.name || '').localeCompare(b.player?.name || '')
+        );
+        groupsList.push({ gid, label, isMixed, members });
         groupIdx++;
       }
     }
@@ -257,6 +266,7 @@ export default function AdminSessionsTab({
       helpers,
       spectators,
       groupLabels,
+      groupsList,
       guaranteedPendingCount,
     };
   }, [signups]);
@@ -1574,6 +1584,56 @@ export default function AdminSessionsTab({
             )}
           </div>
 
+          {/* Sign-Up Groups Summary Card */}
+          {stats.groupsList.length > 0 && (
+            <div className="rounded-2xl border border-violet-500/30 bg-slate-900/80 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-violet-400" />
+                  Sign-Up Groups ({stats.groupsList.length})
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  Drawn together all-or-nothing
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {stats.groupsList.map((g) => (
+                  <div
+                    key={g.gid}
+                    className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200">
+                        {g.label}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {g.members.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setInspectingPlayer(m.player)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:border-cyan-500/40 hover:text-cyan-200 transition"
+                        >
+                          <span>{m.player?.name || formatPhone(m.player_phone)}</span>
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              m.lottery_pool === 'intermediate'
+                                ? 'text-violet-300'
+                                : 'text-emerald-300/85'
+                            }`}
+                          >
+                            {m.lottery_pool === 'intermediate' ? 'Int' : 'Beg'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Main / Beginner Lottery Panel (when is_lottery is enabled) */}
           {activeSession.is_lottery && (
             <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-5 space-y-4">
@@ -1882,6 +1942,11 @@ export default function AdminSessionsTab({
                           <span className="text-xs text-slate-400">
                             {formatPhone(s.player_phone)}
                           </span>
+                          {s.group_id && stats.groupLabels[s.group_id] && (
+                            <span className="rounded-full bg-violet-500/15 border border-violet-500/35 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                              {stats.groupLabels[s.group_id]}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button

@@ -484,6 +484,55 @@ export default function PublicSignup({
   const spectatorPlayers = state?.spectator_players || [];
   const pendingIntermediatePlayers = state?.pending_intermediate_players || [];
   const pendingIntermediateCount = state?.pending_intermediate_count || 0;
+
+  const GROUP_BADGE_STYLES = [
+    'border-violet-500/35 bg-violet-500/15 text-violet-200',
+    'border-sky-500/35 bg-sky-500/15 text-sky-200',
+    'border-amber-500/35 bg-amber-500/15 text-amber-200',
+    'border-rose-500/35 bg-rose-500/15 text-rose-200',
+    'border-emerald-500/35 bg-emerald-500/15 text-emerald-200',
+    'border-indigo-500/35 bg-indigo-500/15 text-indigo-200',
+  ];
+  const groupCounts = {};
+  for (const list of [
+    pendingMainPlayers,
+    selectedMain,
+    waitlistedMain,
+    pendingIntermediatePlayers,
+    selectedIntermediate,
+    waitlistedIntermediate,
+  ]) {
+    for (const p of list) {
+      if (p.group_id) {
+        groupCounts[p.group_id] = (groupCounts[p.group_id] || 0) + 1;
+      }
+    }
+  }
+  const groupMetaById = {};
+  let groupLetterIdx = 0;
+  for (const [gid, count] of Object.entries(groupCounts)) {
+    if (count > 1) {
+      const letter = String.fromCharCode(65 + (groupLetterIdx % 26));
+      groupMetaById[gid] = {
+        label: `Group ${letter}`,
+        count,
+        cls: GROUP_BADGE_STYLES[groupLetterIdx % GROUP_BADGE_STYLES.length],
+      };
+      groupLetterIdx += 1;
+    }
+  }
+  const renderGroupBadge = (groupId) => {
+    const meta = groupId ? groupMetaById[groupId] : null;
+    if (!meta) return null;
+    return (
+      <span
+        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold shrink-0 ${meta.cls}`}
+        title={`${meta.label} (${meta.count} players)`}
+      >
+        {meta.label}
+      </span>
+    );
+  };
   const isSessionHost = Boolean(state?.is_host);
   const isMainLottery = Boolean(session?.is_lottery);
   const myClinicWarnings = state?.my_clinic_warnings ?? 0;
@@ -492,6 +541,33 @@ export default function PublicSignup({
     Boolean(myClinicBlacklistedUntil) && new Date(myClinicBlacklistedUntil) > new Date();
 
   const isBeginnerSession = session?.level === 'Beginner';
+  const allPendingEntries = [
+    ...pendingMainPlayers.map((p) => ({ ...p, _pool: 'main' })),
+    ...(isBeginnerSession
+      ? pendingIntermediatePlayers.map((p) => ({ ...p, _pool: 'intermediate' }))
+      : []),
+  ];
+  const pendingGroupBuckets = new Map();
+  const pendingSolos = [];
+  for (const p of allPendingEntries) {
+    if (p.group_id && groupMetaById[p.group_id]) {
+      if (!pendingGroupBuckets.has(p.group_id)) {
+        pendingGroupBuckets.set(p.group_id, []);
+      }
+      pendingGroupBuckets.get(p.group_id).push(p);
+    } else {
+      pendingSolos.push(p);
+    }
+  }
+  const pendingGroups = Array.from(pendingGroupBuckets.entries()).map(([gid, members]) => {
+    const pools = new Set(members.map((m) => m._pool));
+    return {
+      gid,
+      meta: groupMetaById[gid],
+      isMixed: pools.size > 1,
+      members,
+    };
+  });
   const loggedInPlayer = loggedInProfile?.player || null;
   const isIntermediateOnBeginner =
     Boolean(playerSession) &&
@@ -1613,33 +1689,109 @@ export default function PublicSignup({
         </div>
       )}
 
-      {/* Entered Main Lottery Players (before draw / while results hidden) */}
-      {isMainLottery && pendingMainPlayers.length > 0 && (
+      {/* Entered Players (unified view grouping multi-player sign-ups together) */}
+      {isMainLottery && allPendingEntries.length > 0 && (
         <div className="rounded-2xl border border-cyan-500/25 bg-slate-900/80 p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white flex items-center gap-2">
               <Ticket className="w-5 h-5 text-cyan-400" />
-              {isBeginnerSession ? 'Entered Beginners' : 'Entered Players'} (
-              {pendingMainPlayers.length})
+              Entered Players ({allPendingEntries.length})
             </h2>
-            <span className="text-xs text-slate-400 shrink-0">
-              {session.slot_cap ?? 24} spots
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+              {isBeginnerSession ? (
+                <>
+                  <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-emerald-200">
+                    {pendingMainPlayers.length} / {session.slot_cap ?? 24} Beginners
+                  </span>
+                  <span className="rounded-full border border-violet-500/35 bg-violet-500/15 px-2.5 py-0.5 text-violet-200">
+                    {pendingIntermediatePlayers.length} / {session.intermediate_slot_cap ?? 6}{' '}
+                    Intermediates
+                  </span>
+                </>
+              ) : (
+                <span className="text-xs font-normal text-slate-400 shrink-0">
+                  {session.slot_cap ?? 24} spots
+                </span>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {pendingMainPlayers.map((p, idx) => (
-              <div
-                key={p.phone || `${p.name}-${idx}`}
-                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
-              >
-                <span className="text-slate-100 font-medium flex items-center min-w-0">
-                  <span className="text-slate-500 mr-2 text-xs shrink-0">{idx + 1}.</span>
-                  {renderAdminPlayerName(p.name, p.phone, 'truncate')}
-                </span>
+          {pendingGroups.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {pendingGroups.map((g) => (
+                <div
+                  key={g.gid}
+                  className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold shrink-0 ${g.meta.cls}`}
+                    >
+                      {g.meta.label} · {g.members.length} players
+                      {g.isMixed ? ' · Mixed' : ''}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {g.members.map((p, idx) => (
+                      <div
+                        key={p.phone || `${p.name}-${idx}`}
+                        className="flex items-center justify-between gap-2 text-sm"
+                      >
+                        <span className="text-slate-100 font-medium truncate">
+                          {renderAdminPlayerName(p.name, p.phone, 'truncate')}
+                        </span>
+                        {isBeginnerSession && (
+                          <span
+                            className={`rounded-full border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                              p._pool === 'intermediate'
+                                ? 'border-violet-500/35 bg-violet-500/15 text-violet-200'
+                                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                            }`}
+                          >
+                            {p._pool === 'intermediate' ? 'Int' : 'Beg'}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {pendingSolos.length > 0 && (
+            <div className="space-y-2">
+              {pendingGroups.length > 0 && (
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Solo Entries ({pendingSolos.length})
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {pendingSolos.map((p, idx) => (
+                  <div
+                    key={p.phone || `${p.name}-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
+                  >
+                    <span className="text-slate-100 font-medium flex items-center min-w-0">
+                      <span className="text-slate-500 mr-2 text-xs shrink-0">{idx + 1}.</span>
+                      {renderAdminPlayerName(p.name, p.phone, 'truncate')}
+                    </span>
+                    {isBeginnerSession && (
+                      <span
+                        className={`rounded-full border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                          p._pool === 'intermediate'
+                            ? 'border-violet-500/35 bg-violet-500/15 text-violet-200'
+                            : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                        }`}
+                      >
+                        {p._pool === 'intermediate' ? 'Int' : 'Beg'}
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1656,12 +1808,13 @@ export default function PublicSignup({
             {selectedMain.map((p, idx) => (
               <div
                 key={p.phone || idx}
-                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
+                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
               >
                 <span className="text-slate-100 font-medium flex items-center min-w-0">
                   <span className="text-slate-500 mr-2 text-xs shrink-0">{idx + 1}.</span>
                   {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
+                {renderGroupBadge(p.group_id)}
               </div>
             ))}
           </div>
@@ -1678,7 +1831,7 @@ export default function PublicSignup({
             {waitlistedMain.map((p, idx) => (
               <div
                 key={p.phone || idx}
-                className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
+                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
               >
                 <span className="flex items-center min-w-0">
                   <span className="text-slate-500 mr-2 text-xs shrink-0">
@@ -1686,6 +1839,7 @@ export default function PublicSignup({
                   </span>
                   {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
+                {renderGroupBadge(p.group_id)}
               </div>
             ))}
           </div>
@@ -1717,8 +1871,8 @@ export default function PublicSignup({
         </div>
       )}
 
-      {/* Entered Intermediate Players (before draw / while results hidden) */}
-      {isBeginnerSession && pendingIntermediatePlayers.length > 0 && (
+      {/* Entered Intermediate Players (legacy non-lottery Beginner sessions only) */}
+      {!isMainLottery && isBeginnerSession && pendingIntermediatePlayers.length > 0 && (
         <div className="rounded-2xl border border-cyan-500/25 bg-slate-900/80 p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -1740,9 +1894,12 @@ export default function PublicSignup({
                   <span className="text-cyan-400/70 mr-2 text-xs shrink-0">{idx + 1}.</span>
                   {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
-                <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[11px] font-medium text-violet-300 shrink-0">
-                  Intermediate
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {renderGroupBadge(p.group_id)}
+                  <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[11px] font-medium text-violet-300 shrink-0">
+                    Intermediate
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -1770,9 +1927,12 @@ export default function PublicSignup({
                   <span className="text-cyan-400/70 mr-2 text-xs shrink-0">{idx + 1}.</span>
                   {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
-                <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[11px] font-medium text-violet-300 shrink-0">
-                  Intermediate
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {renderGroupBadge(p.group_id)}
+                  <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[11px] font-medium text-violet-300 shrink-0">
+                    Intermediate
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -1789,7 +1949,7 @@ export default function PublicSignup({
             {waitlistedIntermediate.map((p, idx) => (
               <div
                 key={p.phone || idx}
-                className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
+                className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5 text-sm text-slate-300"
               >
                 <span className="flex items-center min-w-0">
                   <span className="text-slate-500 mr-2 text-xs shrink-0">
@@ -1797,6 +1957,7 @@ export default function PublicSignup({
                   </span>
                   {renderAdminPlayerName(p.name, p.phone, 'truncate')}
                 </span>
+                {renderGroupBadge(p.group_id)}
               </div>
             ))}
           </div>
