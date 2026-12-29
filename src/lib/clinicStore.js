@@ -10,6 +10,7 @@ import {
   isClinicAttendanceStatus,
   normalizePhone,
   runWeightedIntermediateLottery,
+  runWeightedJointClinicLottery,
 } from './clinicAlgorithms';
 
 function toE164Phone(rawPhone) {
@@ -1258,19 +1259,179 @@ function createSupabaseStore() {
       });
     },
 
-    async runClinicLottery(sessionId, { pool = 'main', cap, pityGain } = {}) {
-      const targetPool = pool === 'intermediate' ? 'intermediate' : 'main';
-      const [{ data: session, error: sessErr }, { data: signups, error: sigErr }] =
-        await Promise.all([
-          supabase.from('clinic_sessions').select('*').eq('id', sessionId).single(),
-          supabase
-            .from('clinic_signups')
-            .select('id, player_phone, group_id, is_guaranteed, status, lottery_pool')
-            .eq('session_id', sessionId)
-            .eq('lottery_pool', targetPool)
-            .is('withdrawn_at', null),
-        ]);
+    async runClinicLottery(sessionId, { pool = 'main', cap, mainCap, intermediateCap, pityGain } = {}) {
+      const { data: session, error: sessErr } = await supabase
+        .from('clinic_sessions')
+        .select('*')
+        .eq('id', sessionId)
+        .single();
       if (sessErr) throw sessErr;
+
+      const isJoint = session.level === 'Beginner' && Boolean(session.is_lottery);
+      const gain = Math.max(
+        0,
+        Number(pityGain ?? session.pity_tickets_gain ?? DEFAULT_PITY_TICKETS_GAIN)
+      );
+
+      if (isJoint) {
+        const { data: signups, error: sigErr } = await supabase
+          .from('clinic_signups')
+          .select('id, player_phone, group_id, is_guaranteed, status, lottery_pool')
+          .eq('session_id', sessionId)
+          .in('lottery_pool', ['main', 'intermediate'])
+          .is('withdrawn_at', null);
+        if (sigErr) throw sigErr;
+
+        const alreadyMain = (signups || []).filter(
+          (s) => s.status === 'selected' && s.lottery_pool !== 'intermediate'
+        ).length;
+        const alreadyInt = (signups || []).filter(
+          (s) => s.status === 'selected' && s.lottery_pool === 'intermediate'
+        ).length;
+        const effectiveMainCap = Number(mainCap ?? cap ?? session.slot_cap ?? DEFAULT_BEGINNER_CAP);
+        const effectiveIntCap = Number(
+          intermediateCap ?? session.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP
+        );
+        const availableMain = Math.max(0, effectiveMainCap - alreadyMain);
+        const availableInt = Math.max(0, effectiveIntCap - alreadyInt);
+
+        const pending = (signups || []).filter((s) => s.status === 'lottery_pending');
+        const phones = pending.map((s) => s.player_phone);
+
+        let profilesByPhone = {};
+        if (phones.length > 0) {
+          const { data: profiles, error: profErr } = await supabase
+            .from('clinic_player_profiles')
+            .select('player_phone, extra_tickets, consecutive_losses')
+            .in('player_phone', phones);
+          if (profErr) throw profErr;
+          profilesByPhone = Object.fromEntries((profiles || []).map((p) => [p.player_phone, p]));
+        }
+
+        const { selected, waitlisted } = runWeightedJointClinicLottery(
+          pending.map((s) => ({
+            signupId: s.id,
+            playerPhone: s.player_phone,
+            lotteryPool: s.lottery_pool === 'intermediate' ? 'intermediate' : 'main',
+            extraTickets: profilesByPhone[s.player_phone]?.extra_tickets || 0,
+            groupId: s.group_id || null,
+            isGuaranteed: Boolean(s.is_guaranteed),
+          })),
+          { mainCap: availableMain, intermediateCap: availableInt }
+        );
+
+        const now = new Date().toISOString();
+
+        await Promise.all([
+          ...selected.map((item) =>
+            supabase
+              .from('clinic_signups')
+              .update({
+                status: 'selected',
+                waitlist_order: null,
+                lottery_weight: item.weight,
+                previous_extra_tickets: item.previousExtraTickets,
+              })
+              .eq('id', item.signupId)
+          ),
+          ...waitlisted.map((item) =>
+            supabase
+              .from('clinic_signups')
+              .update({
+                status: 'waitlisted',
+                waitlist_order: item.waitlistOrder,
+                lottery_weight: item.weight,
+                previous_extra_tickets: item.previousExtraTickets,
+              })
+              .eq('id', item.signupId)
+          ),
+          ...selected.map((item) =>
+            supabase
+              .from('clinic_player_profiles')
+              .upsert(
+                {
+                  player_phone: item.playerPhone,
+                  extra_tickets: 0,
+                  consecutive_losses: 0,
+                  updated_at: now,
+                },
+                { onConflict: 'player_phone' }
+              )
+          ),
+          ...waitlisted.map((item) => {
+            const prev = profilesByPhone[item.playerPhone] || {};
+            return supabase
+              .from('clinic_player_profiles')
+              .upsert(
+                {
+                  player_phone: item.playerPhone,
+                  extra_tickets: (prev.extra_tickets || 0) + gain,
+                  consecutive_losses: (prev.consecutive_losses || 0) + 1,
+                  updated_at: now,
+                },
+                { onConflict: 'player_phone' }
+              );
+          }),
+        ]);
+
+        const { error: updErr } = await supabase
+          .from('clinic_sessions')
+          .update({
+            lottery_drawn_at: now,
+            lottery_results_visible: false,
+            is_open: false,
+            pity_tickets_gain: gain,
+            slot_cap: effectiveMainCap,
+            intermediate_slot_cap: effectiveIntCap,
+          })
+          .eq('id', sessionId);
+        if (updErr) throw updErr;
+
+        const mainSelectedCount = selected.filter((i) => i.lotteryPool !== 'intermediate').length;
+        const intSelectedCount = selected.filter((i) => i.lotteryPool === 'intermediate').length;
+        const mainWaitlistedCount = waitlisted.filter((i) => i.lotteryPool !== 'intermediate').length;
+        const intWaitlistedCount = waitlisted.filter((i) => i.lotteryPool === 'intermediate').length;
+
+        const sessLabel = `${session.title} (${session.session_date})`;
+        await logAudit({
+          category: 'lottery',
+          action: 'lottery.run',
+          targetType: 'session',
+          targetId: sessionId,
+          targetLabel: sessLabel,
+          summary: `Ran joint Beginner clinic lottery for "${sessLabel}" — ${mainSelectedCount} Beg / ${intSelectedCount} Int selected, ${mainWaitlistedCount} Beg / ${intWaitlistedCount} Int waitlisted (caps ${effectiveMainCap}/${effectiveIntCap}, +${gain} pity tickets)`,
+          metadata: {
+            pool: 'joint',
+            selected_count: selected.length,
+            waitlisted_count: waitlisted.length,
+            main_selected_count: mainSelectedCount,
+            main_waitlisted_count: mainWaitlistedCount,
+            intermediate_selected_count: intSelectedCount,
+            intermediate_waitlisted_count: intWaitlistedCount,
+            main_cap: effectiveMainCap,
+            intermediate_cap: effectiveIntCap,
+            pity_tickets_gain: gain,
+          },
+        });
+
+        return {
+          selectedCount: selected.length,
+          waitlistedCount: waitlisted.length,
+          mainSelectedCount,
+          mainWaitlistedCount,
+          intermediateSelectedCount: intSelectedCount,
+          intermediateWaitlistedCount: intWaitlistedCount,
+          isJoint: true,
+        };
+      }
+
+      const targetPool = pool === 'intermediate' ? 'intermediate' : 'main';
+      const { data: signups, error: sigErr } = await supabase
+        .from('clinic_signups')
+        .select('id, player_phone, group_id, is_guaranteed, status, lottery_pool')
+        .eq('session_id', sessionId)
+        .eq('lottery_pool', targetPool)
+        .is('withdrawn_at', null);
       if (sigErr) throw sigErr;
 
       const alreadySelectedCount = (signups || []).filter((s) => s.status === 'selected').length;
@@ -1280,7 +1441,6 @@ function createSupabaseStore() {
           : session.intermediate_slot_cap ?? DEFAULT_INTERMEDIATE_CAP;
       const effectiveCap = Number(cap ?? defaultCap);
       const availableSlots = Math.max(0, effectiveCap - alreadySelectedCount);
-      const gain = Math.max(0, Number(pityGain ?? session.pity_tickets_gain ?? DEFAULT_PITY_TICKETS_GAIN));
 
       const pending = (signups || []).filter((s) => s.status === 'lottery_pending');
       const phones = pending.map((s) => s.player_phone);
@@ -1401,16 +1561,29 @@ function createSupabaseStore() {
     },
 
     async resetClinicLottery(sessionId, pool = 'main') {
-      const targetPool = pool === 'intermediate' ? 'intermediate' : 'main';
-      const [{ data: sess }, { data: signups, error: sigErr }] = await Promise.all([
-        supabase.from('clinic_sessions').select('title, session_date').eq('id', sessionId).maybeSingle(),
-        supabase
-          .from('clinic_signups')
-          .select('id, player_phone, status, previous_extra_tickets, lottery_pool')
-          .eq('session_id', sessionId)
-          .eq('lottery_pool', targetPool)
-          .in('status', ['selected', 'waitlisted']),
-      ]);
+      const { data: sess } = await supabase
+        .from('clinic_sessions')
+        .select('title, session_date, level, is_lottery')
+        .eq('id', sessionId)
+        .maybeSingle();
+
+      const resetAll =
+        pool === 'all' || (sess?.level === 'Beginner' && Boolean(sess?.is_lottery));
+      const targetPool = resetAll
+        ? 'all'
+        : pool === 'intermediate'
+          ? 'intermediate'
+          : 'main';
+
+      let sigQuery = supabase
+        .from('clinic_signups')
+        .select('id, player_phone, status, previous_extra_tickets, lottery_pool')
+        .eq('session_id', sessionId)
+        .in('status', ['selected', 'waitlisted']);
+      if (!resetAll) {
+        sigQuery = sigQuery.eq('lottery_pool', targetPool);
+      }
+      const { data: signups, error: sigErr } = await sigQuery;
       if (sigErr) throw sigErr;
 
       const now = new Date().toISOString();
@@ -1460,7 +1633,11 @@ function createSupabaseStore() {
       }
 
       const sessLabel = sess ? `${sess.title} (${sess.session_date})` : sessionId;
-      const poolLabel = targetPool === 'main' ? 'Main / Beginner' : 'Intermediate';
+      const poolLabel = resetAll
+        ? 'Beginner & Intermediate'
+        : targetPool === 'main'
+          ? 'Main / Beginner'
+          : 'Intermediate';
       await logAudit({
         category: 'lottery',
         action: 'lottery.reset',

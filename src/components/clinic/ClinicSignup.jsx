@@ -287,15 +287,6 @@ export default function PublicSignup({
       (p) => p.phone && normalizePhone(p.phone) === cleanPhone
     );
     if (
-      state?.session?.level === 'Beginner' &&
-      existing?.skill_level === 'Intermediate'
-    ) {
-      setGuestError(
-        `${existing.name} is an Intermediate player — they must enter the Intermediate lottery instead.`
-      );
-      return;
-    }
-    if (
       state?.session?.level === 'Intermediate' &&
       existing &&
       existing.skill_level !== 'Intermediate'
@@ -342,13 +333,13 @@ export default function PublicSignup({
       return;
     }
 
-    const isIntGroup =
+    const isLegacyIntOnly =
       !asSpectator &&
       state.session.level === 'Beginner' &&
+      !Boolean(state.session.is_lottery) &&
       loggedInPlayer?.skill_level === 'Intermediate';
-    const useIntermediateGroupSubmission = isIntGroup && groupmates.length > 0;
-    const useMainGroupSubmission =
-      !asSpectator && !isIntGroup && Boolean(state.session.is_lottery);
+    const useIntermediateGroupSubmission = isLegacyIntOnly && groupmates.length > 0;
+    const useMainGroupSubmission = !asSpectator && Boolean(state.session.is_lottery);
 
     setSubmitting(true);
     try {
@@ -482,6 +473,7 @@ export default function PublicSignup({
   const confirmedPlayers = state?.confirmed_players || [];
   const selectedMain = resultsVisible ? state?.selected_main_players || [] : [];
   const waitlistedMain = resultsVisible ? state?.waitlisted_main_players || [] : [];
+  const pendingMainPlayers = state?.pending_main_players || [];
   const pendingMainCount = state?.pending_main_count || 0;
   const selectedIntermediate = resultsVisible
     ? state?.selected_intermediate_players || []
@@ -490,6 +482,7 @@ export default function PublicSignup({
     ? state?.waitlisted_intermediate_players || []
     : [];
   const spectatorPlayers = state?.spectator_players || [];
+  const pendingIntermediatePlayers = state?.pending_intermediate_players || [];
   const pendingIntermediateCount = state?.pending_intermediate_count || 0;
   const isSessionHost = Boolean(state?.is_host);
   const isMainLottery = Boolean(session?.is_lottery);
@@ -509,17 +502,17 @@ export default function PublicSignup({
     session?.level === 'Intermediate' &&
     Boolean(loggedInPlayer) &&
     loggedInPlayer.skill_level !== 'Intermediate';
-  const isMainLotteryEligible =
+  const isUnifiedGroupLottery =
+    Boolean(playerSession) && isMainLottery && !isBlockedBeginner;
+  const isLegacyIntermediateOnlyLottery =
     Boolean(playerSession) &&
-    isMainLottery &&
-    !isIntermediateOnBeginner &&
-    !isBlockedBeginner;
+    isBeginnerSession &&
+    !isMainLottery &&
+    loggedInPlayer?.skill_level === 'Intermediate';
   const mainGroupCandidates =
-    session?.level === 'Beginner'
-      ? registeredPlayers.filter((p) => p.skill_level !== 'Intermediate')
-      : session?.level === 'Intermediate'
-        ? registeredPlayers.filter((p) => p.skill_level === 'Intermediate')
-        : registeredPlayers;
+    session?.level === 'Intermediate'
+      ? registeredPlayers.filter((p) => p.skill_level === 'Intermediate')
+      : registeredPlayers;
   const activeSignupForLoggedIn =
     playerSession && session && !isSessionHost
       ? state?.my_signup ||
@@ -846,11 +839,10 @@ export default function PublicSignup({
             <span>
               {isBeginnerSession && isMainLottery ? (
                 <>
-                  <strong>Beginner Clinic Lottery:</strong> Groups of 1–4 Beginners are drawn
-                  together by weighted pity lottery for up to{' '}
-                  <strong>{session.slot_cap ?? 24} spots</strong>. Intermediate players enter a
-                  separate lottery for up to{' '}
-                  <strong>{session.intermediate_slot_cap} spots</strong>.
+                  <strong>Beginner Clinic Lottery:</strong> Beginners and Intermediates can sign up
+                  together in groups of 1–4, drawn all-or-nothing by weighted pity lottery with
+                  separate caps of <strong>{session.slot_cap ?? 24} Beginner</strong> and{' '}
+                  <strong>{session.intermediate_slot_cap} Intermediate spots</strong>.
                 </>
               ) : isMainLottery ? (
                 <>
@@ -939,9 +931,11 @@ export default function PublicSignup({
               <div>
                 <p className="font-semibold">
                   {result.registered?.length > 1
-                    ? `Group entered into the ${
-                        result.lottery_pool === 'main' ? 'clinic' : 'Intermediate'
-                      } lottery! (${result.registered.join(', ')})`
+                    ? result.is_mixed_group
+                      ? `Mixed group entered into the clinic lottery! (${result.registered.join(', ')})`
+                      : `Group entered into the ${
+                          result.lottery_pool === 'main' ? 'clinic' : 'Intermediate'
+                        } lottery! (${result.registered.join(', ')})`
                     : result.already_signed_up
                       ? `${result.name}, you're already in the ${
                           result.lottery_pool === 'main' ? 'clinic' : 'Intermediate'
@@ -951,12 +945,13 @@ export default function PublicSignup({
                         } lottery!`}
                 </p>
                 <p className="text-sm text-cyan-200/80 mt-0.5">
-                  Up to{' '}
-                  {result.lottery_pool === 'main'
-                    ? session?.slot_cap ?? 24
-                    : session?.intermediate_slot_cap ?? 6}{' '}
-                  players will be drawn by weighted pity lottery (groups drawn together) once
-                  sign-ups close.
+                  {result.is_mixed_group
+                    ? `Up to ${session?.slot_cap ?? 24} Beginner and ${session?.intermediate_slot_cap ?? 6} Intermediate spots will be drawn by weighted pity lottery (groups stay together across both caps) once sign-ups close.`
+                    : `Up to ${
+                        result.lottery_pool === 'main'
+                          ? session?.slot_cap ?? 24
+                          : session?.intermediate_slot_cap ?? 6
+                      } players will be drawn by weighted pity lottery (groups drawn together) once sign-ups close.`}
                 </p>
               </div>
             </div>
@@ -1166,7 +1161,7 @@ export default function PublicSignup({
                       )}
                       {loggedInPlayer?.skill_level && <> · {loggedInPlayer.skill_level}</>}
                     </p>
-                    {(isIntermediateOnBeginner || isMainLotteryEligible) && (
+                    {(isIntermediateOnBeginner || isUnifiedGroupLottery) && (
                       <p className="inline-flex items-center gap-1.5 text-xs text-cyan-300 mt-1.5 font-medium">
                         <Ticket className="w-3.5 h-3.5" />
                         Pity: {loggedInPlayer?.extra_tickets ?? 0}{' '}
@@ -1188,26 +1183,28 @@ export default function PublicSignup({
                           type="submit"
                           disabled={submitting || isClinicBanned}
                           className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-lg ${
-                            isIntermediateOnBeginner || isMainLotteryEligible
+                            isIntermediateOnBeginner || isUnifiedGroupLottery
                               ? 'bg-cyan-400 hover:bg-cyan-300 disabled:hover:bg-cyan-400 shadow-cyan-500/20'
                               : 'bg-emerald-500 hover:bg-emerald-400 disabled:hover:bg-emerald-500 shadow-emerald-500/20'
                           }`}
                         >
-                          {(isIntermediateOnBeginner || isMainLotteryEligible) && (
+                          {(isIntermediateOnBeginner || isUnifiedGroupLottery) && (
                             <Ticket className="w-4 h-4" />
                           )}
                           {submitting
-                            ? isIntermediateOnBeginner || isMainLotteryEligible
+                            ? isIntermediateOnBeginner || isUnifiedGroupLottery
                               ? 'Entering Lottery...'
                               : 'Signing Up...'
-                            : isIntermediateOnBeginner
+                            : isUnifiedGroupLottery
                               ? groupmates.length > 0
                                 ? `Enter Group in Lottery (${groupmates.length + 1})`
-                                : 'Enter Intermediate Lottery'
-                              : isMainLotteryEligible
+                                : isIntermediateOnBeginner
+                                  ? 'Enter Intermediate Lottery'
+                                  : `Enter ${isBeginnerSession ? 'Beginner ' : ''}Lottery`
+                              : isIntermediateOnBeginner
                                 ? groupmates.length > 0
                                   ? `Enter Group in Lottery (${groupmates.length + 1})`
-                                  : `Enter ${isBeginnerSession ? 'Beginner ' : ''}Lottery`
+                                  : 'Enter Intermediate Lottery'
                                 : 'Sign Up for Clinic'}
                         </button>
                       )}
@@ -1224,8 +1221,8 @@ export default function PublicSignup({
                   )}
                 </div>
 
-                {/* Main-pool Group Sign-Up Selector (1–4 players, supports guests) */}
-                {isMainLotteryEligible && (
+                {/* Unified Group Sign-Up Selector (1–4 players, supports mixed groups on Beginner clinics & new guests) */}
+                {isUnifiedGroupLottery && (
                   <div className="space-y-2.5 pt-3 border-t border-slate-800">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="block text-xs font-medium text-slate-300">
@@ -1265,11 +1262,7 @@ export default function PublicSignup({
                       value={groupmates}
                       onChange={setGroupmates}
                       excludePhones={[loggedInPlayer?.phone || playerSession?.phone].filter(Boolean)}
-                      placeholder={
-                        isBeginnerSession
-                          ? 'Search Beginner players by name or phone...'
-                          : 'Search players by name or phone...'
-                      }
+                      placeholder="Search players by name or phone..."
                       emptyMessage="No matching registered players found."
                     />
 
@@ -1351,13 +1344,15 @@ export default function PublicSignup({
                     )}
 
                     <p className="text-[11px] text-slate-500">
-                      Groups are drawn together all-or-nothing, weighted by average pity tickets.
+                      {isBeginnerSession
+                        ? `Beginners and Intermediates can group together (drawn all-or-nothing across separate ${session?.slot_cap ?? 24} Beginner / ${session?.intermediate_slot_cap ?? 6} Intermediate caps), weighted by average pity tickets.`
+                        : 'Groups are drawn together all-or-nothing, weighted by average pity tickets.'}
                     </p>
                   </div>
                 )}
 
-                {/* Optional Intermediate Lottery Groupmate Selector (existing Intermediate players only) */}
-                {isIntermediateOnBeginner && (
+                {/* Optional Intermediate Lottery Groupmate Selector (legacy non-lottery Beginner sessions only) */}
+                {isLegacyIntermediateOnlyLottery && (
                   <div className="space-y-2 pt-3 border-t border-slate-800">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-medium text-slate-300">
@@ -1618,6 +1613,36 @@ export default function PublicSignup({
         </div>
       )}
 
+      {/* Entered Main Lottery Players (before draw / while results hidden) */}
+      {isMainLottery && pendingMainPlayers.length > 0 && (
+        <div className="rounded-2xl border border-cyan-500/25 bg-slate-900/80 p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+              <Ticket className="w-5 h-5 text-cyan-400" />
+              {isBeginnerSession ? 'Entered Beginners' : 'Entered Players'} (
+              {pendingMainPlayers.length})
+            </h2>
+            <span className="text-xs text-slate-400 shrink-0">
+              {session.slot_cap ?? 24} spots
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {pendingMainPlayers.map((p, idx) => (
+              <div
+                key={p.phone || `${p.name}-${idx}`}
+                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
+              >
+                <span className="text-slate-100 font-medium flex items-center min-w-0">
+                  <span className="text-slate-500 mr-2 text-xs shrink-0">{idx + 1}.</span>
+                  {renderAdminPlayerName(p.name, p.phone, 'truncate')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Selected Main Lottery Players */}
       {isMainLottery && selectedMain.length > 0 && (
         <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/80 p-6 space-y-4">
@@ -1685,6 +1710,38 @@ export default function PublicSignup({
                 <span className="text-slate-100 font-medium flex items-center min-w-0">
                   <span className="text-slate-500 mr-2 text-xs shrink-0">{idx + 1}.</span>
                   {renderAdminPlayerName(p.name, p.phone, 'truncate')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Entered Intermediate Players (before draw / while results hidden) */}
+      {isBeginnerSession && pendingIntermediatePlayers.length > 0 && (
+        <div className="rounded-2xl border border-cyan-500/25 bg-slate-900/80 p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+              <Ticket className="w-5 h-5 text-cyan-400" />
+              Entered Intermediate Players ({pendingIntermediatePlayers.length})
+            </h2>
+            <span className="text-xs text-slate-400 shrink-0">
+              {session.intermediate_slot_cap} spots
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {pendingIntermediatePlayers.map((p, idx) => (
+              <div
+                key={p.phone || `${p.name}-${idx}`}
+                className="flex items-center justify-between rounded-lg border border-cyan-500/20 bg-cyan-950/20 px-3 py-2 text-sm gap-2"
+              >
+                <span className="text-slate-100 font-medium flex items-center min-w-0">
+                  <span className="text-cyan-400/70 mr-2 text-xs shrink-0">{idx + 1}.</span>
+                  {renderAdminPlayerName(p.name, p.phone, 'truncate')}
+                </span>
+                <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2 py-0.5 text-[11px] font-medium text-violet-300 shrink-0">
+                  Intermediate
                 </span>
               </div>
             ))}

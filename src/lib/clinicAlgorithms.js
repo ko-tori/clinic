@@ -503,6 +503,145 @@ export function runWeightedIntermediateLottery(
   return { selected, waitlisted };
 }
 
+/**
+ * Joint weighted sampling without replacement across Beginner ('main') and
+ * Intermediate ('intermediate') pools on a Beginner lottery clinic.
+ * Mixed groups are drawn all-or-nothing and only selected when BOTH pools have
+ * enough remaining spots. Waitlist positions are numbered contiguously per pool.
+ *
+ * @param {Array<{ signupId: string, playerPhone: string, lotteryPool?: string, extraTickets: number, groupId?: string | null, isGuaranteed?: boolean }>} entries
+ * @param {{ mainCap?: number, intermediateCap?: number }} caps
+ * @param {() => number} rng
+ */
+export function runWeightedJointClinicLottery(
+  entries,
+  { mainCap = DEFAULT_BEGINNER_CAP, intermediateCap = DEFAULT_INTERMEDIATE_CAP } = {},
+  rng = Math.random
+) {
+  const groupsMap = new Map();
+  for (const e of entries) {
+    const extra = Math.max(0, Number(e.extraTickets) || 0);
+    const pool = e.lotteryPool === 'intermediate' ? 'intermediate' : 'main';
+    const key = e.groupId || `solo-${e.signupId}`;
+    if (!groupsMap.has(key)) {
+      groupsMap.set(key, {
+        members: [],
+        mainCount: 0,
+        intCount: 0,
+        isGuaranteed: false,
+      });
+    }
+    const bucket = groupsMap.get(key);
+    if (e.isGuaranteed) bucket.isGuaranteed = true;
+    if (pool === 'intermediate') bucket.intCount += 1;
+    else bucket.mainCount += 1;
+    bucket.members.push({
+      signupId: e.signupId,
+      playerPhone: e.playerPhone,
+      lotteryPool: pool,
+      previousExtraTickets: extra,
+      weight: playerLotteryWeight(extra),
+    });
+  }
+
+  const allGroups = Array.from(groupsMap.entries()).map(([groupKey, bucket]) => {
+    const avgWeight =
+      bucket.members.reduce((sum, m) => sum + m.weight, 0) /
+      Math.max(1, bucket.members.length);
+    return {
+      groupKey,
+      members: bucket.members,
+      mainCount: bucket.mainCount,
+      intCount: bucket.intCount,
+      isGuaranteed: bucket.isGuaranteed,
+      weight: Math.round(avgWeight * 100) / 100,
+    };
+  });
+
+  const selected = [];
+  const waitlisted = [];
+  let mainSpotsLeft = Math.max(0, Number(mainCap) || 0);
+  let intSpotsLeft = Math.max(0, Number(intermediateCap) || 0);
+
+  // 1. Select all guaranteed groups first
+  const remaining = [];
+  for (const g of allGroups) {
+    if (g.isGuaranteed) {
+      for (const member of g.members) {
+        selected.push(member);
+      }
+      mainSpotsLeft = Math.max(0, mainSpotsLeft - g.mainCount);
+      intSpotsLeft = Math.max(0, intSpotsLeft - g.intCount);
+    } else {
+      remaining.push(g);
+    }
+  }
+
+  // 2. Joint weighted sampling without replacement until no remaining group fits both caps
+  while (remaining.length > 0) {
+    const candidates = remaining.filter(
+      (g) => g.mainCount <= mainSpotsLeft && g.intCount <= intSpotsLeft
+    );
+    if (candidates.length === 0) break;
+
+    const totalWeight = candidates.reduce((sum, g) => sum + g.weight, 0);
+    let roll = rng() * totalWeight;
+    let chosen = candidates[candidates.length - 1];
+
+    for (const candidate of candidates) {
+      roll -= candidate.weight;
+      if (roll <= 0) {
+        chosen = candidate;
+        break;
+      }
+    }
+
+    for (const member of chosen.members) {
+      selected.push(member);
+    }
+    mainSpotsLeft -= chosen.mainCount;
+    intSpotsLeft -= chosen.intCount;
+    const idx = remaining.findIndex((g) => g.groupKey === chosen.groupKey);
+    if (idx !== -1) remaining.splice(idx, 1);
+  }
+
+  // 3. Order remaining groups into weighted waitlists, numbered contiguously per pool
+  let mainWaitlistOrder = 1;
+  let intWaitlistOrder = 1;
+  while (remaining.length > 0) {
+    const totalWeight = remaining.reduce((sum, g) => sum + g.weight, 0);
+    let roll = rng() * totalWeight;
+    let chosen = remaining[remaining.length - 1];
+
+    for (const candidate of remaining) {
+      roll -= candidate.weight;
+      if (roll <= 0) {
+        chosen = candidate;
+        break;
+      }
+    }
+
+    const orderedMembers = [...chosen.members].sort((a, b) =>
+      a.lotteryPool === b.lotteryPool
+        ? String(a.signupId).localeCompare(String(b.signupId))
+        : a.lotteryPool.localeCompare(b.lotteryPool)
+    );
+    for (const member of orderedMembers) {
+      if (member.lotteryPool === 'intermediate') {
+        waitlisted.push({ ...member, waitlistOrder: intWaitlistOrder });
+        intWaitlistOrder += 1;
+      } else {
+        waitlisted.push({ ...member, waitlistOrder: mainWaitlistOrder });
+        mainWaitlistOrder += 1;
+      }
+    }
+    const idx = remaining.findIndex((g) => g.groupKey === chosen.groupKey);
+    if (idx !== -1) remaining.splice(idx, 1);
+  }
+
+  return { selected, waitlisted };
+}
+
 const SCRIM_POSITION_ORDER = {
   Setter: 0,
   'Outside Hitter': 1,

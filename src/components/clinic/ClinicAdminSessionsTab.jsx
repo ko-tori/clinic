@@ -221,15 +221,23 @@ export default function AdminSessionsTab({
       .sort((a, b) => a.player.name.localeCompare(b.player.name));
 
     const groupCounts = {};
+    const groupPools = {};
     for (const s of signups) {
-      if (s.group_id) groupCounts[s.group_id] = (groupCounts[s.group_id] || 0) + 1;
+      if (s.group_id) {
+        groupCounts[s.group_id] = (groupCounts[s.group_id] || 0) + 1;
+        if (!groupPools[s.group_id]) groupPools[s.group_id] = new Set();
+        groupPools[s.group_id].add(isIntPool(s) ? 'intermediate' : 'main');
+      }
     }
     const groupLabels = {};
     let groupIdx = 0;
     for (const [gid, count] of Object.entries(groupCounts)) {
       if (count > 1) {
         const letter = String.fromCharCode(65 + (groupIdx % 26));
-        groupLabels[gid] = `Group ${letter} (${count})`;
+        const isMixed = groupPools[gid]?.size > 1;
+        groupLabels[gid] = isMixed
+          ? `Group ${letter} (${count} · Mixed)`
+          : `Group ${letter} (${count})`;
         groupIdx++;
       }
     }
@@ -462,8 +470,28 @@ export default function AdminSessionsTab({
     setShowScheduleEditor(false);
   };
 
+  const isJointBeginnerLottery =
+    isBeginnerSession && Boolean(activeSession?.is_lottery);
+
   const handleDrawMainLottery = async () => {
     if (!activeSession) return;
+    if (isJointBeginnerLottery) {
+      if (stats.mainLotteryPending.length + stats.lotteryPending.length === 0) {
+        onToast('No pending lottery sign-ups to draw.', 'error');
+        return;
+      }
+      await runAction(async () => {
+        const res = await store.runClinicLottery(activeSession.id, {
+          mainCap: Number(mainLotteryCap) || DEFAULT_BEGINNER_CAP,
+          intermediateCap: Number(lotteryCap) || DEFAULT_INTERMEDIATE_CAP,
+          pityGain: Number(pityGain) >= 0 ? Number(pityGain) : DEFAULT_PITY_TICKETS_GAIN,
+        });
+        onToast(
+          `Joint lottery drawn! Selected ${res.mainSelectedCount} Beginner / ${res.intermediateSelectedCount} Intermediate, waitlisted ${res.mainWaitlistedCount} Beginner / ${res.intermediateWaitlistedCount} Intermediate (+${pityGain} pity ticket${Number(pityGain) === 1 ? '' : 's'}). Results remain hidden until you click "Show Results".`
+        );
+      });
+      return;
+    }
     if (stats.mainLotteryPending.length === 0) {
       onToast('No pending lottery sign-ups to draw.', 'error');
       return;
@@ -484,8 +512,12 @@ export default function AdminSessionsTab({
     if (!activeSession) return;
     if (
       !(await confirmDialog({
-        title: 'Reset Main Lottery?',
-        message: 'Reset all selected and waitlisted players in the main lottery back to pending and restore pity tickets?',
+        title: isJointBeginnerLottery
+          ? 'Reset Beginner & Intermediate Lotteries?'
+          : 'Reset Main Lottery?',
+        message: isJointBeginnerLottery
+          ? 'Reset all selected and waitlisted players in both the Beginner and Intermediate pools back to pending and restore pity tickets?'
+          : 'Reset all selected and waitlisted players in the main lottery back to pending and restore pity tickets?',
         confirmLabel: 'Reset Lottery',
         tone: 'amber',
       }))
@@ -493,13 +525,19 @@ export default function AdminSessionsTab({
       return;
     }
     await runAction(
-      () => store.resetClinicLottery(activeSession.id, 'main'),
-      'Main lottery reset and pity tickets restored.'
+      () => store.resetClinicLottery(activeSession.id, isJointBeginnerLottery ? 'all' : 'main'),
+      isJointBeginnerLottery
+        ? 'Both Beginner and Intermediate lotteries reset and pity tickets restored.'
+        : 'Main lottery reset and pity tickets restored.'
     );
   };
 
   const handleDrawLottery = async () => {
     if (!activeSession) return;
+    if (isJointBeginnerLottery) {
+      await handleDrawMainLottery();
+      return;
+    }
     if (stats.lotteryPending.length === 0) {
       onToast('No pending Intermediate sign-ups to draw.', 'error');
       return;
@@ -518,6 +556,10 @@ export default function AdminSessionsTab({
 
   const handleResetLottery = async () => {
     if (!activeSession) return;
+    if (isJointBeginnerLottery) {
+      await handleResetMainLottery();
+      return;
+    }
     if (
       !(await confirmDialog({
         title: 'Reset Intermediate Lottery?',
@@ -1554,7 +1596,19 @@ export default function AdminSessionsTab({
                       ))}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Weighted group lottery (default cap <strong className="text-slate-200">24</strong>). Winners reset to 0 pity tickets; waitlisted players gain <strong className="text-cyan-300">+{pityGain}</strong>.
+                    {isJointBeginnerLottery ? (
+                      <>
+                        Mixed Beginner + Intermediate groups are drawn together across separate caps (
+                        <strong className="text-slate-200">{mainLotteryCap || DEFAULT_BEGINNER_CAP}</strong> Beginner /{' '}
+                        <strong className="text-slate-200">{lotteryCap || DEFAULT_INTERMEDIATE_CAP}</strong> Intermediate). Winners reset to 0 pity tickets; waitlisted players gain{' '}
+                        <strong className="text-cyan-300">+{pityGain}</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Weighted group lottery (default cap <strong className="text-slate-200">24</strong>). Winners reset to 0 pity tickets; waitlisted players gain{' '}
+                        <strong className="text-cyan-300">+{pityGain}</strong>.
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -1572,12 +1626,19 @@ export default function AdminSessionsTab({
                   </div>
                   <button
                     type="button"
-                    disabled={busy || stats.mainLotteryPending.length === 0}
+                    disabled={
+                      busy ||
+                      (isJointBeginnerLottery
+                        ? stats.mainLotteryPending.length + stats.lotteryPending.length === 0
+                        : stats.mainLotteryPending.length === 0)
+                    }
                     onClick={handleDrawMainLottery}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
-                    Draw ({stats.mainLotteryPending.length})
+                    {isJointBeginnerLottery
+                      ? `Draw Both (${stats.mainLotteryPending.length + stats.lotteryPending.length})`
+                      : `Draw (${stats.mainLotteryPending.length})`}
                   </button>
                   {(stats.mainSelected.length > 0 || stats.mainWaitlisted.length > 0) && (
                     <button
@@ -1951,12 +2012,19 @@ export default function AdminSessionsTab({
 
                   <button
                     type="button"
-                    disabled={busy || stats.lotteryPending.length === 0}
+                    disabled={
+                      busy ||
+                      (isJointBeginnerLottery
+                        ? stats.mainLotteryPending.length + stats.lotteryPending.length === 0
+                        : stats.lotteryPending.length === 0)
+                    }
                     onClick={handleDrawLottery}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 transition"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
-                    Draw Lottery ({stats.lotteryPending.length})
+                    {isJointBeginnerLottery
+                      ? `Draw Both (${stats.mainLotteryPending.length + stats.lotteryPending.length})`
+                      : `Draw Lottery (${stats.lotteryPending.length})`}
                   </button>
 
                   {activeSession.lottery_drawn_at &&
