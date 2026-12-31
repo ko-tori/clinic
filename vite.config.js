@@ -15,6 +15,7 @@ export default defineConfig({
         profile: resolve(import.meta.dirname, 'profile/index.html'),
         requirements: resolve(import.meta.dirname, 'requirements/index.html'),
         rotations: resolve(import.meta.dirname, 'rotations/index.html'),
+        scoreboard: resolve(import.meta.dirname, 'scoreboard/index.html'),
         wheel: resolve(import.meta.dirname, 'wheel/index.html'),
         feedback: resolve(import.meta.dirname, 'feedback/index.html'),
         feed: resolve(import.meta.dirname, 'feed/index.html'),

@@ -26,6 +26,7 @@ import {
   Gamepad2,
   ChevronDown,
   X,
+  Trophy,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -665,7 +666,7 @@ export default function PublicSignup({
           <div
             className={`${
               resourcesOpenMobile ? 'grid' : 'hidden'
-            } sm:grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2`}
+            } sm:grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2`}
           >
             <a
               href={routeHref ? routeHref('requirements') : './requirements/'}
@@ -700,6 +701,18 @@ export default function PublicSignup({
               <div className="min-w-0">
                 <div className="text-xs font-bold text-white truncate">Clinic Feedback</div>
                 <div className="text-[11px] text-violet-200/80 truncate">Any feedback is appreciated</div>
+              </div>
+            </a>
+
+            <a
+              href={routeHref ? routeHref('scoreboard') : './scoreboard/'}
+              onClick={handleExtraNav('scoreboard')}
+              className="flex items-center gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-left hover:bg-emerald-500/20 hover:border-emerald-400/40 transition"
+            >
+              <Trophy className="w-4 h-4 text-emerald-300 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">Scoreboard</div>
+                <div className="text-[11px] text-emerald-200/80 truncate">Fullscreen scrimmage score</div>
               </div>
             </a>
           </div>

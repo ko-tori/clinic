@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeftRight, X, Trophy, ChevronDown, CheckCircle2 } from 'lucide-react';
+import { ArrowLeftRight, X, Trophy, ChevronDown, CheckCircle2, RotateCcw } from 'lucide-react';
 import { getLiveGameWinner } from '../../lib/opengymAlgorithms';
 import { confirmDialog } from '../../lib/confirmDialog';
 
@@ -62,6 +62,8 @@ export default function OpenGymLiveScoreboard({
   liveGame,
   onUpdateScore,
   onRecordMatch,
+  onReset = null,
+  showLiveDot = true,
   onClose,
 }) {
   const [swapped, setSwapped] = useState(false);
@@ -191,6 +193,7 @@ export default function OpenGymLiveScoreboard({
   }, [handleClose]);
 
   const flushScores = useCallback(async () => {
+    if (!onUpdateScore) return;
     if (inFlightRef.current) {
       pendingFlushRef.current = true;
       return;
@@ -264,6 +267,15 @@ export default function OpenGymLiveScoreboard({
     }
   }, [onRecordMatch, liveGame, recording, onUpdateScore, handleClose]);
 
+  const handleResetClick = useCallback(() => {
+    if (!onReset) return;
+    const next = { a: 0, b: 0 };
+    scoresRef.current = next;
+    setScores(next);
+    setSyncError('');
+    onReset();
+  }, [onReset]);
+
   if (!liveGame) return null;
 
   const winningScore = Number(liveGame.winning_score) || 21;
@@ -273,12 +285,23 @@ export default function OpenGymLiveScoreboard({
     score_b: scores.b,
   });
 
+  const labelA = liveGame.team_a_label || `Team ${liveGame.team_a}`;
+  const labelB = liveGame.team_b_label || `Team ${liveGame.team_b}`;
+  const themeA = liveGame.theme_a ?? liveGame.team_a;
+  const themeB = liveGame.theme_b ?? liveGame.team_b;
+  const winnerLabel =
+    winnerTeam === Number(liveGame.team_a)
+      ? labelA
+      : winnerTeam === Number(liveGame.team_b)
+        ? labelB
+        : null;
+
   const leftSide = swapped
-    ? { key: 'b', team: liveGame.team_b, score: scores.b }
-    : { key: 'a', team: liveGame.team_a, score: scores.a };
+    ? { key: 'b', team: liveGame.team_b, themeNum: themeB, label: labelB, score: scores.b }
+    : { key: 'a', team: liveGame.team_a, themeNum: themeA, label: labelA, score: scores.a };
   const rightSide = swapped
-    ? { key: 'a', team: liveGame.team_a, score: scores.a }
-    : { key: 'b', team: liveGame.team_b, score: scores.b };
+    ? { key: 'a', team: liveGame.team_a, themeNum: themeA, label: labelA, score: scores.a }
+    : { key: 'b', team: liveGame.team_b, themeNum: themeB, label: labelB, score: scores.b };
 
   const handlePointerDown = (sideKey) => (e) => {
     if (e.button !== undefined && e.button !== 0) return;
@@ -357,14 +380,16 @@ export default function OpenGymLiveScoreboard({
         </button>
 
         <div className="flex flex-col items-center text-center min-w-0">
-          {winnerTeam ? (
+          {winnerLabel ? (
             <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/50 px-3.5 py-1 text-xs sm:text-sm font-bold text-amber-200 shadow-lg shadow-amber-500/15">
               <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Team {winnerTeam} Wins!</span>
+              <span>{winnerLabel} Wins!</span>
             </div>
           ) : (
             <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-300">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              {showLiveDot && (
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              )}
               <span>First to {winningScore} · Win by 2</span>
             </div>
           )}
@@ -384,12 +409,23 @@ export default function OpenGymLiveScoreboard({
               title={
                 scores.a === scores.b
                   ? 'Scores cannot be tied to record a match'
-                  : `Record Team ${liveGame.team_a} (${scores.a}) – (${scores.b}) Team ${liveGame.team_b}`
+                  : `Record ${labelA} (${scores.a}) – (${scores.b}) ${labelB}`
               }
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-md shadow-emerald-500/20"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>{recording ? 'Recording...' : 'Record Match'}</span>
+            </button>
+          )}
+
+          {onReset && (
+            <button
+              type="button"
+              onClick={handleResetClick}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-100 hover:bg-amber-500/20 hover:border-amber-500/40 hover:text-amber-200 transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reset</span>
             </button>
           )}
 
@@ -407,7 +443,7 @@ export default function OpenGymLiveScoreboard({
       {/* Two Interactive Score Halves */}
       <div className="flex-1 grid grid-cols-2 divide-x divide-slate-800/90 min-h-0">
         {[leftSide, rightSide].map((side) => {
-          const theme = getTeamTheme(side.team);
+          const theme = getTeamTheme(side.themeNum);
           const isWinner = winnerTeam === Number(side.team);
           const isFlashing = flashSide?.key === side.key;
           const flashDelta = isFlashing ? flashSide.delta : 0;
@@ -417,7 +453,7 @@ export default function OpenGymLiveScoreboard({
               key={side.key}
               role="button"
               tabIndex={0}
-              aria-label={`Team ${side.team}, score ${side.score}. Tap to add 1, swipe down to subtract 1.`}
+              aria-label={`${side.label}, score ${side.score}. Tap to add 1, swipe down to subtract 1.`}
               onPointerDown={handlePointerDown(side.key)}
               onPointerUp={handlePointerUp(side.key)}
               onPointerCancel={handlePointerCancel(side.key)}
@@ -440,7 +476,7 @@ export default function OpenGymLiveScoreboard({
                   className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm sm:text-lg font-bold tracking-wide ${theme.badge}`}
                 >
                   {isWinner && <Trophy className="w-4 h-4 text-amber-300" />}
-                  Team {side.team}
+                  {side.label}
                 </span>
                 {isWinner && (
                   <span className="text-xs font-bold uppercase tracking-widest text-amber-300">

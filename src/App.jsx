@@ -48,6 +48,9 @@ const ClinicAdminHistoryTab = lazy(() =>
 const ClinicAdminScrimPlannerTab = lazy(() =>
   import('./components/clinic/ClinicAdminScrimPlannerTab')
 );
+const ClinicAdminScoreboardTab = lazy(() =>
+  import('./components/clinic/ClinicAdminScoreboardTab')
+);
 const AdminAuditLogTab = lazy(() =>
   import('./components/AdminAuditLogTab')
 );
@@ -89,6 +92,7 @@ const ROUTE_TITLES = {
   profile: 'My Profile · CCUC',
   requirements: 'Intermediate Requirements · CCUC Clinic',
   rotations: '5-1 Rotation Simulator · CCUC Clinic',
+  scoreboard: 'Scoreboard · CCUC Clinic',
   wheel: 'Scrimmage Modifier Wheel · CCUC Clinic',
   feedback: 'Clinic Feedback · CCUC Clinic',
   feed: 'Feed · CCUC Volleyball',
@@ -121,6 +125,9 @@ function getRouteFromPath(rawPath) {
   if (path.endsWith('/rotations') || path.endsWith('/rotations/index.html')) {
     return 'rotations';
   }
+  if (path.endsWith('/scoreboard') || path.endsWith('/scoreboard/index.html')) {
+    return 'scoreboard';
+  }
   if (path.endsWith('/wheel') || path.endsWith('/wheel/index.html')) {
     return 'wheel';
   }
@@ -138,7 +145,7 @@ function getBasePath(initialPath) {
     .replace(/\/index\.html$/, '')
     .replace(/\/+$/, '');
   const stripped = cleaned.replace(
-    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements|rotations|wheel|feedback|feed)$/,
+    /\/(opengym\/admin|opengym|bingo|admin|login|profile|requirements|rotations|scoreboard|wheel|feedback|feed)$/,
     ''
   );
   return stripped ? `${stripped}/` : '/';
@@ -153,6 +160,7 @@ function getRoutePath(basePath, target) {
   if (target === 'profile') return `${basePath}profile/`;
   if (target === 'requirements') return `${basePath}requirements/`;
   if (target === 'rotations') return `${basePath}rotations/`;
+  if (target === 'scoreboard') return `${basePath}scoreboard/`;
   if (target === 'wheel') return `${basePath}wheel/`;
   if (target === 'feedback') return `${basePath}feedback/`;
   if (target === 'feed') return `${basePath}feed/`;
@@ -286,6 +294,7 @@ function UnifiedApp({
     route === 'clinic-admin' ||
     route === 'requirements' ||
     route === 'rotations' ||
+    route === 'scoreboard' ||
     route === 'wheel' ||
     route === 'feedback';
   const isClinicAdminRoute = route === 'clinic-admin';
@@ -831,6 +840,11 @@ function UnifiedApp({
             <RotationSimulator
               store={clinicStore}
               playerSession={playerSession}
+              onNavigate={navigate}
+              routeHref={routeHref}
+            />
+          ) : route === 'scoreboard' ? (
+            <ClinicAdminScoreboardTab
               onNavigate={navigate}
               routeHref={routeHref}
             />
