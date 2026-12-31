@@ -1089,12 +1089,19 @@ function createSupabaseStore() {
       });
     },
 
-    async addManualSignup(sessionId, { name, phone, skillLevel, status }) {
+    async addManualSignup(
+      sessionId,
+      { name, phone, skillLevel, status, lotteryPool = 'main', waitlistOrder = null }
+    ) {
       const cleanPhone = normalizePhone(phone);
       const cleanName = String(name || '').trim();
       if (!cleanName || cleanPhone.length < 10) {
         throw new Error('Valid name and 10-digit phone number required.');
       }
+
+      const resolvedStatus = status || 'confirmed';
+      const resolvedPool = lotteryPool === 'intermediate' ? 'intermediate' : 'main';
+      const resolvedWaitlistOrder = resolvedStatus === 'waitlisted' ? waitlistOrder : null;
 
       const { error: playerErr } = await supabase
         .from('players')
@@ -1119,7 +1126,9 @@ function createSupabaseStore() {
           {
             session_id: sessionId,
             player_phone: cleanPhone,
-            status: status || 'confirmed',
+            status: resolvedStatus,
+            lottery_pool: resolvedPool,
+            waitlist_order: resolvedWaitlistOrder,
             withdrawn_at: null,
           },
           { onConflict: 'session_id,player_phone' }
@@ -1139,27 +1148,40 @@ function createSupabaseStore() {
         targetType: 'player',
         targetId: cleanPhone,
         targetLabel: cleanName,
-        summary: `Manually added ${cleanName} (${status || 'confirmed'}) to "${sessLabel}"`,
+        summary: `Manually added ${cleanName} (${resolvedStatus}${
+          resolvedStatus === 'lottery_pending' ||
+          resolvedStatus === 'selected' ||
+          resolvedStatus === 'waitlisted'
+            ? `, ${resolvedPool}`
+            : ''
+        }) to "${sessLabel}"`,
         metadata: {
           session_id: sessionId,
           session_title: sess?.title || null,
           player_phone: cleanPhone,
           skill_level: skillLevel || 'Beginner',
-          status: status || 'confirmed',
+          status: resolvedStatus,
+          lottery_pool: resolvedPool,
+          waitlist_order: resolvedWaitlistOrder,
         },
       });
     },
 
-    async updateSignupStatus(signupId, status, waitlistOrder = null) {
+    async updateSignupStatus(signupId, status, waitlistOrder = null, lotteryPool = undefined) {
       const { data: before } = await supabase
         .from('clinic_signups')
-        .select('id, session_id, player_phone, status, waitlist_order, players(name), clinic_sessions(title, session_date)')
+        .select('id, session_id, player_phone, status, lottery_pool, waitlist_order, players(name), clinic_sessions(title, session_date)')
         .eq('id', signupId)
         .maybeSingle();
 
+      const updateFields = { status, waitlist_order: waitlistOrder };
+      if (lotteryPool !== undefined) {
+        updateFields.lottery_pool = lotteryPool === 'intermediate' ? 'intermediate' : 'main';
+      }
+
       const { error } = await supabase
         .from('clinic_signups')
-        .update({ status, waitlist_order: waitlistOrder })
+        .update(updateFields)
         .eq('id', signupId);
       if (error) throw error;
 
@@ -1167,6 +1189,7 @@ function createSupabaseStore() {
       const sessLabel = before?.clinic_sessions
         ? `${before.clinic_sessions.title} (${before.clinic_sessions.session_date})`
         : before?.session_id || '';
+      const toPool = updateFields.lottery_pool || before?.lottery_pool || 'main';
       await logAudit({
         category: 'signup',
         action: 'signup.update_status',
@@ -1174,13 +1197,17 @@ function createSupabaseStore() {
         targetId: signupId,
         targetLabel: playerName,
         summary: `Changed ${playerName}'s status from ${before?.status || 'unknown'} to ${status}${
-          sessLabel ? ` in "${sessLabel}"` : ''
-        }`,
+          updateFields.lottery_pool && updateFields.lottery_pool !== before?.lottery_pool
+            ? ` (${toPool})`
+            : ''
+        }${sessLabel ? ` in "${sessLabel}"` : ''}`,
         metadata: {
           session_id: before?.session_id || null,
           player_phone: before?.player_phone || null,
           from_status: before?.status || null,
           to_status: status,
+          from_lottery_pool: before?.lottery_pool || null,
+          to_lottery_pool: toPool,
           waitlist_order: waitlistOrder,
         },
       });

@@ -50,14 +50,47 @@ import AdminPlayerProfileModal from '../AdminPlayerProfileModal';
 import ClinicSchedule, { DEFAULT_CLINIC_SCHEDULE_TEMPLATE } from './ClinicSchedule';
 import { confirmDialog } from '../../lib/confirmDialog';
 
-const SIGNUP_STATUS_LABELS = {
-  confirmed: 'Confirmed',
-  lottery_pending: 'Intermediate Lottery',
-  selected: 'Selected (Intermediate)',
-  waitlisted: 'Waitlisted',
-  helper: 'Helper',
-  spectator: 'Spectator',
-};
+function getSignupOptionValue(status, lotteryPool) {
+  if (status === 'lottery_pending' || status === 'selected' || status === 'waitlisted') {
+    const pool = lotteryPool === 'intermediate' ? 'intermediate' : 'main';
+    return `${pool}:${status}`;
+  }
+  return status || 'confirmed';
+}
+
+function parseSignupOptionValue(optionValue) {
+  const val = String(optionValue || 'confirmed');
+  if (val.startsWith('main:')) {
+    return { status: val.slice(5), lotteryPool: 'main' };
+  }
+  if (val.startsWith('intermediate:')) {
+    return { status: val.slice(13), lotteryPool: 'intermediate' };
+  }
+  return { status: val, lotteryPool: 'main' };
+}
+
+function getSignupStatusLabel(status, lotteryPool, isBeginnerSession) {
+  const isInt = lotteryPool === 'intermediate';
+  switch (status) {
+    case 'confirmed':
+      return 'Confirmed';
+    case 'lottery_pending':
+      if (isInt) return 'Intermediate Lottery';
+      return isBeginnerSession ? 'Beginner Lottery' : 'Clinic Lottery';
+    case 'selected':
+      if (isInt) return 'Selected (Intermediate)';
+      return isBeginnerSession ? 'Selected (Beginner)' : 'Selected (Lottery)';
+    case 'waitlisted':
+      if (isInt) return 'Waitlisted (Intermediate)';
+      return isBeginnerSession ? 'Waitlisted (Beginner)' : 'Waitlisted';
+    case 'helper':
+      return 'Helper';
+    case 'spectator':
+      return 'Spectator';
+    default:
+      return status || 'Unknown';
+  }
+}
 
 export default function AdminSessionsTab({
   store,
@@ -617,33 +650,58 @@ export default function AdminSessionsTab({
       }
     }
 
+    const { status: parsedStatus, lotteryPool: parsedPool } = parseSignupOptionValue(addStatus);
+    const targetWaitlist = parsedPool === 'intermediate' ? stats.waitlisted : stats.mainWaitlisted;
+    const maxWaitlistOrder = targetWaitlist.reduce(
+      (max, item) => Math.max(max, Number(item.waitlist_order) || 0),
+      0
+    );
+
     if (existingSignupForForm) {
-      const displayName = name || existingSignupForForm.player?.name || formatPhone(existingSignupForForm.player_phone);
-      const maxWaitlistOrder = stats.waitlisted.reduce(
-        (max, item) => Math.max(max, Number(item.waitlist_order) || 0),
-        0
-      );
+      const displayName =
+        name ||
+        existingSignupForForm.player?.name ||
+        formatPhone(existingSignupForForm.player_phone);
+      const samePool =
+        (existingSignupForForm.lottery_pool === 'intermediate' ? 'intermediate' : 'main') ===
+        parsedPool;
       const nextWaitlistOrder =
-        addStatus === 'waitlisted'
-          ? existingSignupForForm.waitlist_order || maxWaitlistOrder + 1
+        parsedStatus === 'waitlisted'
+          ? (samePool && existingSignupForForm.waitlist_order) || maxWaitlistOrder + 1
           : null;
 
-      await runAction(async () => {
-        await store.updateSignupStatus(existingSignupForForm.id, addStatus, nextWaitlistOrder);
-        setAddExistingPhone('');
-        setAddName('');
-        setAddPhone('');
-        setShowAddPlayer(false);
-      }, `Updated ${displayName}'s status to ${SIGNUP_STATUS_LABELS[addStatus] || addStatus}.`);
+      await runAction(
+        async () => {
+          await store.updateSignupStatus(
+            existingSignupForForm.id,
+            parsedStatus,
+            nextWaitlistOrder,
+            parsedPool
+          );
+          setAddExistingPhone('');
+          setAddName('');
+          setAddPhone('');
+          setShowAddPlayer(false);
+        },
+        `Updated ${displayName}'s status to ${getSignupStatusLabel(
+          parsedStatus,
+          parsedPool,
+          isBeginnerSession
+        )}.`
+      );
       return;
     }
+
+    const nextWaitlistOrder = parsedStatus === 'waitlisted' ? maxWaitlistOrder + 1 : null;
 
     await runAction(async () => {
       await store.addManualSignup(activeSession.id, {
         name,
         phone,
         skillLevel,
-        status: addStatus,
+        status: parsedStatus,
+        lotteryPool: parsedPool,
+        waitlistOrder: nextWaitlistOrder,
       });
       setAddExistingPhone('');
       setAddName('');
@@ -1458,7 +1516,11 @@ export default function AdminSessionsTab({
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-cyan-200">
                       Already signed up — current status:{' '}
                       <strong className="font-semibold">
-                        {SIGNUP_STATUS_LABELS[existingSignupForForm.status] || existingSignupForForm.status}
+                        {getSignupStatusLabel(
+                          existingSignupForForm.status,
+                          existingSignupForForm.lottery_pool,
+                          isBeginnerSession
+                        )}
                       </strong>
                     </span>
                   )}
@@ -1481,7 +1543,9 @@ export default function AdminSessionsTab({
                             signupsByPhone.get(p.phone) ||
                             signupsByPhone.get(normalizePhone(p.phone));
                           if (existing) {
-                            setAddStatus(existing.status);
+                            setAddStatus(
+                              getSignupOptionValue(existing.status, existing.lottery_pool)
+                            );
                           }
                         } else {
                           setAddExistingPhone('');
@@ -1531,11 +1595,34 @@ export default function AdminSessionsTab({
                       className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
                     >
                       <option value="confirmed">Confirmed</option>
-                      {isBeginnerSession && (
+                      {(activeSession.is_lottery ||
+                        (existingSignupForForm &&
+                          existingSignupForForm.lottery_pool !== 'intermediate' &&
+                          ['lottery_pending', 'selected', 'waitlisted'].includes(
+                            existingSignupForForm.status
+                          ))) && (
                         <>
-                          <option value="lottery_pending">Intermediate Lottery</option>
-                          <option value="selected">Selected (Intermediate)</option>
-                          <option value="waitlisted">Waitlisted</option>
+                          <option value="main:lottery_pending">
+                            {isBeginnerSession ? 'Beginner Lottery' : 'Clinic Lottery'}
+                          </option>
+                          <option value="main:selected">
+                            {isBeginnerSession ? 'Selected (Beginner)' : 'Selected (Lottery)'}
+                          </option>
+                          <option value="main:waitlisted">
+                            {isBeginnerSession ? 'Waitlisted (Beginner)' : 'Waitlisted'}
+                          </option>
+                        </>
+                      )}
+                      {(isBeginnerSession ||
+                        (existingSignupForForm &&
+                          existingSignupForForm.lottery_pool === 'intermediate' &&
+                          ['lottery_pending', 'selected', 'waitlisted'].includes(
+                            existingSignupForForm.status
+                          ))) && (
+                        <>
+                          <option value="intermediate:lottery_pending">Intermediate Lottery</option>
+                          <option value="intermediate:selected">Selected (Intermediate)</option>
+                          <option value="intermediate:waitlisted">Waitlisted (Intermediate)</option>
                         </>
                       )}
                       <option value="helper">Helper (attendance only)</option>
@@ -1571,7 +1658,11 @@ export default function AdminSessionsTab({
                       disabled={
                         busy ||
                         Boolean(
-                          existingSignupForForm && existingSignupForForm.status === addStatus
+                          existingSignupForForm &&
+                            getSignupOptionValue(
+                              existingSignupForForm.status,
+                              existingSignupForForm.lottery_pool
+                            ) === addStatus
                         )
                       }
                       className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
