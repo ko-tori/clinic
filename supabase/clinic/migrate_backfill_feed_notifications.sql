@@ -21,6 +21,12 @@ WHERE nl.title IS NULL
   AND nl.event_type IN ('beginner_clinic_signup', 'intermediate_clinic_signup', 'beginner_clinic_lottery_results')
   AND split_part(nl.event_key, ':', 2) = cs.id::text;
 
+-- Fix any previously backfilled clinic lottery rows that used "Intermediate lottery results..."
+UPDATE public.notification_dispatch_log
+SET body = regexp_replace(body, '^Intermediate lottery results are posted for ', 'Lottery results are posted for ')
+WHERE event_type = 'beginner_clinic_lottery_results'
+  AND body LIKE 'Intermediate lottery results are posted for %';
+
 UPDATE public.notification_dispatch_log nl
 SET
   session_id = os.id,
