@@ -294,6 +294,8 @@ declare
   v_int_waitlist_pos integer := 1;
   v_grp record;
   v_mem record;
+  v_cron_token text;
+  v_event_key text;
 begin
   select *
   into v_session
@@ -584,9 +586,45 @@ begin
 
   update public.clinic_sessions
   set lottery_drawn_at = v_now,
-      lottery_results_visible = false,
+      lottery_results_visible = true,
       is_open = false
   where id = p_session_id;
+
+  -- Automatically notify players once results are published (deduplicated by event_key)
+  if coalesce(v_session.is_active, false) then
+    begin
+      select decrypted_secret
+      into v_cron_token
+      from vault.decrypted_secrets
+      where name = 'push_cron_token'
+      limit 1;
+
+      if v_cron_token is not null then
+        v_event_key := 'beginner_clinic_lottery_results:' || p_session_id::text;
+        if not exists (
+          select 1 from public.notification_dispatch_log where event_key = v_event_key
+        ) then
+          perform net.http_post(
+            url := 'https://nmmvthykgstudxudurro.supabase.co/functions/v1/send-push-notification',
+            headers := jsonb_build_object(
+              'Content-Type', 'application/json',
+              'x-cron-token', v_cron_token
+            ),
+            body := jsonb_build_object(
+              'type', 'beginner_clinic_lottery_results',
+              'sessionId', p_session_id,
+              'sessionTitle', coalesce(v_session.title, ''),
+              'sessionDate', coalesce(v_session.session_date::text, ''),
+              'eventKey', v_event_key
+            )
+          );
+        end if;
+      end if;
+    exception when others then
+      -- Never fail the lottery draw if push dispatch fails
+      null;
+    end;
+  end if;
 
   return true;
 end;
