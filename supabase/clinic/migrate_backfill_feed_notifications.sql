@@ -13,7 +13,7 @@ SET
   body = CASE nl.event_type
     WHEN 'beginner_clinic_signup' THEN 'Sign-ups are open for ' || cs.title || ' (' || to_char(cs.session_date, 'Mon FMDD') || ').'
     WHEN 'intermediate_clinic_signup' THEN 'Sign-ups are open for ' || cs.title || ' (' || to_char(cs.session_date, 'Mon FMDD') || ').'
-    WHEN 'beginner_clinic_lottery_results' THEN 'Intermediate lottery results are posted for ' || cs.title || ' (' || to_char(cs.session_date, 'Mon FMDD') || ').'
+    WHEN 'beginner_clinic_lottery_results' THEN 'Lottery results are posted for ' || cs.title || ' (' || to_char(cs.session_date, 'Mon FMDD') || ').'
     ELSE nl.body
   END
 FROM public.clinic_sessions cs
@@ -255,8 +255,16 @@ BEGIN
       CASE
         WHEN nl.event_type = 'beginner_clinic_lottery_results' AND cs_me.id IS NOT NULL THEN
           CASE cs_me.status
-            WHEN 'selected' THEN 'You were selected in the Intermediate lottery for ' || coalesce(nl.session_title, 'Beginner Clinic') || '!'
-            WHEN 'waitlisted' THEN 'You were placed on the Intermediate waitlist' || CASE WHEN cs_me.waitlist_order IS NOT NULL THEN ' (#' || cs_me.waitlist_order::text || ')' ELSE '' END || ' for ' || coalesce(nl.session_title, 'Beginner Clinic') || '.'
+            WHEN 'selected' THEN
+              CASE
+                WHEN cs_me.lottery_pool = 'intermediate' THEN 'You were selected in the Intermediate lottery for ' || coalesce(nl.session_title, 'Beginner Clinic') || '!'
+                ELSE 'You were selected in the lottery for ' || coalesce(nl.session_title, 'Beginner Clinic') || '!'
+              END
+            WHEN 'waitlisted' THEN
+              CASE
+                WHEN cs_me.lottery_pool = 'intermediate' THEN 'You were placed on the Intermediate waitlist' || CASE WHEN cs_me.waitlist_order IS NOT NULL THEN ' (#' || cs_me.waitlist_order::text || ')' ELSE '' END || ' for ' || coalesce(nl.session_title, 'Beginner Clinic') || '.'
+                ELSE 'You were placed on the waitlist' || CASE WHEN cs_me.waitlist_order IS NOT NULL THEN ' (#' || cs_me.waitlist_order::text || ')' ELSE '' END || ' for ' || coalesce(nl.session_title, 'Beginner Clinic') || '.'
+              END
             WHEN 'helper' THEN 'You are listed as a helper for ' || coalesce(nl.session_title, 'Beginner Clinic') || '.'
             ELSE coalesce(nl.body, '')
           END
@@ -285,7 +293,7 @@ BEGIN
       ) AS meta
     FROM public.notification_dispatch_log nl
     LEFT JOIN LATERAL (
-      SELECT s.id, s.status, s.waitlist_order
+      SELECT s.id, s.status, s.waitlist_order, s.lottery_pool
       FROM public.clinic_signups s
       WHERE v_phone IS NOT NULL
         AND nl.session_id IS NOT NULL
