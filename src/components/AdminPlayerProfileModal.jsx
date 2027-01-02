@@ -11,6 +11,7 @@ import {
   Ban,
   MessageSquareText,
   User,
+  EyeOff,
 } from 'lucide-react';
 import { formatPhone, formatSessionDate, playerLotteryWeight } from '../lib/clinicAlgorithms';
 
@@ -78,6 +79,15 @@ export default function AdminPlayerProfileModal({
                     }`}
                   >
                     {player.skill_level}
+                  </span>
+                )}
+                {player.skill_tier && (
+                  <span
+                    title="Hidden skill tier (admin-only)"
+                    className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] font-semibold text-fuchsia-200"
+                  >
+                    <EyeOff className="w-3 h-3 opacity-80" />
+                    {player.skill_tier}
                   </span>
                 )}
               </div>

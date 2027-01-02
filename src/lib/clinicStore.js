@@ -588,7 +588,7 @@ function createSupabaseStore() {
             .order('created_at', { ascending: false }),
           supabase
             .from('players')
-            .select('phone, name, skill_level, preferred_position, preferred_positions, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
+            .select('phone, name, skill_level, skill_tier, preferred_position, preferred_positions, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
             .order('name', { ascending: true }),
           supabase
             .from('clinic_player_profiles')
@@ -769,6 +769,7 @@ function createSupabaseStore() {
           phone: p.phone,
           name: p.name,
           skill_level: p.skill_level || 'Beginner',
+          skill_tier: p.skill_tier || null,
           preferred_position: p.preferred_position || null,
           preferred_positions:
             Array.isArray(p.preferred_positions) && p.preferred_positions.length > 0
@@ -1810,16 +1811,17 @@ function createSupabaseStore() {
       return data;
     },
 
-    async updatePlayer(phone, { name, skillLevel }) {
+    async updatePlayer(phone, { name, skillLevel, skillTier }) {
       const { data: before } = await supabase
         .from('players')
-        .select('name, skill_level')
+        .select('name, skill_level, skill_tier')
         .eq('phone', phone)
         .maybeSingle();
 
       const patch = { updated_at: new Date().toISOString() };
       if (name !== undefined) patch.name = String(name).trim();
       if (skillLevel !== undefined) patch.skill_level = skillLevel;
+      if (skillTier !== undefined) patch.skill_tier = skillTier || null;
 
       const { error } = await supabase
         .from('players')
@@ -1835,6 +1837,9 @@ function createSupabaseStore() {
       if (skillLevel !== undefined && skillLevel !== before?.skill_level) {
         parts.push(`level ${before?.skill_level || 'Beginner'} → ${skillLevel}`);
       }
+      if (skillTier !== undefined && (skillTier || null) !== (before?.skill_tier || null)) {
+        parts.push(`hidden tier ${before?.skill_tier || 'none'} → ${skillTier || 'none'}`);
+      }
       await logAudit({
         category: 'player',
         action: 'player.update',
@@ -1842,7 +1847,7 @@ function createSupabaseStore() {
         targetId: phone,
         targetLabel: displayName,
         summary: `Updated player ${displayName}${parts.length ? `: ${parts.join(', ')}` : ''}`,
-        metadata: { before: before || null, changes: { name: patch.name, skill_level: skillLevel } },
+        metadata: { before: before || null, changes: { name: patch.name, skill_level: skillLevel, skill_tier: patch.skill_tier } },
       });
 
       if (before?.skill_level !== 'Intermediate' && skillLevel === 'Intermediate') {
@@ -1934,7 +1939,7 @@ function createSupabaseStore() {
       const [playerRes, profileRes, signupsRes, notesRes, hostedRes] = await Promise.all([
         supabase
           .from('players')
-          .select('phone, name, skill_level, preferred_position, preferred_positions, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
+          .select('phone, name, skill_level, skill_tier, preferred_position, preferred_positions, heard_about_clinic, self_reported_skill, late_withdrawal_warnings, updated_at')
           .eq('phone', cleanPhone)
           .maybeSingle(),
         supabase

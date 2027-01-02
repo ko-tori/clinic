@@ -15,6 +15,7 @@ import {
   Bell,
   AlertTriangle,
   ShieldAlert,
+  EyeOff,
 } from 'lucide-react';
 import {
   formatDateTime,
@@ -76,11 +77,32 @@ function historyStatusBadge(status, waitlistOrder) {
   }
 }
 
+const SKILL_TIERS = ['C', 'C+', 'B', 'B+', 'BB', 'BB+'];
+
+function skillTierRank(tier) {
+  const idx = SKILL_TIERS.indexOf(tier);
+  return idx === -1 ? -1 : idx;
+}
+
+function skillTierSelectClass(tier) {
+  if (tier === 'BB' || tier === 'BB+') {
+    return 'bg-fuchsia-500/15 border-fuchsia-500/40 text-fuchsia-200';
+  }
+  if (tier === 'B' || tier === 'B+') {
+    return 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200';
+  }
+  if (tier === 'C' || tier === 'C+') {
+    return 'bg-teal-500/15 border-teal-500/40 text-teal-200';
+  }
+  return 'bg-slate-900 border-slate-700 text-slate-400';
+}
+
 export default function AdminPlayersTab({ store, players = [], onRefresh, onToast }) {
   const [query, setQuery] = useState('');
   const [levelFilter, setLevelFilter] = useState('all'); // all | Beginner | Intermediate
+  const [tierFilter, setTierFilter] = useState('all'); // all | unset | C | C+ | B | B+ | BB | BB+
   const [pushOnly, setPushOnly] = useState(false);
-  const [sortBy, setSortBy] = useState('name'); // name | level | tickets | attendance
+  const [sortBy, setSortBy] = useState('name'); // name | level | tier | tickets | attendance
   const [expandedPhone, setExpandedPhone] = useState(null);
 
   // Add new player state
@@ -113,17 +135,28 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
     return players
       .filter((p) => {
         if (levelFilter !== 'all' && p.skill_level !== levelFilter) return false;
+        if (tierFilter === 'unset' && p.skill_tier) return false;
+        if (tierFilter !== 'all' && tierFilter !== 'unset' && p.skill_tier !== tierFilter) {
+          return false;
+        }
         if (pushOnly && !(p.push_subscription_count > 0)) return false;
         if (!q) return true;
         return (
           p.name.toLowerCase().includes(q) ||
           (p.phone || '').includes(q) ||
-          (p.notes || '').toLowerCase().includes(q)
+          (p.notes || '').toLowerCase().includes(q) ||
+          (p.skill_tier || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {
         if (sortBy === 'level') {
           return a.skill_level.localeCompare(b.skill_level) || a.name.localeCompare(b.name);
+        }
+        if (sortBy === 'tier') {
+          return (
+            skillTierRank(b.skill_tier) - skillTierRank(a.skill_tier) ||
+            a.name.localeCompare(b.name)
+          );
         }
         if (sortBy === 'tickets') {
           return (b.extra_tickets || 0) - (a.extra_tickets || 0) || a.name.localeCompare(b.name);
@@ -136,7 +169,7 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
         }
         return a.name.localeCompare(b.name);
       });
-  }, [players, query, levelFilter, pushOnly, sortBy]);
+  }, [players, query, levelFilter, tierFilter, pushOnly, sortBy]);
 
   const toggleExpand = (player) => {
     if (expandedPhone === player.phone) {
@@ -182,6 +215,24 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
       onToast(`Updated ${player.name} to ${nextLevel}.`);
     } catch (err) {
       onToast(err.message || 'Failed to update level.', 'error');
+    } finally {
+      setBusyPhone(null);
+    }
+  };
+
+  const handleTierChange = async (player, nextTier) => {
+    setBusyPhone(player.phone);
+    try {
+      const normalized = nextTier || null;
+      await store.updatePlayer(player.phone, { skillTier: normalized });
+      await onRefresh();
+      onToast(
+        normalized
+          ? `${player.name} hidden tier set to ${normalized}.`
+          : `Cleared hidden tier for ${player.name}.`
+      );
+    } catch (err) {
+      onToast(err.message || 'Failed to update hidden tier.', 'error');
     } finally {
       setBusyPhone(null);
     }
@@ -315,6 +366,21 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
               <option value="Intermediate">Intermediate ({counts.intermediates})</option>
             </select>
 
+            <select
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value)}
+              title="Filter by hidden admin-only skill tier (C / B / BB)"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 focus:border-cyan-500 focus:outline-none"
+            >
+              <option value="all">All Tiers (Hidden)</option>
+              <option value="unset">Unset Tier</option>
+              {SKILL_TIERS.map((t) => (
+                <option key={t} value={t}>
+                  Tier: {t}
+                </option>
+              ))}
+            </select>
+
             <button
               type="button"
               onClick={() => setPushOnly((v) => !v)}
@@ -336,6 +402,7 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
             >
               <option value="name">Sort: Name</option>
               <option value="level">Sort: Level</option>
+              <option value="tier">Sort: Hidden Tier</option>
               <option value="tickets">Sort: Pity Tickets</option>
               <option value="attendance">Sort: Attendance</option>
             </select>
@@ -504,6 +571,32 @@ export default function AdminPlayersTab({ store, players = [], onRefresh, onToas
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {/* Hidden Skill Tier Selector (Admin-Only) */}
+                    <div
+                      className="inline-flex items-center gap-1"
+                      title="Hidden skill tier (admin-only, not visible to players)"
+                    >
+                      <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <select
+                        value={player.skill_tier || ''}
+                        disabled={busyPhone === player.phone}
+                        onChange={(e) => handleTierChange(player, e.target.value)}
+                        aria-label={`Hidden skill tier for ${player.name}`}
+                        className={`rounded-lg border px-2 py-1.5 text-xs font-semibold cursor-pointer focus:outline-none ${skillTierSelectClass(
+                          player.skill_tier
+                        )}`}
+                      >
+                        <option value="" className="bg-slate-900 text-slate-400">
+                          Tier —
+                        </option>
+                        {SKILL_TIERS.map((t) => (
+                          <option key={t} value={t} className="bg-slate-900 text-slate-100">
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     {/* Quick Level Selector */}
                     <select
                       value={player.skill_level}
